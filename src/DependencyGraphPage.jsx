@@ -1,16 +1,27 @@
-import {useContext, useEffect, useMemo, useRef, useState, useCallback} from 'react';
+import {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback} from 'react';
 import {FaArrowLeft, FaHome, FaUndo, FaList, FaFilter} from 'react-icons/fa';
 import {GlobalStateContext, EngineGraphDataContext} from './contexts.jsx';
 import {ItemIcon} from './ui_components.jsx';
 import {Recipe} from './recipe.jsx';
 import {projectNeedsOnlyEdges} from './dependency-graph-edges.js';
-import {compute_item_layers, filter_cycle_bridge_edges} from './dependency-graph-layout.js';
+import {compute_item_layers, filter_layering_edges} from './dependency-graph-layout.js';
+import {
+    GRAPH_DIRECTION_LABELS,
+    GRAPH_DIRECTIONS,
+    default_layer_gap,
+    is_horizontal_direction,
+    normalize_graph_direction,
+    transform_canvas_point,
+    transform_path_d,
+} from './dependency-graph-orientation.js';
 import {persistGet, persistSet, persistRemove} from './sandbox.js';
 import './DependencyGraph.css';
 
 const STORAGE_KEY_DELETED = 'dependency_graph_deleted_items';
 const STORAGE_KEY_POSITIONS = 'dependency_graph_custom_positions';
 const STORAGE_KEY_POSITIONS_NEEDS = 'dependency_graph_custom_positions_needs';
+const STORAGE_KEY_DIRECTION = 'dependency_graph_direction';
+const STORAGE_KEY_LAYER_GAP = 'dependency_graph_layer_gap';
 
 /**
  * 构建依赖图数据
@@ -60,7 +71,7 @@ function build_dependency_graph(game_data, item_data, scheme_data) {
 }
 
 /**
- * 依赖图布局算法：Kahn 分层 + 重心法优化（副产回路桥接边分层前剔除,见 dependency-graph-layout.js;
+ * 依赖图布局算法：Kahn 分层 + 重心法优化（分层时忽略副产边 氢→临界光子,见 dependency-graph-layout.js;
  * 渲染照常保留该边,只影响分层不影响连线）
  * @param {Set} items - 所有物品集合
  * @param {Array} edges - 边列表 [{from: 产物, to: 原料}, ...]
@@ -68,20 +79,22 @@ function build_dependency_graph(game_data, item_data, scheme_data) {
  * @param {number} canvas_height - 画布最小高度
  * @param {Map|null} custom_first_layer_positions - 首层自定义位置
  * @param {number|null} page_width - 页面宽度
- * @returns {Object} {positions, debug_layers, canvas_width, canvas_height, layers_map, sorted_layers, detect_y_array, item_dag_layer}
+ * @param {string} direction - 布局方向 TB/BT/LR/RL
+ * @param {number} layer_gap_base - 层间基础间距（px）
+ * @returns {Object} {positions, canonical_positions, max_along, direction, debug_layers, canvas_width, canvas_height, layers_map, sorted_layers, detect_y_array, item_dag_layer}
  */
-function layout_graph(items, edges, canvas_width, canvas_height, custom_first_layer_positions = null, page_width = null) {
+function layout_graph(items, edges, canvas_width, canvas_height, custom_first_layer_positions = null, page_width = null, direction = 'TB', layer_gap_base = 90) {
     const positions = new Map();
+    const horizontal = is_horizontal_direction(direction);
     const MARGIN_X = 50;
     const MARGIN_Y = 80;
 
     // 构建邻接关系（自环边跳过）
     // 边方向 {from: 产物, to: 原料}，children=下游产物，parents=上游原料
-    // 邻接基于剔除副产回路桥接边后的边集:临界光子选引力透镜配方时,
-    // 氢→临界光子→引力透镜→奇异物质→重氢→氢 构成回路,若不剔除,
-    // 环上物品及其全部下游无法分层,会被防御性默认压到层 0(2026-10 用户实测)。
-    // 该边渲染照常(跨层长边),只是不参与分层与下移优化。
-    const layering_edges = filter_cycle_bridge_edges(edges);
+    // 邻接基于剔除分层忽略边后的边集:分层时始终忽略 氢→临界光子
+    // (对撞机副产氢的依赖边,会与透镜链构成回路)。
+    // 临界光子→透镜 保留,临界光子随透镜链正常分层;该边渲染照常,只是不参与分层与下移优化。
+    const layering_edges = filter_layering_edges(edges);
     const children = new Map();
     const parents = new Map();
     const in_degree = new Map();
@@ -142,9 +155,9 @@ function layout_graph(items, edges, canvas_width, canvas_height, custom_first_la
         }
     });
 
-    // 8. 动态层间距（90px-115px，根据引线密度调整）
-    const MIN_LAYER_GAP = 90;
-    const MAX_LAYER_GAP = 115;
+    // 8. 动态层间距（用户滑块基础值，按引线密度在基础值上 +0~25px 调整）
+    const MIN_LAYER_GAP = Math.max(20, Number(layer_gap_base) || 90);
+    const MAX_LAYER_GAP = MIN_LAYER_GAP + 25;
 
     const layer_edge_count = new Map();
     sorted_layers.forEach(layer => layer_edge_count.set(layer, 0));
@@ -243,8 +256,10 @@ function layout_graph(items, edges, canvas_width, canvas_height, custom_first_la
 
                 sorted_layer_items.forEach((item, i) => {
                     let x = start_x + i * layer_gap_first;
-                    if (custom_first_layer_positions && custom_first_layer_positions.has(item)) {
-                        x = custom_first_layer_positions.get(item).x;
+                    const custom_pos = custom_first_layer_positions?.get(item);
+                    if (custom_pos) {
+                        // 规范坐标的 cross 轴：纵向布局是 x，横向布局是 y
+                        x = horizontal ? custom_pos.y : custom_pos.x;
                     }
                     positions.set(item, {
                         x: x,
@@ -508,14 +523,28 @@ function layout_graph(items, edges, canvas_width, canvas_height, custom_first_la
     positions.forEach(pos => max_y = Math.max(max_y, pos.y));
     final_canvas_height = Math.max(canvas_height, max_y + MARGIN_Y);
 
+    // 规范坐标（cross=x, along=y）保留给连线生成；节点位置按方向映射到画布坐标
+    const canonical_positions = positions;
+    const canonical_canvas_width = final_canvas_width;
+    const canonical_canvas_height = final_canvas_height;
+
+    const final_positions = new Map();
+    canonical_positions.forEach((pos, item) => {
+        const point = transform_canvas_point(pos.x, pos.y, direction, canonical_canvas_height);
+        final_positions.set(item, {...pos, x: point.x, y: point.y});
+    });
+
     const NODE_R = 32;
-    const {detect_y_array} = collect_dots(positions, in_degree, out_degree, NODE_R);
+    const {detect_y_array} = collect_dots(canonical_positions, in_degree, out_degree, NODE_R);
 
     return {
-        positions,
+        positions: final_positions,
+        canonical_positions,
+        max_along: canonical_canvas_height,
+        direction,
         debug_layers,
-        canvas_width: final_canvas_width,
-        canvas_height: final_canvas_height,
+        canvas_width: horizontal ? canonical_canvas_height : canonical_canvas_width,
+        canvas_height: horizontal ? canonical_canvas_width : canonical_canvas_height,
         layers_map,
         sorted_layers,
         detect_y_array,
@@ -803,6 +832,22 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     const active_custom_positions = show_needs_only ? custom_positions_needs : custom_positions;
     const setActiveCustomPositions = show_needs_only ? setCustomPositionsNeeds : setCustomPositions;
 
+    // 布局方向：默认上→下；持久化。纵向↔横向切换时旧自定义位置坐标系不同，清空避免错位。
+    const [direction, set_direction] = useState(() => normalize_graph_direction(persistGet(STORAGE_KEY_DIRECTION)));
+    const horizontal = is_horizontal_direction(direction);
+    useEffect(() => {
+        persistSet(STORAGE_KEY_DIRECTION, direction);
+    }, [direction]);
+    const change_direction = useCallback((next) => {
+        const normalized = normalize_graph_direction(next);
+        if (normalized === direction) return;
+        if (is_horizontal_direction(normalized) !== horizontal) {
+            setCustomPositions(new Map());
+            setCustomPositionsNeeds(new Map());
+        }
+        set_direction(normalized);
+    }, [direction, horizontal]);
+
     useEffect(() => {
         if (show_needs_only) return;
         const obj = {};
@@ -833,15 +878,46 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     const [node_drag_offset, setNodeDragOffset] = useState({x: 0, y: 0});
 
     const [container_width, setContainerWidth] = useState(() => window.innerWidth);
-    useEffect(() => {
-        const observer = new ResizeObserver(entries => {
-            for (const entry of entries) {
-                setContainerWidth(entry.contentRect.width);
-            }
-        });
-        if (container_ref.current) observer.observe(container_ref.current);
+    const [container_height, setContainerHeight] = useState(() => window.innerHeight);
+    useLayoutEffect(() => {
+        const el = container_ref.current;
+        if (!el) return;
+        const measure = () => {
+            const rect = el.getBoundingClientRect();
+            setContainerWidth(rect.width);
+            setContainerHeight(rect.height);
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
         return () => observer.disconnect();
     }, []);
+
+    // 层间距：纵向/横向各自保存自定义值；未自定义时按容器尺寸给默认值
+    const [layer_gap_settings, setLayerGapSettings] = useState(() => {
+        const result = {vertical: null, horizontal: null};
+        try {
+            const saved = JSON.parse(persistGet(STORAGE_KEY_LAYER_GAP) || '{}');
+            for (const axis of ['vertical', 'horizontal']) {
+                const value = Number(saved?.[axis]);
+                if (Number.isFinite(value) && value > 0) result[axis] = value;
+            }
+        } catch { /* 解析失败则全部使用默认值 */ }
+        return result;
+    });
+    const gap_axis = horizontal ? 'horizontal' : 'vertical';
+    const default_gap = Math.round(default_layer_gap(direction, {
+        container_width,
+        container_height,
+    }) / 5) * 5;
+    const layer_gap = layer_gap_settings[gap_axis] ?? default_gap;
+    useEffect(() => {
+        persistSet(STORAGE_KEY_LAYER_GAP, JSON.stringify(layer_gap_settings));
+    }, [layer_gap_settings]);
+    const change_layer_gap = useCallback((value) => {
+        const clamped = Math.max(40, Math.min(300, Math.round(value)));
+        setLayerGapSettings(prev => ({...prev, [gap_axis]: clamped}));
+    }, [gap_axis]);
 
     const full_graph_data = useMemo(() => {
         return build_dependency_graph(game_data, item_data, scheme_data);
@@ -908,15 +984,19 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
     const {
         positions: base_positions,
+        canonical_positions: base_canonical_positions,
+        max_along: layout_max_along,
+        direction: layout_direction,
         debug_layers,
-        layers_map: layout_layers_map,
-        sorted_layers: layout_sorted_layers,
         detect_y_array: layout_detect_y_array,
         item_dag_layer: layout_item_dag_layer
     } = useMemo(() => {
         if (filtered_graph.items.size === 0) {
             return {
                 positions: new Map(),
+                canonical_positions: new Map(),
+                max_along: 0,
+                direction,
                 debug_layers: [],
                 canvas_width: CANVAS_WIDTH,
                 canvas_height: CANVAS_HEIGHT,
@@ -939,25 +1019,33 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
             }
         });
 
-        const result = layout_graph(filtered_graph.items, filtered_graph.edges, CANVAS_WIDTH, CANVAS_HEIGHT, first_layer_positions, container_width);
+        // 规范布局的层内跨度：纵向用容器宽度，横向用容器实际高度（避免横向布局被拉得过高）
+        const cross_extent = horizontal
+            ? Math.max(container_height || window.innerHeight, 400)
+            : (container_width || window.innerWidth);
+        const result = layout_graph(filtered_graph.items, filtered_graph.edges, CANVAS_WIDTH, CANVAS_HEIGHT, first_layer_positions, cross_extent, direction, layer_gap);
 
         return result;
-    }, [filtered_graph, active_custom_positions, container_width]);
+    }, [filtered_graph, active_custom_positions, container_width, container_height, horizontal, direction, layer_gap]);
 
     // 合并自定义位置，只对首层物品生效，并做重叠处理
     const positions = useMemo(() => {
         const merged = new Map(base_positions);
+        // 纵向布局拖动 x（层内横向），横向布局拖动 y
+        const cross_key = horizontal ? 'y' : 'x';
         active_custom_positions.forEach((pos, item) => {
             const base = merged.get(item);
             if (base && base.is_first_layer) {
-                merged.set(item, {...base, x: pos.x});
+                merged.set(item, {...base, [cross_key]: pos[cross_key]});
             }
         });
 
-        // 首层重叠处理：按层分组，每层内按 x 排序后迭代推开重叠
+        // 首层重叠处理：按层分组，每层内按 cross 排序后迭代推开重叠
         const first_layer_items = [];
         merged.forEach((pos, item) => {
-            if (pos.is_first_layer) first_layer_items.push({ item, x: pos.x, layer: pos.layer });
+            if (pos.is_first_layer) {
+                first_layer_items.push({item, cross: pos[cross_key], layer: pos.layer});
+            }
         });
         const by_layer = new Map();
         first_layer_items.forEach(it => {
@@ -966,28 +1054,28 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
         });
         const NODE_W = 60; // NODE_WIDTH + 4
         by_layer.forEach(layer_items => {
-            layer_items.sort((a, b) => a.x - b.x);
+            layer_items.sort((a, b) => a.cross - b.cross);
             let shifted = true;
             let iter = 0;
             while (shifted && iter < 50) {
                 shifted = false;
                 iter++;
                 for (let i = 1; i < layer_items.length; i++) {
-                    const min_x = layer_items[i - 1].x + NODE_W;
-                    if (layer_items[i].x < min_x) {
-                        layer_items[i].x = min_x;
+                    const min_cross = layer_items[i - 1].cross + NODE_W;
+                    if (layer_items[i].cross < min_cross) {
+                        layer_items[i].cross = min_cross;
                         shifted = true;
                     }
                 }
             }
             layer_items.forEach(it => {
                 const pos = merged.get(it.item);
-                if (pos) merged.set(it.item, {...pos, x: it.x});
+                if (pos) merged.set(it.item, {...pos, [cross_key]: it.cross});
             });
         });
 
         return merged;
-    }, [base_positions, active_custom_positions]);
+    }, [base_positions, active_custom_positions, horizontal]);
 
     const has_data = filtered_graph.items.size > 0;
     const is_layout_ready = base_positions.size > 0;
@@ -1006,34 +1094,34 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
     useEffect(() => {
         if (base_positions.size === 0) return;
-        // 用base_positions的key集合判断布局是否变化（排除拖动导致的变化）
-        const keys = [...base_positions.keys()].sort().join(',');
-        if (prev_layout_key_ref.current === keys) return;
-        prev_layout_key_ref.current = keys;
-
-        // 计算首层节点的实际中心位置
-        const first_layer_items = layout_sorted_layers.length > 0
-            ? layout_layers_map.get(layout_sorted_layers[0]) || []
-            : [];
-        let first_layer_center_x = container_width / 2;
-        if (first_layer_items.length > 0) {
-            const positions_list = first_layer_items
-                .map(item => base_positions.get(item))
-                .filter(Boolean);
-            if (positions_list.length > 0) {
-                first_layer_center_x = positions_list.reduce((sum, pos) => sum + pos.x, 0) / positions_list.length;
-            }
-        }
-
+        // 容器尚未完成布局时（宽/高为 0）直接返回，不要记录签名，
+        // 否则后续真正拿到尺寸时会被签名守卫误判为“已居中”。
         const rect = container_ref.current?.getBoundingClientRect();
-        if (rect) {
-            setScale(1);
-            setPan({
-                x: rect.width / 2 - first_layer_center_x,
-                y: 0
-            });
-        }
-    }, [base_positions, container_width, layout_sorted_layers, layout_layers_map]);
+        if (!rect || rect.width === 0 || rect.height === 0) return;
+
+        // 用“方向 + 节点坐标签名”判断布局是否变化：
+        // 仅比较物品名集合会在切换方向（物品不变、坐标全变）时误判为未变化。
+        // 拖动只改 custom 合并后的 positions，不改 base_positions，因此不会触发重新居中。
+        const position_signature = [...base_positions.entries()]
+            .map(([item, pos]) => `${item}:${Math.round(pos.x)},${Math.round(pos.y)}`)
+            .sort()
+            .join('|') + '|' + direction;
+        if (prev_layout_key_ref.current === position_signature) return;
+        prev_layout_key_ref.current = position_signature;
+
+        setScale(1);
+
+        // 四个方向统一按内容包围盒居中，避免切换方向后使用旧的“首层中心”导致偏移
+        const position_list = [...base_positions.values()];
+        const xs = position_list.map(pos => pos.x);
+        const ys = position_list.map(pos => pos.y);
+        const center_x = (Math.min(...xs) + Math.max(...xs)) / 2;
+        const center_y = (Math.min(...ys) + Math.max(...ys)) / 2;
+        setPan({
+            x: rect.width / 2 - center_x,
+            y: rect.height / 2 - center_y
+        });
+    }, [base_positions, container_width, container_height, direction]);
 
     const deleted_items_list = useMemo(() => {
         return [...deleted_items].filter(item => full_graph_data.items_with_edges.has(item));
@@ -1059,11 +1147,14 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
             const canvas_pos = screen_to_canvas(e.clientX, e.clientY);
             const node_pos = base_positions.get(dragging_node);
             if (node_pos) {
+                const cross = horizontal
+                    ? canvas_pos.y - node_drag_offset.y
+                    : canvas_pos.x - node_drag_offset.x;
                 setActiveCustomPositions(prev => {
                     const new_map = new Map(prev);
                     new_map.set(dragging_node, {
-                        x: canvas_pos.x - node_drag_offset.x,
-                        y: node_pos.y // 保持原始y坐标
+                        x: horizontal ? node_pos.x : cross,
+                        y: horizontal ? cross : node_pos.y
                     });
                     return new_map;
                 });
@@ -1077,7 +1168,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 y: e.clientY - pan_start.y
             });
         }
-    }, [is_panning, pan_start, dragging_node, node_drag_offset, screen_to_canvas, base_positions, setActiveCustomPositions]);
+    }, [is_panning, pan_start, dragging_node, node_drag_offset, screen_to_canvas, base_positions, setActiveCustomPositions, horizontal]);
 
     const handle_mouse_up = useCallback(() => {
         setIsPanning(false);
@@ -1235,12 +1326,13 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
             if (edge.from === edge.to) {
                 // 自环边防御保留（无环图下不应出现）
-                const pos = positions.get(edge.from);
+                const pos = base_canonical_positions.get(edge.from);
                 if (!pos) return null;
                 const x = pos.x;
                 const y = pos.y;
                 const loop_offset = NODE_R * 1.5;
-                const path = `M ${x} ${y + NODE_R} C ${x - loop_offset} ${y + NODE_R + 20}, ${x - loop_offset} ${y - NODE_R - 20}, ${x} ${y - NODE_R}`;
+                const canonical_path = `M ${x} ${y + NODE_R} C ${x - loop_offset} ${y + NODE_R + 20}, ${x - loop_offset} ${y - NODE_R - 20}, ${x} ${y - NODE_R}`;
+                const path = transform_path_d(canonical_path, layout_direction, layout_max_along);
 
                 return (
                     <g key={`${edge.from}->${edge.to}-${index}`} style={{ opacity: edge_opacity }}>
@@ -1256,15 +1348,18 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 );
             }
 
-            const material_pos = positions.get(edge.to);
-            const product_pos = positions.get(edge.from);
+            // 连线在规范坐标里生成（原料下 → 产物上），再整体变换到目标方向：
+            // LR/RL 时端点自然落在图标左右两侧。
+            const material_pos = base_canonical_positions.get(edge.to);
+            const product_pos = base_canonical_positions.get(edge.from);
             if (!material_pos || !product_pos) return null;
 
             const x1 = material_pos.x;
             const y1 = material_pos.y + NODE_R;
             const x2 = product_pos.x;
             const y2 = product_pos.y - NODE_R;
-            const path = generate_simple_path(x1, y1, x2, y2, layout_detect_y_array);
+            const canonical_path = generate_simple_path(x1, y1, x2, y2, layout_detect_y_array);
+            const path = transform_path_d(canonical_path, layout_direction, layout_max_along);
 
             return (
                 <g key={`${edge.from}->${edge.to}-${index}`} style={{ opacity: edge_opacity }}>
@@ -1373,6 +1468,31 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                         <span>增产</span>
                     </div>
                 </div>
+                <select
+                    className="form-select form-select-sm"
+                    style={{width: 'auto'}}
+                    value={direction}
+                    onChange={e => change_direction(e.target.value)}
+                    title="依赖图布局方向"
+                >
+                    {GRAPH_DIRECTIONS.map(dir => (
+                        <option key={dir} value={dir}>{GRAPH_DIRECTION_LABELS[dir]}</option>
+                    ))}
+                </select>
+                <label className="d-inline-flex align-items-center gap-1 small text-nowrap"
+                       title="层间间距；左右布局默认更宽，纵向/横向分别保存">
+                    <span>层间距</span>
+                    <input
+                        type="range"
+                        min="40"
+                        max="300"
+                        step="5"
+                        value={layer_gap}
+                        onChange={e => change_layer_gap(Number(e.target.value))}
+                        style={{width: '90px'}}
+                    />
+                    <span style={{minWidth: '3.2em', textAlign: 'right'}}>{layer_gap}px</span>
+                </label>
                 <button
                     className="btn btn-sm btn-outline-info d-inline-flex align-items-center gap-1"
                     onClick={() => setShowDebugPanel(!show_debug_panel)}

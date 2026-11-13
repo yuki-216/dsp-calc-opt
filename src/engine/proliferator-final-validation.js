@@ -21,6 +21,7 @@ function getObjectiveValue(result, strategy) {
     if (strategy === 'min_rare_weight') return result.rareWeightObjective ?? 0;
     if (strategy === 'min_net_heat') return result.netOreHeat ?? 0;
     if (strategy === 'min_footprint') return result.totalFootprint ?? 0;
+    if (strategy === 'min_buildings') return result.totalBuildings ?? 0;
     return result.totalEnergyCost ?? 0;
 }
 

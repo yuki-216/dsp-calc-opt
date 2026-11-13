@@ -6,7 +6,7 @@
  * 运行: node scripts/generate_allowed_recipes.js [数据文件=Vanilla.json] [输出文件=allowed_recipes.json]
  *   例: node scripts/generate_allowed_recipes.cjs GenesisBook.json allowed_recipes_GenesisBook.json
  *
- * ⚠ 注意: data/allowed_recipes_Vanilla.json 含手工调整(如硅石默认"直接获取"优先、精炼油排除部分配方),
+ * ⚠ 注意: data/allowed_recipes_Vanilla.json 含手工调整(如硅石默认"直接获取"优先),
  *   切勿用本脚本重新生成原版版本覆盖它;如需重新生成请先备份手工调整。
  */
 const fs = require('fs');

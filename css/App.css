@@ -67,6 +67,9 @@
 .pro-mode-option.pro-mode-lens.pro-mode-active {
     background-color: #a03ae8 !important;
 }
+.pro-mode-option.pro-mode-none.pro-mode-active {
+    background-color: #888 !important;
+}
 .pro-mode-single {
     width: fit-content;
     margin: 0 auto;

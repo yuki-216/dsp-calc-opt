@@ -2,38 +2,38 @@
  * 依赖图分层(纯函数,无 React 依赖)
  * 职责:物品图(边方向 {from: 产物, to: 原料}) → 每个物品的层级(原料为 0,产物逐层加深)。
  *
- * ★ 副产回路桥接边的特殊处理:
- * 临界光子选引力透镜配方时,对撞机副产氢的依赖边与透镜链构成生产回路
- * (氢→临界光子→引力透镜→奇异物质→重氢→氢),破坏 Kahn 分层的无环前提——
- * 环上物品入度永不清零,其全部下游也无法分层,若按防御性默认层 0 处理,
- * 大量产物会被错误堆到顶层(2026-10 用户实测)。
- * 该边是回路唯一桥接(临界光子无其他出边),分层前剔除即恢复严格无环;
- * 渲染不受影响——调用方照常画这条跨层长边,只是不再参与分层与下移优化。
+ * ★ 分层时始终忽略的副产依赖边:
+ * `氢→临界光子` 来自对撞机副产氢(反物质配方消耗临界光子并副产氢)。
+ * 它会与透镜链构成回路 `氢→临界光子→透镜→奇异物质→重氢→氢`,
+ * 使 Kahn 分层无法推进。因此不再判断重氢配方,分层时始终忽略该边。
+ * 渲染不受影响——调用方照常画这条跨层长边,只是它不参与分层与下移优化。
+ * `临界光子→透镜` 保留,临界光子随透镜链正常分层;若光子走无中生有配方,
+ * 则没有原料依赖,自然回到层 0。
  */
 
-/** 构成生产回路的桥接边(临界光子透镜配方 → 引力透镜) */
-function is_cycle_bridge_edge(e) {
-    return e.from === '临界光子' && e.to === '引力透镜';
+/** 分层时始终忽略的副产依赖边（渲染仍保留） */
+export function is_layering_excluded_edge(e) {
+    return e.from === '氢' && e.to === '临界光子';
 }
 
 /**
- * 剔除副产回路桥接边,返回可用于无环分层的边集
+ * 剔除分层时忽略的副产依赖边,返回用于无环分层的边集（不影响渲染边集）
  * @param {Array<{from: string, to: string}>} edges
  * @returns {Array<{from: string, to: string}>}
  */
-export function filter_cycle_bridge_edges(edges) {
-    return edges.filter(e => !is_cycle_bridge_edge(e));
+export function filter_layering_edges(edges) {
+    return edges.filter(e => !is_layering_excluded_edge(e));
 }
 
 /**
- * 计算物品层级(纯 Kahn 分层;调用前需保证边集无环,见 filter_cycle_bridge_edges)
+ * 计算物品层级(纯 Kahn 分层;调用前需保证边集无环,见 filter_layering_edges)
  * layer = 1 + max(各原料层),无任何原料的物品为层 0
  * @param {Set<string>|Iterable<string>} items
  * @param {Array<{from: string, to: string}>} edges
  * @returns {Map<string, number>} 物品 → 层级
  */
 export function compute_item_layers(items, edges) {
-    const layering_edges = filter_cycle_bridge_edges(edges);
+    const layering_edges = filter_layering_edges(edges);
 
     // 邻接:children(原料→消费它的产物) / in_degree(产物的原料种类数)
     const children = new Map();

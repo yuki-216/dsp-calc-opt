@@ -5,6 +5,7 @@ import {useSetState} from "ahooks";
 import {CoreEngine} from './engine/index.js';
 import './engine/debug.js'; // 仅副作用:初始化 __DEBUG 全局开关
 import {persistGet, persistSet} from './sandbox.js';
+import {migrate_scheme_layout, default_pro_level, normalize_pro_layout} from './pro-layout.js';
 
 /** set_game_name_and_data(game_name, game_data) */
 export const GameInfoSetterContext = createContext(null);
@@ -49,6 +50,7 @@ const DEFAULT_SETTINGS = {
     proliferate_no_accelerate: false,
     proliferate_allowed_levels: [3],  // 默认仅允许 Mk.III；1=MK1, 2=MK2, 3=MK3
     proliferate_flexible_levels: false,  // 自动优化时是否允许各级增产剂自由选择(≤最高等级)，不受可选增产剂限制
+    pro_layout: 'level', // 「无」选项位置: 'level'=增产剂列(当前), 'mode'=增产模式列(原布局)
     rare_ore_practicality: true,  // 珍稀矿实用性修正（刺笋结晶/金伯利矿石/分形硅石按可替代普通矿折算稀缺度）
     exclude_miner_power: false,  // 不计挖矿电力（原矿采集设备耗电不计入总电力）
 
@@ -165,6 +167,16 @@ export function ContextProvider({children}) {
     useEffect(() => {
         persistSet("auto_settings", JSON.stringify(settings));
     }, [settings]);
+
+    // 增产剂「无」布局归一化：设置切换、配置导入或换数据源后，
+    // 把方案迁移到当前布局的表示方式（migrate 无变化时返回原对象，不会触发循环）。
+    useEffect(() => {
+        const target = normalize_pro_layout(settings.pro_layout);
+        const defaultLevel = default_pro_level(game_info.game_data.proliferator_data);
+        set_scheme_data(prev => migrate_scheme_layout(
+            prev, game_info.game_data.recipe_data, target, defaultLevel
+        ));
+    }, [scheme_data, settings.pro_layout, game_info, set_scheme_data]);
 
     const global_state = useMemo(() => {
         console.log("[+] new GlobalState");

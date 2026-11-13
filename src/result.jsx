@@ -14,6 +14,7 @@ import {buildResultRowOrder, collectDemandedItems} from './result-rows.js';
 import {optimizeFactoryMix, isOptimizableFactoryGroup} from './factory-integer-optimizer.js';
 import {adjustNeedsList, formatAdaptivePrecision} from './numeric.js';
 import {sandboxUrl} from './sandbox.js';
+import {HIDDEN_DEVICE_BUILDINGS} from './building-count.js';
 
 // 稳定空引用，避免 `|| {}` 每次渲染新建对象导致依赖数组不稳定
 const EMPTY_OBJ = {};
@@ -21,9 +22,7 @@ const EMPTY_OBJ = {};
 // 挖矿简化:设备数不展示(×?)的建筑;建筑统计里不出现的(挖矿机/原油萃取站);采矿机/大型采矿机 统一显示为 挖矿机
 // 轨道采集器设备数可按单采集器产量折算,设备列正常显示;仅建筑统计汇总值 ×?
 // 设备列显示 ×?(设备数不计算):挖矿机/原油萃取站(单位采集耗电计电) + 分馏塔(补氢结构,仅估算电力)
-// 设备数不计算的建筑:设备列显示 ×? 且不计入建筑统计(两处用途目前一致,故共用一个 Set;
-// 若将来需要分开,再拆成两个)
-const HIDDEN_DEVICE_BUILDINGS = new Set(['挖矿机', '原油萃取站', '分馏塔']);
+// 设备数不计算的建筑:设备列显示 ×? 且不计入建筑统计(两处用途目前一致;集合由 building-count.js 共用)
 // 设备列 ×? 的悬浮提示(按建筑区分)
 const DEVICE_HIDDEN_TIPS = {
     '挖矿机': '设备数不计算(依赖实际矿脉/摆放)，电力按单位采集耗电计',
@@ -172,29 +171,44 @@ export function ProNumSelect({recipe_id, choice, onChange, icon_size}) {
     const global_state = useContext(GlobalStateContext);
     const compact_mode = useContext(CompactModeContext);
     let game_data = global_state.game_data;
+    const layout = global_state.settings?.pro_layout === 'mode' ? 'mode' : 'level';
 
     // 检查配方是否有增产模式选项，如果没有则隐藏增产剂等级选择
     let recipe_prolif = game_data.recipe_data[recipe_id]["增产"];
-    if (!recipe_prolif) return null;
-
-    let pro_num_options = [{value: 0, label: "无"}];
-    for (let i = 1; i < game_data.proliferator_data.length; i++) {
-        if (game_data.proliferator_data[i]?.增产剂 != null) {
-            pro_num_options.push({value: i, item_icon: game_data.proliferator_data[i].增产剂});
+    // 当前布局：无在等级列；原布局：无在模式列，等级列始终保留一个等级
+    let pro_num_options = (recipe_prolif && layout === 'level') ? [{value: 0, label: "无"}] : [];
+    if (recipe_prolif) {
+        for (let i = 1; i < game_data.proliferator_data.length; i++) {
+            if (game_data.proliferator_data[i]?.增产剂 != null) {
+                pro_num_options.push({value: i, item_icon: game_data.proliferator_data[i].增产剂});
+            }
         }
     }
+    const default_level = pro_num_options.length > 0
+        ? pro_num_options[pro_num_options.length - 1].value : 0;
+    const choice_valid = pro_num_options.some(o => o.value === choice);
+    const effective_choice = layout === 'mode' && !choice_valid ? default_level : choice;
+
+    // 原布局下若等级仍是 0（旧数据/导入），自动补到默认等级，避免等级列空选
+    useEffect(() => {
+        if (recipe_prolif && layout === 'mode' && choice !== effective_choice && effective_choice > 0) {
+            onChange(effective_choice);
+        }
+    }, [recipe_prolif, layout, choice, effective_choice, onChange]);
+
+    if (!recipe_prolif || pro_num_options.length === 0) return null;
 
     // mid 及更窄:按钮换成下拉选择框;只有"无"一个可选项时不可更改,直接隐藏
     if (isMidOrNarrower(compact_mode)) {
         if (pro_num_options.length <= 1) return null;
         return <select className="form-select form-select-sm"
                        style={{width: '100%', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
-                       value={choice} onChange={e => onChange(Number(e.target.value))}>
+                       value={effective_choice} onChange={e => onChange(Number(e.target.value))}>
             {pro_num_options.map(o => <option key={o.value} value={o.value}>{o.label || mkShort(o.item_icon)}</option>)}
         </select>;
     }
 
-    return <HorizontalMultiButtonSelect choice={choice} options={pro_num_options} onChange={onChange}
+    return <HorizontalMultiButtonSelect choice={effective_choice} options={pro_num_options} onChange={onChange}
                                         icon_size={icon_size} optionType={"proNumSelect"} rounded={true}/>;
 }
 
@@ -209,16 +223,28 @@ export function ProModeSelect({recipe_id, choice, onChange}) {
     const set_scheme_data = useContext(SchemeDataSetterContext);
     const compact_mode = useContext(CompactModeContext);
     let game_data = global_state.game_data;
+    const layout = global_state.settings?.pro_layout === 'mode' ? 'mode' : 'level';
     let recipe_prolif = game_data.recipe_data[recipe_id]["增产"];
     // 固定顺序：增产、加速、透镜（与批量预设一致）
-    let options = [];
-    if (recipe_prolif & 2) options.push({value: 2, label: "增产", className: pro_mode_class[2]});
-    if (recipe_prolif & 1) options.push({value: 1, label: "加速", className: pro_mode_class[1]});
-    if (recipe_prolif & 4) options.push({value: 3, label: "透镜", className: pro_mode_class[3]});
+    let mode_options = [];
+    if (recipe_prolif & 2) mode_options.push({value: 2, label: "增产", className: pro_mode_class[2]});
+    if (recipe_prolif & 1) mode_options.push({value: 1, label: "加速", className: pro_mode_class[1]});
+    if (recipe_prolif & 4) mode_options.push({value: 3, label: "透镜", className: pro_mode_class[3]});
+    // 原布局：无在模式列；当前布局：模式列只有实际模式
+    let options = mode_options.length > 0 && layout === 'mode'
+        ? [{value: 0, label: "无", className: 'pro-mode-none'}, ...mode_options]
+        : mode_options;
 
-    // 未选择时默认选中第一个选项（直接计算显示值，不依赖 useEffect）；无可用选项时为 null，跳过持久化
-    const effectiveChoice = options.length === 0 ? null
-        : ((choice === 0 || !options.some(o => o.value === choice)) ? options[0].value : choice);
+    // 当前布局下 mode=0 会落到第一个可用模式；原布局下 mode=0 就是「无」
+    const first_mode = mode_options.length > 0 ? mode_options[0].value : 0;
+    let effectiveChoice;
+    if (options.length === 0) {
+        effectiveChoice = null;
+    } else if (layout === 'mode') {
+        effectiveChoice = options.some(o => o.value === choice) ? choice : 0;
+    } else {
+        effectiveChoice = (choice === 0 || !options.some(o => o.value === choice)) ? first_mode : choice;
+    }
 
     // 使用 useEffect 异步更新 scheme_data 以持久化默认值
     useEffect(() => {
@@ -245,7 +271,7 @@ export function ProModeSelect({recipe_id, choice, onChange}) {
 
     const isSingle = options.length === 1;
 
-    return <div className={`d-flex pro-mode-toggle ${isSingle ? 'pro-mode-single' : ''}`}>
+    return <div className={`pro-mode-toggle ${isSingle ? 'pro-mode-single' : ''}`}>
         {options.map(({value, label, className}) => (
             <div key={value}
                  className={`pro-mode-option ${effectiveChoice == value ? 'pro-mode-active' : ''} ${className || ''}`}
@@ -398,6 +424,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
     let game_data = global_state.game_data;
     let scheme_data = global_state.scheme_data;
     let settings = global_state.settings;
+    // 「无」在原模式列时，模式列多一个按钮、等级列少一个按钮，两列宽度互相挪一下
+    const pro_layout_mode = settings.pro_layout === 'mode';
     let item_data = global_state.item_data;
     let time_tick = settings.is_time_unit_minute ? 60 : 1;
 
@@ -824,8 +852,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     </div>
                 </div>
             </td>
-            {/* 所选增产模式 */}
-            <td><ProModeSelect recipe_id={recipe_id} onChange={change_pro_mode}
+            {/* 所选增产模式：内容在列内居中（inline-flex 组随自身选项数量收缩） */}
+            <td className="text-center"><ProModeSelect recipe_id={recipe_id} onChange={change_pro_mode}
                                choice={scheme_data.scheme_for_recipe[recipe_id]["增产模式"]}/></td>
             {/* 所选增产剂 */}
             <td><ProNumSelect recipe_id={recipe_id} onChange={change_pro_num}
@@ -1029,8 +1057,9 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         <span className={hideIntHint ? 'ms-auto' : ''}>配方选取</span>
                     </div>
                 </th>
-                <th width={90}>增产</th>
-                <th width={160}>{isMidOrNarrower(compact_mode) ? '等级' : '增产剂'}</th>
+                {/* 「无」在模式列时列宽交给表格按实际内容自动测量；当前布局保持原 90 */}
+                <th width={pro_layout_mode ? undefined : 90}>增产</th>
+                <th width={pro_layout_mode ? 130 : 160}>{isMidOrNarrower(compact_mode) ? '等级' : '增产剂'}</th>
               <th width={170}>{isSemiOrNarrower(compact_mode) ? '设备' : '设备等级'}</th>
             </tr>
             </thead>

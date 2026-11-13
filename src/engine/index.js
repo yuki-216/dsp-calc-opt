@@ -7,6 +7,7 @@ import {buildRecipeGraph} from './bipartite-graph.js';
 import {buildLPModel, parseSlackItem} from './lp-model.js';
 import {solveLP} from './lp-solver.js';
 import {getPowerDeviceCount} from '../power-device-count.js';
+import {count_buildings} from '../building-count.js';
 
 // 变量级零过滤:LP 解中理论为 0 的变量可能带 ~1e-9 数值噪声,统一过滤。
 // (守恒平衡残差容差见守恒重算段的相对 EPS,二者语义不同)
@@ -303,6 +304,12 @@ export class CoreEngine {
       totalFootprint += area;
     }
 
+    // 5.1 建筑统计口径的总建筑数（供「最小建筑数」优化策略使用）：
+    //     与 result.jsx 的建筑统计同源，研究站按层数堆叠折算。
+    const totalBuildings = count_buildings(buildingDetails, {
+      stack_research_lab: this.settings?.stack_research_lab || 15,
+    });
+
     // 6. selfConsumption 与 byproductSources 重导出(来源指向展示主物品)
     const selfConsumption = {};
     const byproductSources = {};
@@ -328,6 +335,7 @@ export class CoreEngine {
       buildingDetails, buildingList, selfConsumption, byproductSources,
       energyCost, minerEnergyCost, totalEnergyCost, totalPowerDemand,
       footprintDetails, totalFootprint,
+      totalBuildings,
       graph: this.graph, edges: this.edges, proliferatorEdgeKeys: this.proliferatorEdgeKeys,
     };
   }

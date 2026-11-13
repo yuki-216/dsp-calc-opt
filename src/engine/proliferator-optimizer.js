@@ -1,7 +1,7 @@
 /**
  * 增产策略优化器
  * 职责：优化增产策略
- * 支持多种目标函数：最小电力、最小净热值、最小占地、珍稀权重
+ * 支持多种目标函数：最小电力、最小建筑数、最小净热值、最小占地、珍稀权重
  *
  * 算法核心：
  * 最高等级配置下，按 SCC 顺序优化（单节点逐个优化，循环组坐标下降）
@@ -43,6 +43,7 @@ async function calculatePower(gameData, schemeData, settings, needs) {
       surplusByproducts: result.surplusByproducts || {},
       totalFootprint: result.totalFootprint || 0,
       footprintDetails: result.footprintDetails || {},
+      totalBuildings: result.totalBuildings || 0,
       graph: new Map(),
       edges: []
     };
@@ -56,6 +57,7 @@ async function calculatePower(gameData, schemeData, settings, needs) {
     surplusByproducts: result.surplusByproducts || {},
     totalFootprint: result.totalFootprint || 0,
     footprintDetails: result.footprintDetails || {},
+    totalBuildings: result.totalBuildings || 0,
     graph: engine.graph,
     edges: engine.edges,
   };
@@ -221,7 +223,7 @@ async function calculateOreHeat(gameData, schemeData, settings, needs) {
 /**
  * 获取优化目标值
  * @param {Object} result - calculatePower / calculateRareWeight / calculateOreHeat 的返回结果
- * @param {string} strategy - 策略标识 ('min_power' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
+ * @param {string} strategy - 策略标识 ('min_power' | 'min_buildings' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
  * @returns {number} 目标值（越小越好）
  */
 function getObjectiveValue(result, strategy) {
@@ -233,6 +235,9 @@ function getObjectiveValue(result, strategy) {
   }
   if (strategy === 'min_footprint') {
     return result.totalFootprint ?? 0;
+  }
+  if (strategy === 'min_buildings') {
+    return result.totalBuildings ?? 0;
   }
   return result.totalEnergyCost; // 默认 min_power
 }
@@ -254,6 +259,9 @@ export function formatObjectiveValue(value, strategy) {
   }
   if (strategy === 'min_footprint') {
     return value.toFixed(0) + ' 格';
+  }
+  if (strategy === 'min_buildings') {
+    return value.toFixed(0) + ' 台';
   }
   if (strategy === 'min_rare_weight') {
     // 目标值为小数（量级约 1e-3），固定 2 位小数会截成 0.00，需自适应精度。
@@ -398,7 +406,7 @@ function getMaxAllowedLevel(settings) {
  * @param {Object} baseScheme - 基础方案数据
  * @param {Map} itemToRecipe - 物品到配方映射
  * @param {Function} onLog - 日志回调
- * @param {string} strategy - 优化策略 ('min_power' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
+ * @param {string} strategy - 优化策略 ('min_power' | 'min_buildings' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
  * @returns {Object} { choices, cost, calculations }
  */
 async function optimizeCycleGroupPhase(cycleItems, gameData, settings, needs, baseScheme, itemToRecipe, onLog, strategy = 'min_power') {
@@ -666,7 +674,7 @@ async function optimizePhaseBySCC(sccs, gameData, settings, needs, currentScheme
  * @param {Array} needs - 需求列表
  * @param {Function} onProgress - 进度回调 (current, total, message)
  * @param {Function} onLog - 日志回调 (message)
- * @param {string} strategy - 优化策略 ('min_power' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
+ * @param {string} strategy - 优化策略 ('min_power' | 'min_buildings' | 'min_rare_weight' | 'min_net_heat' | 'min_footprint')
  * @param {Object} optimizationOptions - 优化器专用选项
  * @returns {Object} { optimalScheme, initialPower, optimalPower, strategy, initialObjective, optimalObjective, changes }
  */
@@ -682,11 +690,12 @@ export async function optimizeProliferatorStrategy(gameData, schemeData, setting
   // 根据策略选择计算函数
   const calculateResult = strategy === 'min_net_heat' ? calculateOreHeat
     : strategy === 'min_rare_weight' ? calculateRareWeight
-    : calculatePower; // min_power 和 min_footprint 都用 calculatePower
+    : calculatePower; // min_power / min_footprint / min_buildings 都用 calculatePower
 
   // 1. 输出初始信息
   const strategyName = strategy === 'min_net_heat' ? '最小净热值'
     : strategy === 'min_footprint' ? '最小占地'
+    : strategy === 'min_buildings' ? '最小建筑数'
     : strategy === 'min_rare_weight' ? '珍稀权重'
     : '最小电力';
   if (onLog) {
@@ -785,7 +794,12 @@ export async function optimizeProliferatorStrategy(gameData, schemeData, setting
 
   // 4.3 按 SCC 顺序优化（单阶段完成）
   const resolved = new Map();
-  let currentScheme = structuredClone(maxScheme);
+  // 最小建筑数从用户当前方案出发：增产剂生产链本身也要占建筑，
+  // 从"全物品最高等级"起步容易把整条增产剂链带进来，反而比初始方案更多建筑。
+  // 其他策略仍从最高等级方案开始下降。
+  let currentScheme = strategy === 'min_buildings'
+    ? structuredClone(schemeData)
+    : structuredClone(maxScheme);
   let currentPower = initialPower;
   let currentObjective = initialObjective;
 
@@ -814,6 +828,17 @@ export async function optimizeProliferatorStrategy(gameData, schemeData, setting
   currentObjective = getObjectiveValue(finalValidation.result, strategy);
   currentPower = finalValidation.result.totalEnergyCost;
 
+  // 安全兜底：优化器不应返回比用户初始方案更差的结果
+  // （整数目标如建筑数存在平台/局部最优，坐标下降可能停在更差的点）。
+  let appliedChanges = result.changes;
+  if (currentObjective > initialObjective) {
+    currentScheme = structuredClone(schemeData);
+    currentObjective = initialObjective;
+    currentPower = initialPower;
+    appliedChanges = [];
+    if (onLog) onLog('优化结果劣于初始方案，保留初始方案');
+  }
+
   // 5. 输出最终结果
   const optimalObjective = currentObjective;
 
@@ -822,7 +847,7 @@ export async function optimizeProliferatorStrategy(gameData, schemeData, setting
     onLog(`策略: ${strategyName}`);
     onLog(`初始目标: ${formatObjectiveValue(initialObjective, strategy)}`);
     onLog(`最终目标: ${formatObjectiveValue(optimalObjective, strategy)}`);
-    if (result.changes.length > 0) {
+    if (appliedChanges.length > 0) {
       const reduction = initialObjective - optimalObjective;
       const percent = initialObjective > 0 ? (reduction / initialObjective * 100).toFixed(2) : '0.00';
       onLog(`目标减少: ${formatObjectiveValue(reduction, strategy)} (${percent}%)`);
@@ -838,10 +863,10 @@ export async function optimizeProliferatorStrategy(gameData, schemeData, setting
     strategy,
     initialObjective,
     optimalObjective,
-    changes: result.changes,
+    changes: appliedChanges,
     activeRecipeIndices,
-    processedCount: result.changes.length,
-    totalCount: result.changes.length
+    processedCount: appliedChanges.length,
+    totalCount: appliedChanges.length
   };
 
   } finally {

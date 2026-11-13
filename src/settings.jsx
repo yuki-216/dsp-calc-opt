@@ -1,13 +1,15 @@
-import {useContext, useState, useCallback, useRef, useEffect} from 'react';
+import {useContext, useState, useCallback, useRef, useEffect, useMemo} from 'react';
 import {CompactModeContext, DefaultSettingsContext, FuelContext, FuelSetterContext, GlobalStateContext, SchemeDataSetterContext, SettingsContext, SettingsSetterContext} from './contexts.jsx';
 import {HorizontalMultiButtonSelect} from './recipe.jsx';
 import {pro_mode_class, mkShort, isSemiOrNarrower, isMidOrNarrower} from './result.jsx';
 import {optimizeProliferatorStrategy} from './engine/proliferator-optimizer.js';
 import {FaMagic, FaChevronDown, FaChevronUp} from 'react-icons/fa';
 import {ItemIcon} from './ui_components.jsx';
-import {getFuelData} from './game_data.jsx';
+import {getFuelData, getAllowedRecipes} from './game_data.jsx';
+import {build_recipe_preset, matches_recipe_preset} from './recipe-preset.js';
 import {collectProliferatorChanges, collectProliferatorModeChanges} from './engine/proliferator-changes.js';
 import {persistGet, persistSet} from './sandbox.js';
+import {migrate_scheme_layout, default_pro_level, normalize_pro_layout} from './pro-layout.js';
 
 // 整数优化方向选项（仅决定中间等级设备的方向；最低级固定紧凑、最高级固定省料）
 // 颜色/顺序对齐增产/加速: 省料↔增产(蓝,前), 紧凑↔加速(橙,后)
@@ -25,11 +27,24 @@ export function Settings() {
     const settings = useContext(SettingsContext);
     const set_settings = useContext(SettingsSetterContext);
     const DEFAULT_SETTINGS = useContext(DefaultSettingsContext);
+    const global_state = useContext(GlobalStateContext);
+    const set_scheme_data = useContext(SchemeDataSetterContext);
+    const pro_layout = normalize_pro_layout(settings.pro_layout);
     // 优化策略(与 OptimizerControls 一致,从 localStorage 读)用于珍稀实用性修正的显示条件
     const optimStrategy = (() => {
         const saved = persistGet('dsp-optim-strategy');
         return saved === 'min_raw_ore' ? 'min_rare_weight' : (saved || 'min_rare_weight');
     })();
+
+    // 切换「无」的位置：同步迁移方案，避免布局切换改变实际计算
+    function change_pro_layout(layout) {
+        const target = normalize_pro_layout(layout);
+        if (target === pro_layout) return;
+        set_settings({pro_layout: target});
+        const recipe_data = global_state.game_data.recipe_data;
+        const defaultLevel = default_pro_level(global_state.game_data.proliferator_data);
+        set_scheme_data(prev => migrate_scheme_layout(prev, recipe_data, target, defaultLevel));
+    }
 
     // 通用设置变更函数
     function change_setting(e, name, type = 'int', minVal = 0) {
@@ -145,6 +160,22 @@ export function Settings() {
                 <input type="checkbox" checked={!!settings.proliferate_no_accelerate}
                        onChange={e => set_settings(prev => ({...prev, proliferate_no_accelerate: e.target.checked}))}/>
                 限制加速模式
+            </label>
+            <label className="d-flex align-items-center gap-1 text-nowrap"
+                   title="选择「无」选项放在哪一列；切换后方案会自动迁移，实际计算不变">
+                <span>「无」位置</span>
+                <div className="pro-mode-toggle">
+                    {[
+                        {value: 'level', label: '增产剂列'},
+                        {value: 'mode', label: '增产模式列'},
+                    ].map(({value, label}) => (
+                        <div key={value}
+                             className={`pro-mode-option ${pro_layout === value ? 'pro-mode-active' : ''}`}
+                             onClick={() => change_pro_layout(value)}>
+                            {label}
+                        </div>
+                    ))}
+                </div>
             </label>
         </div>
     </div>;
@@ -298,8 +329,8 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
         } else {
             set_show_ore_quantities?.(false);
         }
-        // 最小占地→全部模式；其他→仅增产
-        if (optimStrategy === 'min_footprint') {
+        // 最小占地/最小建筑数→全部模式；其他→仅增产
+        if (optimStrategy === 'min_footprint' || optimStrategy === 'min_buildings') {
             set_settings({proliferate_no_accelerate: false});
         } else {
             set_settings({proliferate_no_accelerate: true});
@@ -423,12 +454,13 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                 <option value="min_rare_weight">珍稀权重</option>
                 <option value="min_net_heat">最小净热值</option>
                 <option value="min_footprint">最小占地</option>
+                <option value="min_buildings">最小建筑数</option>
             </select>
             <button
                 className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1"
                 onClick={runOptimization}
                 disabled={isOptimizing || Object.keys(needs_list || {}).length === 0}
-                title={isOptimizing ? '优化进行中...' : `自动优化增产策略（${optimStrategy === 'min_rare_weight' ? '珍稀权重' : optimStrategy === 'min_net_heat' ? '最小净热值' : optimStrategy === 'min_footprint' ? '最小占地' : '最小化总耗电'}）`}
+                title={isOptimizing ? '优化进行中...' : `自动优化增产策略（${optimStrategy === 'min_rare_weight' ? '珍稀权重' : optimStrategy === 'min_net_heat' ? '最小净热值' : optimStrategy === 'min_footprint' ? '最小占地' : optimStrategy === 'min_buildings' ? '最小建筑数' : '最小化总耗电'}）`}
             >
                 <FaMagic/>
                 <span className="optim-btn-text">
@@ -521,6 +553,8 @@ export function BatchPresetControls() {
     const settings = useContext(SettingsContext);
     let game_data = global_state.game_data;
     let scheme_data = global_state.scheme_data;
+    const layout = normalize_pro_layout(settings.pro_layout);
+    const default_level = default_pro_level(game_data.proliferator_data);
 
     // 从 scheme_data 推导当前增产剂等级和增产模式（取第一个配方的值）
     let pro_num = 0;
@@ -532,6 +566,43 @@ export function BatchPresetControls() {
 
     const is_mobile = compact_mode === "mobile";
     const mob_icon = is_mobile ? 22 : undefined;
+
+    // 原版配方预设：普通=第一配方；高效=指定物品的第二配方/直接采集配方
+    // 默认显示「高效」；方案恰好匹配某个预设时自动同步按钮状态
+    const [recipe_preset, set_recipe_preset] = useState('efficient');
+    const recipe_presets = useMemo(() => {
+        const allowed_recipes = getAllowedRecipes(game_data.game_name);
+        const base = {
+            recipe_data: game_data.recipe_data,
+            item_data: global_state.item_data,
+            allowed_recipes,
+        };
+        return {
+            normal: build_recipe_preset({...base, mode: 'normal'}),
+            efficient: build_recipe_preset({...base, mode: 'efficient'}),
+        };
+    }, [game_data, global_state.item_data]);
+    const is_normal_preset = matches_recipe_preset(
+        scheme_data.item_recipe_choices, recipe_presets.normal);
+    const is_efficient_preset = matches_recipe_preset(
+        scheme_data.item_recipe_choices, recipe_presets.efficient);
+
+    useEffect(() => {
+        if (is_efficient_preset) set_recipe_preset('efficient');
+        else if (is_normal_preset) set_recipe_preset('normal');
+    }, [is_efficient_preset, is_normal_preset]);
+
+    function change_recipe_preset(mode) {
+        set_recipe_preset(mode);
+        const preset = mode === 'efficient' ? recipe_presets.efficient : recipe_presets.normal;
+        set_scheme_data(old_scheme_data => {
+            const next = structuredClone(old_scheme_data);
+            for (const [item, pos] of Object.entries(preset)) {
+                next.item_recipe_choices[item] = pos;
+            }
+            return next;
+        });
+    }
 
     let factory_doms = [];
     // TODO rename to [factory_kind]
@@ -546,7 +617,7 @@ export function BatchPresetControls() {
         }
     });
 
-    let proliferate_options = [{value: 0, label: "无"}];
+    let proliferate_options = layout === 'level' ? [{value: 0, label: "无"}] : [];
     game_data.proliferator_data.forEach((data, idx) => {
         if (idx === 0) return;
         if (data?.增产剂 != null) {
@@ -556,6 +627,10 @@ export function BatchPresetControls() {
             })
         }
     });
+    // 原布局下等级列没有「无」；若当前方案的等级还是 0（旧数据/导入），显示默认等级
+    const pro_num_values = proliferate_options.map(o => o.value);
+    const display_pro_num = layout === 'mode' && !pro_num_values.includes(pro_num)
+        ? default_level : pro_num;
 
     function change_pro_num(pro_num) {
         set_scheme_data(old_scheme_data => {
@@ -567,7 +642,16 @@ export function BatchPresetControls() {
                 const canAccelerate = proliferator & 1;  // 配方本身支持加速
                 const canExtraProduct = proliferator & 2;  // 配方本身支持增产
 
-                // 如果开启了限制加速模式，且物品只能加速（不能增产），则设置为无增产剂
+                if (layout === 'mode') {
+                    // 原布局：等级列始终写一个等级；限制加速时只把“只能加速”的配方关掉
+                    scheme_data.scheme_for_recipe[i]["增产剂等级"] = pro_num;
+                    if (noAccelerate && canAccelerate && !canExtraProduct) {
+                        scheme_data.scheme_for_recipe[i]["增产模式"] = 0;
+                    }
+                    continue;
+                }
+
+                // 当前布局：如果开启了限制加速模式，且物品只能加速（不能增产），则设置为无增产剂
                 if (noAccelerate && canAccelerate && !canExtraProduct) {
                     scheme_data.scheme_for_recipe[i]["增产剂等级"] = 0;
                 } else {
@@ -582,7 +666,27 @@ export function BatchPresetControls() {
         set_scheme_data(old_scheme_data => {
             let scheme_data = structuredClone(old_scheme_data);
             for (var i = 0; i < game_data.recipe_data.length; i++) {
-                if (!(pro_mode & game_data.recipe_data[i]["增产"])) {
+                const recipe = game_data.recipe_data[i];
+                const mask = recipe["增产"] || 0;
+
+                if (layout === 'mode') {
+                    if (!mask) continue;
+                    if (pro_mode === 0) {
+                        // 原布局：无=关闭；等级列仍保留一个等级
+                        scheme_data.scheme_for_recipe[i]["增产模式"] = 0;
+                        if (!(scheme_data.scheme_for_recipe[i]["增产剂等级"] > 0)) {
+                            scheme_data.scheme_for_recipe[i]["增产剂等级"] = default_level;
+                        }
+                    } else if (pro_mode & mask) {
+                        scheme_data.scheme_for_recipe[i]["增产模式"] = Number(pro_mode);
+                        if (!(scheme_data.scheme_for_recipe[i]["增产剂等级"] > 0)) {
+                            scheme_data.scheme_for_recipe[i]["增产剂等级"] = default_level;
+                        }
+                    }
+                    continue;
+                }
+
+                if (!(pro_mode & mask)) {
                     continue;
                 }
                 scheme_data.scheme_for_recipe[i]["增产模式"] = Number(pro_mode);
@@ -592,6 +696,7 @@ export function BatchPresetControls() {
     }
 
     const promode_options = [
+        ...(layout === 'mode' ? [{value: 0, label: "无", className: 'pro-mode-none'}] : []),
         {value: 2, label: "增产", className: pro_mode_class[2]},
         {value: 1, label: "加速", className: pro_mode_class[1]},
     ];
@@ -599,7 +704,24 @@ export function BatchPresetControls() {
     return (
         <div className="mt-3 d-inline-flex flex-wrap column-gap-3 row-gap-2 align-items-center batch-setting-container">
             <small className="fw-bold batch-title">批量预设</small>
-            <div className="d-flex pro-mode-toggle">
+            {game_data.game_name === 'Vanilla' && (
+                <div className="pro-mode-toggle">
+                    {[
+                        {value: 'normal', label: '普通',
+                         title: '所有物品使用默认第一配方'},
+                        {value: 'efficient', label: '高效',
+                         title: '卡西米尔晶体/石墨烯/碳纳米管/晶格硅/金刚石/粒子容器/临界光子选第二配方；氢/重氢/硫酸/有机晶体选直接采集配方'},
+                    ].map(({value, label, title}) => (
+                        <div key={value}
+                             className={`pro-mode-option ${recipe_preset === value ? 'pro-mode-active' : ''}`}
+                             title={title}
+                             onClick={() => change_recipe_preset(value)}>
+                            {label}
+                        </div>
+                    ))}
+                </div>
+            )}
+            <div className="pro-mode-toggle">
                 {promode_options.map(({value, label, className}) => (
                     <div key={value}
                          className={`pro-mode-option ${pro_mode == value ? 'pro-mode-active' : ''} ${className || ''}`}
@@ -610,16 +732,16 @@ export function BatchPresetControls() {
             </div>
             {isMidOrNarrower(compact_mode) ? (
                 <span className="d-inline-flex align-items-center gap-1">
-                    <ItemIcon item={proliferate_options[1]?.item_icon} size={22}/>
+                    <ItemIcon item={proliferate_options.find(o => o.value === display_pro_num)?.item_icon} size={22}/>
                     <select className="form-select form-select-sm"
                             style={{width: '4em', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
-                            value={pro_num} onChange={e => change_pro_num(Number(e.target.value))}>
+                            value={display_pro_num} onChange={e => change_pro_num(Number(e.target.value))}>
                         {proliferate_options.map(o => <option key={o.value} value={o.value}>{o.label || mkShort(o.item_icon)}</option>)}
                     </select>
                 </span>
             ) : (
                 <div className="d-flex" style={{gap: '2px'}}>
-                    <HorizontalMultiButtonSelect choice={pro_num} options={proliferate_options}
+                    <HorizontalMultiButtonSelect choice={display_pro_num} options={proliferate_options}
                                                  onChange={change_pro_num} no_gap={true} className={"raw-text-selection"}
                                                  icon_size={mob_icon} rounded={true}/>
                 </div>

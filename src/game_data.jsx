@@ -35,20 +35,29 @@
 */
 
 /**
- * 燃料数据定义（不含增产剂，增产剂从游戏数据动态获取）
- * 每个燃料包含：name(名称), heatValue(热值MJ), device(设备类型), restrict(增产限制)
+ * 燃料数据定义
+ * heatValue：实际发电热值（MJ）。火力发电厂基础热效率 80%，故按「原始热量 × 0.8」记录；
+ * 聚变/人造恒星设备按原始值记录。
+ * 增产剂物品名含不换行空格(U+00A0)，必须与 data/*.json 的 Name 逐字符一致，
+ * 否则 getFuelData 会过滤掉该选项、或图标索引失败显示 "?"。
  */
 export const FUEL_DATA_BASE = [
   { name: "无", heatValue: 0, device: "", restrict: "" },
-  { name: "煤矿", heatValue: 2.16, device: "火力发电厂", restrict: "只能增产" },
-  { name: "高能石墨", heatValue: 5.4, device: "火力发电厂", restrict: "只能增产" },
-  { name: "原油", heatValue: 3.24, device: "火力发电厂", restrict: "只能增产" },
-  { name: "氢", heatValue: 7.2, device: "火力发电厂", restrict: "只能增产" },
-  { name: "液氢燃料棒", heatValue: 43.2, device: "火力发电厂", restrict: "只能增产" },
+  { name: "煤矿", heatValue: 2.16, device: "火力发电厂", restrict: "只能增产" },          // 原始 2.7
+  { name: "高能石墨", heatValue: 5.4, device: "火力发电厂", restrict: "只能增产" },      // 原始 6.75
+  { name: "增产剂\u00A0Mk.I", heatValue: 2.592, device: "火力发电厂", restrict: "只能增产" },   // 原始 3.24
+  { name: "增产剂\u00A0Mk.II", heatValue: 7.08, device: "火力发电厂", restrict: "只能增产" },   // 原始 8.85
+  { name: "增产剂\u00A0Mk.III", heatValue: 16.96, device: "火力发电厂", restrict: "只能增产" }, // 原始 21.2
+  { name: "原油", heatValue: 3.24, device: "火力发电厂", restrict: "只能增产" },          // 原始 4.05
+  { name: "可燃冰", heatValue: 3.84, device: "火力发电厂", restrict: "只能增产" },         // 原始 4.8
+  { name: "氢", heatValue: 7.2, device: "火力发电厂", restrict: "只能增产" },            // 原始 9
+  { name: "液氢燃料棒", heatValue: 43.2, device: "火力发电厂", restrict: "只能增产" },    // 原始 54
+  { name: "燃烧单元", heatValue: 7.776, device: "火力发电厂", restrict: "只能增产" },    // 原始 9.72
+  { name: "爆破单元", heatValue: 17.28, device: "火力发电厂", restrict: "只能增产" },    // 原始 21.6
+  { name: "晶石爆破单元", heatValue: 43.2, device: "火力发电厂", restrict: "只能增产" },  // 原始 54
   { name: "氘核燃料棒", heatValue: 600, device: "微型聚变发电站", restrict: "只能增产" },
   { name: "反物质燃料棒", heatValue: 7200, device: "人造恒星", restrict: "只能加速" },
-  { name: "奇异湮灭燃料棒", heatValue: 720000, device: "人造恒星", restrict: "只能加速" },
-  { name: "可燃冰", heatValue: 3.84, device: "火力发电厂", restrict: "只能增产" }
+  { name: "奇异湮灭燃料棒", heatValue: 720000, device: "人造恒星", restrict: "只能加速" }
 ];
 
 /**
@@ -108,6 +117,8 @@ function uniq(arr) {
     return Array.from(new Set(arr));
 }
 
+import {build_recipe_preset} from './recipe-preset.js';
+
 const data_index_modules = import.meta.glob('../data/*.json', {
     import: 'default',
     eager: true,
@@ -120,7 +131,7 @@ const data_indices = Object.fromEntries(
 
 /** 数据源注册表：name=数据文件basename，display=UI显示名，version=游戏/mod版本 */
 export const GAME_DATA_SOURCES = {
-    Vanilla:     {name: "Vanilla",     data_file: "Vanilla",     version: "0.10.31.24710", display: "原版"},
+    Vanilla:     {name: "Vanilla",     data_file: "Vanilla",     version: "0.10.35.29057", display: "原版"},
     GenesisBook: {name: "GenesisBook", data_file: "GenesisBook", version: "3.0.14",          display: "创世之书"},
     OrbitalRing: {name: "OrbitalRing", data_file: "OrbitalRing", version: "1.0.7",           display: "星环"},
 };
@@ -435,12 +446,12 @@ const DEFAULT_SCHEME_DATA = {
     "item_recipe_choices": {"氢": 1},
     "scheme_for_recipe": [{"建筑": 0, "增产剂等级": 0, "增产模式": 0}],
     "selected_fuel": "无",
+    "pro_layout": "level", // 「无」选项位置，迁移逻辑见 pro-layout.js
 };
 
 /**
  * 初始化指定数据源的默认方案（配方选择 + 逐配方的建筑/增产设置）
- * 每个物品默认选 allowed_recipes 中排第一的配方——顺序即偏好顺序，
- * 如硅石默认"直接获取"而非石矿配方（见 scripts/generate_allowed_recipes.cjs）。
+ * 原版默认使用「高效」批量预设（见 recipe-preset.js），其他数据源沿用第一配方。
  * @param {Object} game_data - get_game_data 的产物
  * @returns {Object} scheme_data
  */
@@ -448,17 +459,19 @@ export function init_scheme_data(game_data) {
     let scheme_data = structuredClone(DEFAULT_SCHEME_DATA);
     let item_data = build_item_data(game_data.recipe_data);
     const allowed_recipes = getAllowedRecipes(game_data.game_name);
+    // 原版默认「高效」；mod 配方顺序/可用项不同，保持原有第一配方默认
+    const preset_mode = game_data.game_name === 'Vanilla' ? 'efficient' : 'normal';
+    const preset_choices = build_recipe_preset({
+        recipe_data: game_data.recipe_data,
+        item_data,
+        allowed_recipes,
+        mode: preset_mode,
+    });
     scheme_data.item_recipe_choices = {};
     scheme_data.scheme_for_recipe = [];
     scheme_data.selected_fuel = "无";
     for (let item in item_data) {
-        const allowed = allowed_recipes[item];
-        let default_pos = 1;
-        if (allowed && allowed.length > 0) {
-            const pos = item_data[item].indexOf(allowed[0]);
-            if (pos >= 1) default_pos = pos; // 位置 0 是物品 ID 占位，配方从 1 开始
-        }
-        scheme_data.item_recipe_choices[item] = default_pos;
+        scheme_data.item_recipe_choices[item] = preset_choices[item] ?? 1;
     }
     for (var i = 0; i < game_data.recipe_data.length; i++) {
         scheme_data.scheme_for_recipe.push({"建筑": 0, "增产剂等级": 0, "增产模式": 0});

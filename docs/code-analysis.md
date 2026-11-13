@@ -86,6 +86,9 @@ src/main.jsx
   `CalculationFailureContext`/`EngineGraphDataContext`/`FuelContext` 等）。
 - `src/App.jsx`：主页面，设置面板、原矿化、矿物可用量、批量预设。
 - `src/settings.jsx`：采矿参数、矿量/矿点模式、增产剂/自动优化设置、批量预设。
+- `src/recipe-preset.js`：批量预设「普通/高效」配方选择（高效=指定物品第二配方/直接采集；原版新方案默认高效）。
+- `src/pro-layout.js`：增产剂「无」的两种布局表示与切换迁移（等级列关闭 / 模式列关闭），保证切换不改变实际计算。
+- `src/dependency-graph-orientation.js`：依赖图四种布局方向的规范坐标变换（含 SVG path 变换），分层/重心算法复用同一套规范坐标。
 - `src/needs_list.jsx`、`src/item_select.jsx`：需求列表（物品选择器）。
 - `src/scheme_data.jsx`：生产方案初始化、按数据源的 `allowed_recipes`、方案持久化。
 - `src/result.jsx`：生产结果展示（结果表、原矿输入总需求、副产物、历史差值）。
@@ -112,7 +115,7 @@ src/main.jsx
   增产模式语义（配方的 `增产` 掩码 + 方案的 `增产模式`/`增产剂等级`）：
   - 加速（模式 1，掩码 bit0）：反应时长除以加速效果 → 设备数减少，原料消耗速度随产出同比例上升；
   - 增产（模式 2，掩码 bit1）：产出乘增产效果，反应时长不变；
-  - 透镜（模式 3，掩码 4/bit2，仅「射线接收带透镜」临界光子）：与加速同样缩短反应时长，
+  - 透镜（模式 3，掩码 4/bit2，适用于「射线接收带透镜/黑雾透镜」临界光子）：与加速同样缩短反应时长，
     但原料（引力透镜）系数先按加速效果折减——透镜消耗速度不随加速提升，单位产出的透镜
     消耗随加速倍数下降；增产剂按折减后的透镜量喷涂，消耗速度同样不随加速提升。耗电倍率
     对所有 `增产模式>0` 生效。
@@ -120,8 +123,9 @@ src/main.jsx
   `noRecipeItems`（含被原矿化物品）加 slack 变量表示"外部获取缺口"。
 - `lp-solver.js`：HiGHS WASM 求解。
 - `index.js`：`CoreEngine`，编排并映射结果（`productionByItem`/`resourceUsage`/`surplusByproducts`/
-  `recipeExecutions`/`graph`/`totalFootprint` 等）。
-- `proliferator-optimizer.js`：按目标（最小电力/珍稀权重/净热值/占地）优化各物品增产/加速/透镜方案（透镜候选见 4.2 的模式语义）。
+  `recipeExecutions`/`graph`/`totalFootprint`/`totalBuildings` 等）。
+- `proliferator-optimizer.js`：按目标（最小电力/最小建筑数/珍稀权重/净热值/占地）优化各物品增产/加速/透镜方案（透镜候选见 4.2 的模式语义）。
+- `building-count.js`：建筑统计口径的总建筑数（研究站按层数堆叠），供「最小建筑数」策略与结果表共用。
 - `rare-ore-practicality.js`：珍稀矿实用性修正。
 - （Tarjan SCC 合并前在 `graph-utils.js`，只有优化器使用，已并入 `proliferator-optimizer.js`）
 - `debug.js`：`window.__DEBUG` 调试开关。

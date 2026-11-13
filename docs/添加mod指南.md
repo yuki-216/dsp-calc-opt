@@ -34,7 +34,7 @@
 
 ```js
 export const GAME_DATA_SOURCES = {
-    Vanilla:     {name: "Vanilla",     data_file: "Vanilla",     version: "0.10.31.24710", display: "原版"},
+    Vanilla:     {name: "Vanilla",     data_file: "Vanilla",     version: "0.10.35.29057", display: "原版"},
     GenesisBook: {name: "GenesisBook", data_file: "GenesisBook", version: "3.0.14",          display: "创世之书"},
     // 新 mod:
     SomeMod:     {name: "SomeMod", data_file: "SomeMod", version: "<版本>", display: "<显示名>"},
@@ -57,7 +57,7 @@ node scripts/generate_allowed_recipes.cjs <Mod>.json allowed_recipes_<Mod>.json
 生成脚本会把**无中生有配方（空输入→直接获取）排到前面**——这是关键：若默认配方选到闭环合成配方
 （如创世之书氧↔水互需），LP 会无可行解。有"直接获取"优先直接获取可避免。
 
-> ⚠️ **不要**重新生成原版 `allowed_recipes_Vanilla.json`——它含手工调整（硅石默认直接获取、精炼油排除部分配方）。
+> ⚠️ **不要**重新生成原版 `allowed_recipes_Vanilla.json`——它含手工调整（硅石默认直接获取等）。
 
 ## 5. 数据源特有逻辑（如有）
 
@@ -94,6 +94,7 @@ node scripts/generate_allowed_recipes.cjs <Mod>.json allowed_recipes_<Mod>.json
 | **增产剂缺失** | mod 无 Mk.I/Mk.II 等 → 图标缺失/按钮残留 | `proliferator_data[i].增产剂 = null`，UI 自动隐藏 |
 | **燃料** | mod 新燃料无热值数据，不参与发电计算 | 保持现状（仅作普通物品参与生产链） |
 | **mod 移除原版物品** | 改造型 mod（如星环移除了 50 个原版物品，含能量矩阵/宇宙矩阵）会让**按名字硬编码的列表**指向不存在的物品——典型是 `FUEL_DATA_BASE`（原版燃料表）：燃料选择里出现"?"占位图标，选中后还会生成引用不存在物品的燃料配方 | `getFuelData(data)` 已按当前数据源物品表过滤；新增其它硬编码列表时务必同样先查 `data.item_icon_name[name] !== undefined` |
+| **名称空格** | 物品名可能含不换行空格（如 `增产剂\u00A0Mk.I`），用普通空格硬编码会因逐字符不相等被过滤掉，或图标索引失败显示"?" | 从数据文件复制名称，或在代码里用 `\u00A0` 转义；`FUEL_DATA_BASE` 已按此处理，并有 `tests/fuel-data.test.js` 回归 |
 | **mod 专属设施** | 新设施走通用路径（从物品的 `Speed`/`Space`/`WorkEnergyPerTick` 读取），无需改引擎；但发电设备是**按名字硬编码**的（`powerBuildingNames`/`DEVICE_POWER_CONSUMPTION`），mod 自己的发电建筑（如星环的「地上太阳」「裂变重水堆」）不会被自动识别 | 需要精确发电计算时，在 `get_game_data` 里按 `src.name` 补该 mod 的发电建筑与功率 |
 | **雪碧图** | dev 启动后 glob 不重扫新增图标 JSON | 删除旧 json 或 `npm run build` 生成后提交产物 |
 | **allowed_recipes 手工调整** | 原版版本含手工调整 | 只生成 mod 版本，勿覆盖原版 |

@@ -216,6 +216,26 @@ test('optimizeProliferatorStrategy: 掩码4配方在 min_footprint 下自动选�
     assert.ok(Math.abs(r.inputs['透镜'] - (1 / acc)) < 1e-9);
 });
 
+test('optimizeProliferatorStrategy: 掩码4配方在 min_buildings 下自动选中 MK3透镜', async () => {
+    const gd = makeLensGameData();
+    const logs = [];
+    const result = await optimizeProliferatorStrategy(
+        gd,
+        makeLensScheme(),
+        makeLensSettings(false),
+        [{id: '光子', name: '光子', count: 10000}],
+        null,
+        msg => logs.push(msg),
+        'min_buildings',
+        {}
+    );
+
+    const photon = result.optimalScheme.scheme_for_recipe[0];
+    assert.equal(photon['增产剂等级'], 3, `应选中 Mk.III,实际 ${JSON.stringify(photon)}`);
+    assert.equal(photon['增产模式'], 3, `应选中透镜模式(3),实际 ${JSON.stringify(photon)}`);
+    assert.ok(logs.some(msg => msg.includes('最小建筑数')), `日志应包含策略名,实际日志:\n${logs.join('\n')}`);
+});
+
 test('optimizeProliferatorStrategy: 限制加速模式时掩码4配方不选透镜', async () => {
     const gd = makeLensGameData();
     const result = await optimizeProliferatorStrategy(

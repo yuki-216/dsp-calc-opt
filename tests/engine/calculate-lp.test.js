@@ -58,6 +58,41 @@ test('端到端:需求齿轮×10 → 铁矿缺口/执行次数/电力聚合', as
     assert.ok(!result.surplusByproducts['齿轮']);
 });
 
+test('totalBuildings:与建筑统计同口径(设备数上取整后累加)', async () => {
+    const gd = makeGameData();
+    const scheme = makeScheme();
+    scheme.selected_fuel = '燃料';
+    const engine = new CoreEngine(gd, scheme, {is_time_unit_minute: true}, null);
+    const result = await engine.calculate([{id: '齿轮', name: '齿轮', count: 10}], gd.recipe_data);
+
+    // 齿轮 10 次 → 10/60 台 → 1;铁块 10 次 → 20/60 台 → 1;发电 0.3 次 → 0.3/60 台 → 1
+    assert.equal(result.totalBuildings, 3);
+});
+
+test('totalBuildings:研究站按 stack_research_lab 层数堆叠', async () => {
+    const gd = {
+        recipe_data: [
+            {_id: 0, 原料: {铁矿: 1}, 产物: {科技: 1}, 设施: 0, 时间: 1, Type: 0, 增产: 0},
+        ],
+        factory_data: {
+            '0': [{'名称': '研究站', '倍率': 1, '耗能': 0}],
+        },
+        proliferator_data: [],
+        proliferator_effect: [],
+    };
+    const scheme = {
+        item_recipe_choices: {},
+        scheme_for_recipe: [{'建筑': 0, '增产剂等级': 0, '增产模式': 0}],
+        selected_fuel: null,
+    };
+    const engine = new CoreEngine(gd, scheme, {is_time_unit_minute: true, stack_research_lab: 15}, null);
+    // 需求 1860 → 执行 1860 次 × (1/60) 台/次 = 31 台 → ceil(31/15) = 3 座研究站
+    const result = await engine.calculate([{id: '科技', name: '科技', count: 1860}], gd.recipe_data);
+
+    assert.equal(result.buildingDetails['科技'].设备数量, 31);
+    assert.equal(result.totalBuildings, 3);
+});
+
 test('端到端:联产物抵消——多余副产品进 surplusByproducts(正值)', async () => {
     const gd = makeGameData();
     // 加联产配方:原油→氢×1+精炼油×2;配方:氢×2→水×1(虚构但线性)
