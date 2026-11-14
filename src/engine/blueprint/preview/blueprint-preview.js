@@ -26,26 +26,41 @@ for (const [path, url] of Object.entries(import.meta.glob('../../../assets/masks
     MASK_URLS[path.split('/').pop().replace(/^mask-/, '').replace(/\.png$/, '')] = url;
 }
 
-/** 动态小方盒着色器：uTime 相位动画，盒子从 aStart 匀速移动到 aEnd（循环） */
-const BELT_ITEM_VERTEX = `
-uniform float uTime;
-attribute vec3 aStart;
-attribute vec3 aEnd;
-attribute float aPhase;
-attribute float aFreq;
+/** 传送带细杆着色器：顶面滚动箭头（与游戏预览器同一套公式），流动方向即运输方向 */
+const BELT_ROD_VERTEX = `
+attribute vec3 aCenter;
+attribute vec3 aAxisX;   // 流向 × 段长
+attribute vec3 aAxisY;   // 侧面 × 截面宽
+attribute vec3 aAxisZ;   // 天顶 × 截面厚
+attribute float aPhase;  // 链弧长锚定的相位（间距周期）
+attribute float aPeriods; // 本段长度对应的周期数
+varying float vFlow;
+varying vec3 vLocal;
 void main() {
-    float t = fract(uTime * aFreq + aPhase);
-    vec3 center = mix(aStart, aEnd, t);
-    vec4 mv = modelViewMatrix * vec4(center, 1.0);
-    mv.xyz += position; // 视图空间小立方偏移，无需定向
-    gl_Position = projectionMatrix * mv;
+    vec3 world = aCenter + aAxisX * position.x + aAxisY * position.y + aAxisZ * position.z;
+    vFlow = aPhase + (position.x + 0.5) * aPeriods;
+    vLocal = position;
+    gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 }
 `;
 
-const BELT_ITEM_FRAGMENT = `
-uniform vec3 uColor;
+const BELT_ROD_FRAGMENT = `
+uniform float uTime;
+uniform float uFlowSpeed; // 周期/秒（视觉速度 / 间距）
+uniform vec3 uBelt;
+uniform vec3 uArrow;
+varying float vFlow;
+varying vec3 vLocal;
 void main() {
-    gl_FragColor = vec4(uColor, 1.0);
+    float top = step(0.07, vLocal.z); // 杆模板 z∈[±0.08]，顶面 = +0.08
+    float across = abs(vLocal.y) * 2.0;
+    float c = fract(vFlow + across * 0.42 - uTime * uFlowSpeed);
+    float chevron = smoothstep(0.0, 0.07, c) * (1.0 - smoothstep(0.26, 0.34, c));
+    float inner = 1.0 - smoothstep(0.58, 0.66, across);
+    vec3 col = uBelt;
+    col = mix(col, uBelt * 0.75, top * smoothstep(0.78, 0.86, across) * 0.7);
+    col += uArrow * top * (chevron * inner * 0.85 + 0.04);
+    gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
 }
 `;
@@ -65,9 +80,6 @@ const bax = new THREE.Vector3();
 const bay = new THREE.Vector3();
 const baz = new THREE.Vector3();
 const bUp = new THREE.Vector3();
-const bFwd = new THREE.Vector3();
-const bSide = new THREE.Vector3();
-const bDir = new THREE.Vector3();
 
 /**
  * 分拣器臂的实例矩阵：正交基直接构造（免偏航符号推导）——
@@ -123,8 +135,9 @@ export class BlueprintPreview {
         this._view = {lat: 0.3, lon: 0.6, dist: 600, pitch: 90, heading: 0};
         this._iconLayers = [];
         this._iconsVisible = true;
-        this._beltItemMaterials = [];
+        this._beltFlowMaterials = [];
         this._startTime = performance.now();
+        this._lastRender = 0;
         this._pointers = new Map();
         this._dragStart = null;
         this._pinchDist = null;
@@ -558,19 +571,45 @@ export class BlueprintPreview {
 
     /**
      * 传送带网络（参考项目同思路，GLB 为空节点 → 程序化生成）：
-     * 节点小方块（每格一个）+ 细连接线（本格中心 → 输出目标中心）+ 动态小方盒
-     * （GPU 相位动画：uTime × 等级带速 / 段长，零每帧 CPU 开销），全部实例化、按等级分色。
+     * 节点小方块（每格一个）+ 细连接杆（顶面滚动箭头 = 流动方向，着色器逐像素绘制，
+     * 零额外实例/零每帧 CPU）。箭头相位按链弧长锚定，跨段连续；闭环接缝由节点遮盖。
      */
     _buildBeltNetwork(beltBuckets, positionsById) {
-        const VISUAL_SPEED = 2.5;                   // 视觉动画速度（世界单位/秒）：与真实带速无关，肉眼可辨即可
-        const ITEM_SPACING = 0.45;                  // 小方盒间距（世界单位，每段 2~3 盒成列车）
+        const VISUAL_SPEED = 2.5; // 箭头滚动速度（世界单位/秒）：与真实带速无关，肉眼可辨
+        const SPACING = 0.45;     // 箭头重复间距（世界单位）
 
+        // 1) 展平所有带 + Index → 带项映射（链走用）
+        const beltByIndex = new Map();
+        for (const bucket of beltBuckets.values()) {
+            for (const item of bucket) beltByIndex.set(item.b.index, item);
+        }
+
+        // 2) 链走：沿输出方向给每段分配弧长锚点；闭环在收口处由节点方块遮盖接缝
+        const visited = new Set();
+        for (const [, head] of beltByIndex) {
+            if (visited.has(head.b.index)) continue;
+            let arc = 0;
+            let cur = head;
+            let curPos = head.position;
+            while (cur && !visited.has(cur.b.index)) {
+                visited.add(cur.b.index);
+                cur.arc = arc;
+                const target = cur.b.outputObjIdx >= 0 ? positionsById.get(cur.b.outputObjIdx) : null;
+                if (!target) break;
+                const next = beltByIndex.get(cur.b.outputObjIdx);
+                if (!next || next === cur) break;
+                arc += Math.hypot(target.x - curPos.x, target.y - curPos.y, target.z - curPos.z);
+                curPos = target;
+                cur = next;
+            }
+        }
+
+        // 3) 按等级建网格：节点小方块（Basic）+ 细杆（箭头滚动 ShaderMaterial）
         for (const [modelIndex, bucket] of beltBuckets) {
             const appearance = MODEL_APPEARANCE[modelIndex] || FALLBACK_APPEARANCE;
             const color = appearance.color ?? FALLBACK_APPEARANCE.color;
-            const speed = VISUAL_SPEED;
 
-            // 1) 节点小方块：每格一个，位置即格中心（立方体无需定向）
+            // 节点小方块：每格一个（立方体无需定向）
             const nodeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
             const nodeMesh = new THREE.InstancedMesh(
                 nodeGeo,
@@ -592,85 +631,50 @@ export class BlueprintPreview {
             this.buildingGroup.add(nodeMesh);
             this.meshes.push(nodeMesh);
 
-            // 2) 细连接线 + 3) 动态小方盒：逐段收集，按有无输出分流
-            const rodItems = [];
-            const itemDescs = [];
+            // 细杆：截面 0.16，本格中心 → 输出目标中心；顶面滚动箭头
+            const rodSegs = [];
             for (let k = 0; k < bucket.length; k++) {
                 const item = bucket[k];
                 const b = item.b;
                 const target = b.outputObjIdx >= 0 ? positionsById.get(b.outputObjIdx) : null;
                 if (!target) continue;
-                const start = item.position;
-                bDir.set(target.x - start.x, target.y - start.y, target.z - start.z);
-                const len = bDir.length();
+                const len = Math.hypot(target.x - item.position.x, target.y - item.position.y, target.z - item.position.z);
                 if (len < 0.2) continue;
-                rodItems.push({start, target, len});
-                const count = Math.max(1, Math.round(len / ITEM_SPACING));
-                const freq = speed / len;
-                for (let n = 0; n < count; n++) {
-                    itemDescs.push({start, target, phase: n / count, freq});
-                }
+                rodSegs.push({item, target, len});
             }
-            if (rodItems.length) {
-                // 细线：截面 0.16 的细杆，中心到中心
-                const rodGeo = new THREE.BoxGeometry(1, 1, 1);
-                const rodMesh = new THREE.InstancedMesh(
-                    rodGeo,
-                    new THREE.MeshBasicMaterial({color}),
-                    rodItems.length,
-                );
-                for (let k = 0; k < rodItems.length; k++) {
-                    const seg = rodItems[k];
-                    bUp.set(seg.start.x, seg.start.y, seg.start.z).normalize();
-                    bFwd.set(seg.target.x - seg.start.x, seg.target.y - seg.start.y, seg.target.z - seg.start.z);
-                    bSide.crossVectors(bUp, bFwd).normalize();
-                    bax.copy(bFwd);
-                    bay.copy(bSide).multiplyScalar(0.14);
-                    baz.copy(bUp).multiplyScalar(0.14);
-                    tmpMatrix.makeBasis(bax, bay, baz);
-                    tmpPosition.set((seg.start.x + seg.target.x) / 2, (seg.start.y + seg.target.y) / 2, (seg.start.z + seg.target.z) / 2);
-                    tmpMatrix.setPosition(tmpPosition);
-                    rodMesh.setMatrixAt(k, tmpMatrix);
-                }
-                rodMesh.instanceMatrix.needsUpdate = true;
-                rodMesh.frustumCulled = false;
-                this.buildingGroup.add(rodMesh);
-                // 细线不参与拾取（属于带的视觉表现，与节点共享拾取入口即可）
-            }
-            if (itemDescs.length) {
-                // 动态小方盒：InstancedBufferGeometry + uTime 相位动画
-                const cubeTemplate = new THREE.BoxGeometry(0.22, 0.22, 0.22);
-                const geo = new THREE.InstancedBufferGeometry();
-                geo.index = cubeTemplate.index;
-                geo.setAttribute('position', cubeTemplate.getAttribute('position'));
-                const starts = new Float32Array(itemDescs.length * 3);
-                const ends = new Float32Array(itemDescs.length * 3);
-                const phases = new Float32Array(itemDescs.length);
-                const freqs = new Float32Array(itemDescs.length);
-                itemDescs.forEach((d, i) => {
-                    starts.set([d.start.x, d.start.y, d.start.z], i * 3);
-                    ends.set([d.target.x, d.target.y, d.target.z], i * 3);
-                    phases[i] = d.phase;
-                    freqs[i] = d.freq;
-                });
-                geo.setAttribute('aStart', new THREE.InstancedBufferAttribute(starts, 3));
-                geo.setAttribute('aEnd', new THREE.InstancedBufferAttribute(ends, 3));
-                geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
-                geo.setAttribute('aFreq', new THREE.InstancedBufferAttribute(freqs, 1));
-                geo.instanceCount = itemDescs.length;
-                const material = new THREE.ShaderMaterial({
-                    uniforms: {uTime: {value: 0}, uColor: {value: new THREE.Color(color)}},
-                    vertexShader: BELT_ITEM_VERTEX,
-                    fragmentShader: BELT_ITEM_FRAGMENT,
-                });
-                this._beltItemMaterials.push(material);
-                const mesh = new THREE.Mesh(geo, material);
-                mesh.frustumCulled = false;
-                this.buildingGroup.add(mesh);
-                cubeTemplate.dispose();
-            }
+            if (!rodSegs.length) continue;
+            const template = new THREE.BoxGeometry(1, 0.16, 0.16);
+            const rodGeo = new THREE.InstancedBufferGeometry();
+            rodGeo.index = template.index;
+            rodGeo.setAttribute('position', template.getAttribute('position'));
+            const phases = new Float32Array(rodSegs.length);
+            const periods = new Float32Array(rodSegs.length);
+            rodSegs.forEach((seg, i) => {
+                phases[i] = (seg.item.arc / SPACING) % 1;
+                periods[i] = seg.len / SPACING;
+            });
+            rodGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
+            rodGeo.setAttribute('aPeriods', new THREE.InstancedBufferAttribute(periods, 1));
+            rodGeo.instanceCount = rodSegs.length;
+            const material = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: {value: 0},
+                    uBelt: {value: new THREE.Color(color).multiplyScalar(0.62)},
+                    uArrow: {value: new THREE.Color(color)},
+                    uFlowSpeed: {value: VISUAL_SPEED / SPACING},
+                },
+                vertexShader: BELT_ROD_VERTEX,
+                fragmentShader: BELT_ROD_FRAGMENT,
+            });
+            this._beltFlowMaterials.push(material);
+            const mesh = new THREE.Mesh(rodGeo, material);
+            mesh.frustumCulled = false;
+            this.buildingGroup.add(mesh);
+            template.dispose();
         }
-    }    /**
+    }
+
+    /**
      * 分拣器：正交基直接对准双端（模型前向沿臂向、上方向沿径向），自然尺寸不拉伸——
      * 蓝图常见跨度（1~2 格）与模型自然臂长（≈2.06）相当，拉伸只会造成形变。
      * 模型缺失退化为拉伸盒臂。
@@ -762,7 +766,15 @@ export class BlueprintPreview {
         if (this.disposed) return;
         this._frameId = requestAnimationFrame(this._renderLoop);
         if (this._contextLost) return;
-this.renderer.render(this.scene, this.camera);
+        // 渲染帧率上限 30fps：动画基于 uTime（时间驱动），帧率与移动速度解耦，
+        // 120Hz 屏上可省约 75% 的 GPU 占用
+        const now = performance.now();
+        if (now - this._lastRender < 33) return;
+        this._lastRender = now;
+        // 动态传送带：推进箭头滚动的 uTime（GPU 相位动画，零每帧 CPU 几何计算）
+        const elapsed = (now - this._startTime) / 1000;
+        for (const m of this._beltFlowMaterials) m.uniforms.uTime.value = elapsed;
+        this.renderer.render(this.scene, this.camera);
     }
 
     _clearBuildingGroup() {
@@ -788,7 +800,7 @@ this.renderer.render(this.scene, this.camera);
         cancelAnimationFrame(this._frameId);
         this.resizeObserver.disconnect();
         this._clearBuildingGroup();
-        this._beltItemMaterials = [];
+        this._beltFlowMaterials = [];
         this._iconLayers = [];
         this._library?.dispose();
         this._library = null;
