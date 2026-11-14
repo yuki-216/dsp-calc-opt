@@ -562,16 +562,16 @@ export class BlueprintPreview {
      * （GPU 相位动画：uTime × 等级带速 / 段长，零每帧 CPU 开销），全部实例化、按等级分色。
      */
     _buildBeltNetwork(beltBuckets, positionsById) {
-        const BELT_SPEED = {35: 6, 36: 12, 37: 30}; // 各等级带速（件/秒，游戏数值）
-        const ITEM_SPACING = 0.9;                   // 小方盒间距（世界单位）
+        const VISUAL_SPEED = 2.5;                   // 视觉动画速度（世界单位/秒）：与真实带速无关，肉眼可辨即可
+        const ITEM_SPACING = 0.45;                  // 小方盒间距（世界单位，每段 2~3 盒成列车）
 
         for (const [modelIndex, bucket] of beltBuckets) {
             const appearance = MODEL_APPEARANCE[modelIndex] || FALLBACK_APPEARANCE;
             const color = appearance.color ?? FALLBACK_APPEARANCE.color;
-            const speed = BELT_SPEED[modelIndex] || 6;
+            const speed = VISUAL_SPEED;
 
             // 1) 节点小方块：每格一个，位置即格中心（立方体无需定向）
-            const nodeGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
+            const nodeGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
             const nodeMesh = new THREE.InstancedMesh(
                 nodeGeo,
                 new THREE.MeshBasicMaterial({color}),
@@ -625,8 +625,8 @@ export class BlueprintPreview {
                     bFwd.set(seg.target.x - seg.start.x, seg.target.y - seg.start.y, seg.target.z - seg.start.z);
                     bSide.crossVectors(bUp, bFwd).normalize();
                     bax.copy(bFwd);
-                    bay.copy(bSide).multiplyScalar(0.16);
-                    baz.copy(bUp).multiplyScalar(0.16);
+                    bay.copy(bSide).multiplyScalar(0.14);
+                    baz.copy(bUp).multiplyScalar(0.14);
                     tmpMatrix.makeBasis(bax, bay, baz);
                     tmpPosition.set((seg.start.x + seg.target.x) / 2, (seg.start.y + seg.target.y) / 2, (seg.start.z + seg.target.z) / 2);
                     tmpMatrix.setPosition(tmpPosition);
@@ -639,7 +639,7 @@ export class BlueprintPreview {
             }
             if (itemDescs.length) {
                 // 动态小方盒：InstancedBufferGeometry + uTime 相位动画
-                const cubeTemplate = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+                const cubeTemplate = new THREE.BoxGeometry(0.22, 0.22, 0.22);
                 const geo = new THREE.InstancedBufferGeometry();
                 geo.index = cubeTemplate.index;
                 geo.setAttribute('position', cubeTemplate.getAttribute('position'));
