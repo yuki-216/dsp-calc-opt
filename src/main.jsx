@@ -71,7 +71,7 @@ function RootApp() {
                 <SeedViewerPage onNavigate={setPage} isActive={page === 'seed-viewer'}/>
             </div>
             <div style={{display: page === 'blueprint-viewer' ? 'contents' : 'none'}}>
-                <BlueprintViewerPage/>
+                <BlueprintViewerPage needs_list={needs_list}/>
             </div>
         </ContextProvider>
     </ThemeProvider>;

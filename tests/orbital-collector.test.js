@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 
 const server = await getViteServer();
-const {computeOrbitalCollectorOutput} = await server.ssrLoadModule('/src/game_data.jsx');
+const {computeOrbitalCollectorOutput} = await server.ssrLoadModule('/src/game_data.js');
 
 test.after(async () => {
     await closeViteServer();

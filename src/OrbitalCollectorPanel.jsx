@@ -1,7 +1,7 @@
 import {useMemo, useState, useContext, useEffect} from 'react';
 import {SettingsContext, SettingsSetterContext} from './contexts.jsx';
 import {ItemIcon} from './ui_components';
-import {computeOrbitalCollectorOutput} from './game_data.jsx';
+import {computeOrbitalCollectorOutput} from './game_data.js';
 
 // 三类气态行星:各自只产 2 个物品(气巨/高产气巨 = 氢+重氢;冰巨 = 氢+可燃冰)
 const GAS_TYPES = [

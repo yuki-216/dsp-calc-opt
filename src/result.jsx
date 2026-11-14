@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
 import {DEBUG} from './engine/debug.js';
-import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.jsx';
+import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
 import {HorizontalMultiButtonSelect, Recipe} from './recipe';
 import {AutoSizedInput} from './ui_components.jsx';
@@ -1214,7 +1214,18 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <div className="d-flex flex-column gap-2 summary-right-col">
                     {building_rows.length > 0 &&
                         <fieldset className="w-fit">
-                            <legend><small>建筑统计</small></legend>
+                            <legend>
+                                <small>建筑统计</small>
+                                <small> · </small>
+                                <a
+                                    className="ssmall"
+                                    role="button"
+                                    title="按当前计算结果生成单带蓝图（蓝图查看页）"
+                                    onClick={() => onNavigate?.('blueprint-viewer')}
+                                >
+                                    <small>生成蓝图 →</small>
+                                </a>
+                            </legend>
                             <table>
                                 <tbody>{building_rows}</tbody>
                             </table>

@@ -6,7 +6,7 @@ import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 
 const server = await getViteServer();
 const {get_game_data, init_scheme_data, getAllowedRecipes, build_item_data} =
-    await server.ssrLoadModule('/src/game_data.jsx');
+    await server.ssrLoadModule('/src/game_data.js');
 const {build_recipe_preset, matches_recipe_preset} =
     await server.ssrLoadModule('/src/recipe-preset.js');
 

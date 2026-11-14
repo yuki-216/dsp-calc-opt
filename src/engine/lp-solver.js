@@ -6,6 +6,21 @@
 
 import loadHighs from 'highs';
 
+/**
+ * WASM 资产 URL：Vite 下显式引入让打包/开发服务给出正确路径。
+ * Emscripten 胶水在 Worker 里用 self.location 定位 highs.wasm（会 404），
+ * 主线程靠 document.currentScript 碰巧正确——浏览器/Worker 一律改为资产 URL。
+ * 纯 Node（测试直连 import）解析不了 ?url 子路径，动态导入失败时回退默认定位。
+ */
+async function resolveWasmUrl() {
+    try {
+        const mod = await import('highs/runtime?url');
+        return mod.default || null;
+    } catch {
+        return null;
+    }
+}
+
 let highsPromise = null;
 
 /**
@@ -14,7 +29,14 @@ let highsPromise = null;
  */
 export function getHighs() {
     if (!highsPromise) {
-        highsPromise = loadHighs();
+        highsPromise = (async () => {
+            // Node（测试/SSR）用 Emscripten 默认的 __dirname 定位；
+            // 浏览器/Worker 覆盖为 Vite 资产 URL（module worker 无 importScripts，用 self 判定）
+            const isBrowserLike = typeof document !== 'undefined' || typeof self !== 'undefined';
+            if (!isBrowserLike) return loadHighs();
+            const wasmUrl = await resolveWasmUrl();
+            return loadHighs(wasmUrl ? {locateFile: () => wasmUrl} : {});
+        })();
     }
     return highsPromise;
 }

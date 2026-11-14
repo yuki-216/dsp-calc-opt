@@ -10,7 +10,7 @@
  *   - 设备功耗作为 '电力' 原料边写入(inputs['电力'] += unitPowerCost)
  */
 
-import { ApplyBuildingMultiplier, buildItemRecipeIndex, getMiningPerUnit, getOilPerUnit } from '../game_data.jsx';
+import { ApplyBuildingMultiplier, buildItemRecipeIndex, getMiningPerUnit, getOilPerUnit } from '../game_data.js';
 
 /**
  * 从需求出发构建二部图(BFS 可达性)

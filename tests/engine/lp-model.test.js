@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// game_data.jsx 使用 Vite 专属语法(.jsx 扩展名 + import.meta.glob),
+// game_data.js 使用 Vite 专属语法(.jsx 扩展名 + import.meta.glob),
 // 通过共享的 vite SSR 实例加载引擎模块,与前端构建工具链保持一致。
 import {getViteServer, closeViteServer} from '../helpers/vite-game-data.mjs';
 

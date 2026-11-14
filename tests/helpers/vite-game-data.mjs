@@ -1,6 +1,6 @@
 /**
- * 测试辅助:共享 vite SSR 实例加载 game_data.jsx
- * game_data.jsx 顶层使用 import.meta.glob(vite 专属),纯 node 无法直接 import;
+ * 测试辅助:共享 vite SSR 实例加载 game_data.js
+ * game_data.js 顶层使用 import.meta.glob(vite 专属),纯 node 无法直接 import;
  * 通过 vite ssrLoadModule 在 node:test 中加载,全测试进程共享一个 server 实例。
  */
 import { createServer } from 'vite';

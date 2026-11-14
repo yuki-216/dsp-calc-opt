@@ -1,6 +1,7 @@
 import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {FaCubes} from 'react-icons/fa';
 import BlueprintPreviewPanel from './BlueprintPreviewPanel';
+import BlueprintGeneratorPanel from './BlueprintGeneratorPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
@@ -34,7 +35,7 @@ const rawDataBySource = Object.fromEntries(
 /** 大蓝图提示阈值：纯展示策略，不限制预览打开（方案 §7） */
 const SLOW_PREVIEW_THRESHOLD = 10000;
 
-export default function BlueprintViewerPage() {
+export default function BlueprintViewerPage({needs_list}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
@@ -109,6 +110,11 @@ export default function BlueprintViewerPage() {
         set_error(err?.message || String(err));
     }, []);
 
+    // 生成面板产出蓝图串 → 自动载入预览
+    const handle_generated = useCallback((blueprint) => {
+        load_text(blueprint, '生成蓝图');
+    }, [load_text]);
+
     // dev 专用测试钩子（生产构建剔除）：自动化验证用
     useEffect(() => {
         if (import.meta.env.DEV) {
@@ -133,6 +139,7 @@ export default function BlueprintViewerPage() {
                 <h5 className="mb-0">蓝图查看器</h5>
                 <span className="text-muted ssmall">粘贴蓝图串或导入 .txt / .dspbp 文件，在行星上预览布局（预览落位为建议纬带，仅原版 200 分段行星）</span>
             </div>
+            <BlueprintGeneratorPanel needs_list={needs_list} onGenerated={handle_generated}/>
             <div className="d-flex gap-2 mb-2 align-items-start">
                 <textarea
                     className="form-control form-control-sm font-monospace"

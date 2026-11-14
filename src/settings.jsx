@@ -5,7 +5,7 @@ import {pro_mode_class, mkShort, isSemiOrNarrower, isMidOrNarrower} from './resu
 import {optimizeProliferatorStrategy} from './engine/proliferator-optimizer.js';
 import {FaMagic, FaChevronDown, FaChevronUp} from 'react-icons/fa';
 import {ItemIcon} from './ui_components.jsx';
-import {getFuelData, getAllowedRecipes} from './game_data.jsx';
+import {getFuelData, getAllowedRecipes} from './game_data.js';
 import {build_recipe_preset, matches_recipe_preset} from './recipe-preset.js';
 import {collectProliferatorChanges, collectProliferatorModeChanges} from './engine/proliferator-changes.js';
 import {persistGet, persistSet} from './sandbox.js';

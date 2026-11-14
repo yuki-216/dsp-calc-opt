@@ -1,0 +1,189 @@
+/**
+ * 机器行构建（M2 ①②）：CoreEngine.calculate() 结果 → 整数机器行。
+ *
+ * 口径：
+ *  - 发电强制不含：调用方必须用 selected_fuel='无' 重算后的结果（电力行不存在，
+ *    电力缺口由 flow-graph 转为电网外部源）；
+ *  - 排除不入图：挖矿机/原油萃取站/分馏塔/轨道采集器/抽水站/射线接收站/研究站——
+ *    量化照常，生成时剔除并告警；其产物缺口/过剩由 flow-graph 转为带端 stub；
+ *  - 整数化对齐 factory-integer-optimizer：mix 有值按 (配方, 设备等级) 拆行，
+ *    无值直接 ceil；行占流比例 = count / 该产线总台数（混排后产能由优化器保证 ≥ 需求）。
+ */
+
+import {optimizeFactoryMix, isOptimizableFactoryGroup} from '../../../factory-integer-optimizer.js';
+import {machineKindOf, buildRawRecipeIndex, MACHINE_SIZE, rowSpacing} from './geometry.js';
+
+// 不入图的建筑（工厂名精确/包含匹配）；记录原因供 UI 明示
+const EXCLUDED_EXACT = {
+    '原油萃取站': '特殊占地建筑（方案 §10）',
+    '轨道采集器': '气态行星采集设施',
+    '抽水站': '临水建筑，需手动放置',
+    '射线接收站': '特殊占地建筑（方案 §10）',
+};
+const EXCLUDED_INCLUDES = [
+    ['挖矿机', '采矿设施不入图，产物按外部供给接入'],
+    ['采矿机', '采矿设施不入图，产物按外部供给接入'],
+    ['分馏塔', '分馏塔不入图（v1），产物按外部供给接入'],
+    ['研究站', '研究站不入图（v1），请手动处理'],
+];
+
+function classifyExclusion(factoryName) {
+    if (EXCLUDED_EXACT[factoryName]) return EXCLUDED_EXACT[factoryName];
+    for (const [keyword, reason] of EXCLUDED_INCLUDES) {
+        if (factoryName.includes(keyword)) return reason;
+    }
+    return null;
+}
+
+/**
+ * @param {Object} engineResult CoreEngine.calculate() 返回值（须为排除电力重算后的结果）
+ * @param {Object} ctx
+ * @param {Object} ctx.gameData get_game_data() 结果（factory_data/proliferator_*）
+ * @param {Object} ctx.schemeData 方案数据（scheme_for_recipe/item_recipe_choices）
+ * @param {Object} ctx.settings 全局设置（factory_optimize_mode 等）
+ * @param {Array} ctx.rawRecipes data/<源>.json 原始 recipes（游戏 ID/Factories 来源）
+ * @param {number} [ctx.maxRowSpan=Infinity] 单行最大经向格数（档位 C）——
+ *        超长产线按此拆成多行（每行 ≤ maxCount 台，台数均衡分摊），行共享 productionIndex
+ * @returns {{rows: Array, warnings: string[], excluded: Array<{item,factoryName,reason}>, gameIdOf: number[]}}
+ */
+export function buildMachineRows(engineResult, {gameData, schemeData, settings, rawRecipes, maxRowSpan = Infinity}) {
+    const {facilityItemIds, gameIdOf} = buildRawRecipeIndex(rawRecipes);
+    const displayMainIndex = buildDisplayMainIndex(engineResult);
+    const rows = [];
+    const warnings = [];
+    const excluded = [];
+    let productionIndex = 0;
+
+    for (const [itemKey, detail] of Object.entries(engineResult.buildingDetails || {})) {
+        if (itemKey === '电力') continue; // 发电行：强制不含（selected_fuel='无' 时本就不存在，双保险）
+        if (!(detail.设备数量 > 0)) continue;
+        const factoryName = detail.factoryName;
+        if (!factoryName) continue; // 纯无中生有(Type -2)：无建筑
+
+        const exclusionReason = classifyExclusion(factoryName);
+        if (exclusionReason) {
+            excluded.push({item: itemKey, factoryName, reason: exclusionReason});
+            continue;
+        }
+
+        const recipeIdx = displayMainIndex.has(itemKey) ? displayMainIndex.get(itemKey) : null;
+        if (recipeIdx === null) {
+            warnings.push(`${itemKey}:未能回链配方,该产线已跳过`);
+            continue;
+        }
+        const kind = machineKindOf(factoryName);
+        const facilityIdx = gameData.recipe_data[recipeIdx]?.设施;
+        const levelItemIds = facilityItemIds[facilityIdx];
+        if (!levelItemIds || !levelItemIds.length) {
+            warnings.push(`${itemKey}:设施组缺少机器 itemId 映射,该产线已跳过`);
+            continue;
+        }
+        const schemeRecipe = schemeData?.scheme_for_recipe?.[recipeIdx] || {};
+        const baseIndex = Number(schemeRecipe['建筑']) || 0;
+        const graphNode = engineResult.graph?.recipes?.get(String(recipeIdx));
+        if (!graphNode) {
+            warnings.push(`${itemKey}:计算图缺少配方节点,该产线已跳过`);
+            continue;
+        }
+
+        // 整数化：mix 拆 (配方,等级) 多行；null → 单行 ceil
+        const levels = gameData.factory_data?.[String(facilityIdx)] || [];
+        const direction = settings?.factory_optimize_mode;
+        const mixResult = isOptimizableFactoryGroup(levels)
+            ? optimizeFactoryMix({c: detail.设备数量, levels, baseIndex, direction})
+            : null;
+        const totalExact = detail.设备数量;
+        const execCount = detail.执行次数;
+
+        /** 单行净流（件/min）：单次执行净量 × 执行次数 × 行占流比 */
+        const makeRow = (levelIndex, count, flowScale) => {
+            const net = {};
+            for (const [item, qty] of Object.entries(graphNode.outputs)) {
+                net[item] = (net[item] || 0) + qty * execCount * flowScale;
+            }
+            for (const [item, qty] of Object.entries(graphNode.inputs)) {
+                net[item] = (net[item] || 0) - qty * execCount * flowScale;
+            }
+            const outputs = {};
+            const inputs = {};
+            for (const [item, rate] of Object.entries(net)) {
+                if (rate > 1e-9) outputs[item] = rate;
+                else if (rate < -1e-9) inputs[item] = -rate;
+            }
+            rows.push({
+                productionIndex,
+                recipeIdx,
+                gameRecipeId: gameIdOf[recipeIdx],
+                mainItem: itemKey,
+                kind,
+                machineItemId: levelItemIds[levelIndex] ?? levelItemIds[baseIndex],
+                levelIndex,
+                count,
+                exactCount: totalExact * flowScale,
+                outputs,
+                inputs,
+                proliferatorInfo: graphNode.proliferatorInfo || {level: 0, mode: 0},
+                facilityIdx,
+            });
+        };
+
+        /** 按档位 C 拆行：maxCount 台/行，台数均衡分摊（行占流比 = 台数/产线总台数） */
+        const makeRowsChunked = (levelIndex, count, total) => {
+            const size = MACHINE_SIZE[kind];
+            const maxCount = Number.isFinite(maxRowSpan)
+                ? Math.max(1, Math.floor((maxRowSpan - size.along) / rowSpacing(kind)) + 1)
+                : count;
+            const lines = Math.ceil(count / maxCount);
+            const balanced = Math.ceil(count / lines);
+            let left = count;
+            while (left > 0) {
+                const n = Math.min(left, balanced);
+                makeRow(levelIndex, n, n / total);
+                left -= n;
+            }
+        };
+
+        if (mixResult && mixResult.mix.length > 0) {
+            for (const {levelIndex, count} of mixResult.mix) {
+                makeRowsChunked(levelIndex, count, mixResult.total);
+            }
+        } else {
+            makeRowsChunked(baseIndex, Math.ceil(totalExact), Math.ceil(totalExact));
+        }
+        productionIndex += 1;
+    }
+
+    return {rows, warnings, excluded, gameIdOf};
+}
+
+/**
+ * 复算 displayMainByRecipe（与 engine/index.js:118-140 完全同规则），
+ * 返回 展示主物品 → 配方下标。buildingDetails 以主物品为键且同键后写覆盖
+ * （index.js:215 直接赋值），这里用同样的"后写覆盖"保持回链一致。
+ */
+function buildDisplayMainIndex(engineResult) {
+    const surplusByproducts = engineResult.surplusByproducts || {};
+    const allMainItems = new Set();
+    for (const node of engineResult.graph.recipes.values()) allMainItems.add(node.mainItem);
+
+    const dmToRecipe = new Map();
+    for (const [recipeKey, node] of engineResult.graph.recipes) {
+        const outputs = Object.keys(node.outputs);
+        let dm = node.mainItem;
+        if (outputs.length > 1) {
+            let bestSurplus = Infinity, bestNet = -Infinity;
+            for (const o of outputs) {
+                if (o !== node.mainItem && allMainItems.has(o)) continue;
+                const sur = surplusByproducts[o] || 0;
+                const net = (node.outputs[o] || 0) - (node.inputs[o] || 0);
+                if (sur < bestSurplus - 1e-9 || (Math.abs(sur - bestSurplus) <= 1e-9 && net > bestNet)) {
+                    dm = o;
+                    bestSurplus = sur;
+                    bestNet = net;
+                }
+            }
+        }
+        dmToRecipe.set(dm, Number(recipeKey));
+    }
+    return dmToRecipe;
+}

@@ -1,6 +1,6 @@
 import {useRef, useState} from 'react';
 import {FaFileExport, FaFileImport} from 'react-icons/fa';
-import {GAME_DATA_SOURCES, get_game_data} from './game_data.jsx';
+import {GAME_DATA_SOURCES, get_game_data} from './game_data.js';
 import {safe_parse_json} from './contexts.jsx';
 import {persistGet, persistSet} from './sandbox.js';
 import {

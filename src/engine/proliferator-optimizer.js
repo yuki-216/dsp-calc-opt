@@ -8,7 +8,7 @@
  */
 
 import { CoreEngine } from './index.js';
-import { GlobalState, FUEL_DATA_BASE, buildItemRecipeIndex } from '../game_data.jsx';
+import { GlobalState, FUEL_DATA_BASE, buildItemRecipeIndex } from '../game_data.js';
 import { validateFinalProliferatorChoices } from './proliferator-final-validation.js';
 import { formatAdaptivePrecision } from '../numeric.js';
 import {

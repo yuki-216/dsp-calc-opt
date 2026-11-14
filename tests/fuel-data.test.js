@@ -4,10 +4,10 @@ import fs from 'node:fs';
 
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 
-// ~ 加载 game_data.jsx（import.meta.glob 需要 Vite SSR）
+// ~ 加载 game_data.js（import.meta.glob 需要 Vite SSR）
 const server = await getViteServer();
 const {get_game_data, getFuelData, getFuelRecipe} =
-    await server.ssrLoadModule('/src/game_data.jsx');
+    await server.ssrLoadModule('/src/game_data.js');
 
 test.after(async () => {
     await closeViteServer();
