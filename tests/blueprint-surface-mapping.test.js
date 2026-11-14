@@ -9,6 +9,8 @@ import {
     resolveBlueprintPlacement,
     computeAreaOrigins,
     buildingWorldTransform,
+    buildingFlatPlacements,
+    FLAT_GRID_SPACING,
     LATITUDE_STEP,
 } from '../src/engine/blueprint/preview/surface-mapping.js';
 
@@ -125,4 +127,53 @@ test('建筑世界坐标：向北移动增加 Y，抬高增加半径', () => {
     // x 方向移动应沿赤道向东（+X 起步）
     const east = buildingWorldTransform(origin, {localOffset: {x: 5, y: 0, z: 0}});
     assert.ok(east.position.x > 0);
+});
+
+test('平面落位：单区域原点为空时 position = localOffset × 格距，+Z 天顶', () => {
+    const areas = [{
+        index: 0, parentIndex: -1, tropicAnchor: 0, areaSegments: 200,
+        anchorLocalOffsetX: 0, anchorLocalOffsetY: 0, width: 10, height: 10,
+    }];
+    const buildings = [
+        {areaIndex: 0, localOffset: {x: 3, y: -2, z: 1}},
+        {areaIndex: 0, localOffset: {x: 0, y: 0, z: 0}},
+    ];
+    const {placements, warnings} = buildingFlatPlacements(areas, buildings, 0);
+    assert.equal(warnings.length, 0);
+    assert.equal(placements.length, 2);
+    const S = FLAT_GRID_SPACING;
+    assert.ok(Math.abs(S - 1.2579) < 0.001, `格距应 ≈ 1.25791，实际 ${S}`);
+    assert.ok(Math.abs(placements[0].position.x - 3 * S) < 1e-9);
+    assert.ok(Math.abs(placements[0].position.y - (-2 * S)) < 1e-9, 'localOffset.y 负值向南（−Y）');
+    assert.ok(Math.abs(placements[0].position.z - 1.3333333) < 1e-6, '高度层 × 4/3');
+    assert.equal(placements[0].lat, 0, '平面姿态 lat/lon 为 0（yaw 由调用方组装）');
+    assert.equal(placements[0].lon, 0);
+    assert.ok(Math.abs(placements[1].position.x) < 1e-12);
+    // 与球面尺度一致：1 格弧长 = 格距（球面纬度步长 × 地面半径）
+    assert.ok(Math.abs(S - LATITUDE_STEP * 200.2) < 1e-9, '平面格距应等于球面地面每格弧长');
+});
+
+test('平面落位：子区域按父链锚点累加行列', () => {
+    const areas = REFERENCE_UNITS.areas;
+    // 参考单位：根区域行 3、子区域行 3+78（复用球面测试的区域表）
+    const buildings = [
+        {areaIndex: 0, localOffset: {x: 1, y: 0, z: 0}},
+        {areaIndex: 1, localOffset: {x: 5, y: 2, z: 0}},
+    ];
+    const {placements} = buildingFlatPlacements(areas, buildings, 0);
+    const S = FLAT_GRID_SPACING;
+    // 根区域 col=0/row=3；子区域 tropicAnchor=0、anchorLocalOffsetX=0 → col=0、row=81
+    assert.ok(Math.abs(placements[0].position.y - 3 * S) < 1e-9);
+    assert.ok(Math.abs(placements[1].position.x - 5 * S) < 1e-9);
+    assert.ok(Math.abs(placements[1].position.y - 83 * S) < 1e-9, '子区域行 81 + 局部 2');
+});
+
+test('平面落位：areaIndex 越界的建筑 position 为 null（渲染跳过）', () => {
+    const areas = [{
+        index: 0, parentIndex: -1, tropicAnchor: 0, areaSegments: 200,
+        anchorLocalOffsetX: 0, anchorLocalOffsetY: 0, width: 10, height: 10,
+    }];
+    const buildings = [{areaIndex: 5, localOffset: {x: 0, y: 0, z: 0}}];
+    const {placements} = buildingFlatPlacements(areas, buildings, 0);
+    assert.equal(placements[0].position, null);
 });

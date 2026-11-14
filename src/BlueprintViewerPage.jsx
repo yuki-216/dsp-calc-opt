@@ -37,6 +37,8 @@ const SLOW_PREVIEW_THRESHOLD = 10000;
 export default function BlueprintViewerPage() {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
+    const [beltAnimation, set_beltAnimation] = useState(false); // 默认关：暂停动态渲染时相机静止即零 GPU 占用
+    const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
 
     const [doc, set_doc] = useState(null);
@@ -132,7 +134,8 @@ export default function BlueprintViewerPage() {
         : [];
 
     return (
-        <div className="container-fluid px-4 py-3">
+        // flex:1 填满 #root 剩余视口（全局布局已是纵向 flex）：标题/输入/摘要固定，预览面板吸收剩余高度
+        <div className="container-fluid px-4 py-3" style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
             <div className="d-flex align-items-center gap-2 mb-2">
                 <FaCubes className="text-secondary"/>
                 <h5 className="mb-0">蓝图查看器</h5>
@@ -206,15 +209,46 @@ export default function BlueprintViewerPage() {
                         />
                         <label className="form-check-label ssmall" htmlFor="toggle-recipe-icons">配方图标</label>
                     </span>
+                    <span className="form-check form-check-inline mb-0">
+                        <input
+                            type="checkbox"
+                            className="form-check-input"
+                            id="toggle-belt-animation"
+                            checked={beltAnimation}
+                            onChange={(e) => set_beltAnimation(e.target.checked)}
+                        />
+                        <label className="form-check-label ssmall" htmlFor="toggle-belt-animation">传送带动画</label>
+                    </span>
+                    <span className="d-inline-flex align-items-center gap-2">
+                        <span className="text-muted ssmall">视角</span>
+                        <span className="btn-group btn-group-sm" role="group" aria-label="预览视角">
+                            <button
+                                type="button"
+                                className={`btn btn-outline-secondary ${projection === 'sphere' ? 'active' : ''}`}
+                                onClick={() => set_projection('sphere')}
+                            >
+                                球面
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn btn-outline-secondary ${projection === 'flat' ? 'active' : ''}`}
+                                onClick={() => set_projection('flat')}
+                            >
+                                平面
+                            </button>
+                        </span>
+                    </span>
                 </div>
             )}
             {doc && (
                 <BlueprintPreviewPanel
                     ref={panelRef}
                     code={doc.rawText}
-                    height={560}
+                    fill
+                    projection={projection}
                     icons={iconsOption}
                     iconsVisible={showIcons}
+                    beltAnimation={beltAnimation}
                     onBuildingSelect={handle_select}
                     onError={handle_render_error}
                     onReady={set_renderStats}

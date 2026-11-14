@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, onBuildingSelect, onError, onReady, icons, iconsVisible = true},
+    {code, height = 420, fill = false, projection = 'sphere', onBuildingSelect, onError, onReady, icons, iconsVisible = true, beltAnimation = false},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -36,10 +36,14 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const [loading, setLoading] = useState(false);
     const [modelProgress, setModelProgress] = useState(null);
 
-    // 图标显隐走实例方法，不触发重建
+    // 图标显隐 / 传送带动画都走实例方法，不触发重建
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);
+
+    useEffect(() => {
+        previewRef.current?.setBeltAnimation(beltAnimation);
+    }, [beltAnimation, modelProgress]);
 
     useEffect(() => {
         if (!code) return undefined;
@@ -57,6 +61,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 if (cancelled || !containerRef.current) return;
                 const doc = decodeBlueprint(code, true);
                 instance = new BlueprintPreview(containerRef.current, {
+                    projection,
                     onSelect: (info) => onSelectRef.current?.(info),
                     onError: (err) => {
                         setError(err?.message || String(err));
@@ -87,15 +92,19 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
             instance?.dispose();
             previewRef.current = null;
         };
-    }, [code, icons]);
+    }, [code, icons, projection]);
 
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
+        setBeltAnimation: (v) => previewRef.current?.setBeltAnimation(v),
     }));
 
     return (
-        <div style={{position: 'relative', height, minHeight: 240}}>
+        // fill 模式：由父级 flex 布局吸收剩余高度（引擎 ResizeObserver 自适应容器尺寸）
+        <div style={fill
+            ? {position: 'relative', flex: 1, minHeight: 240}
+            : {position: 'relative', height, minHeight: 240}}>
             <div ref={containerRef} style={{position: 'absolute', inset: 0}} />
             {loading && (
                 <div style={{

@@ -215,3 +215,58 @@ export function buildingWorldEndpoints(origin, building) {
         p2: buildingWorldTransform(origin, {...building, localOffset: building.localOffset2}).position,
     };
 }
+
+// =============== 平面（等距 2.5D）投影 ===============
+// 与源项目 algorithm-viz 的 GRID_METERS 同口径：1 蓝图格 ≈ 1.25791 世界单位
+// （球面地面半径 200.2 上每格弧长，两种模式尺度一致）。平面 = 把区域原点的
+// 经纬"展开"成网格行列，无曲面信息；局部 +Z 仍为天顶，yaw 朝向与球面赤道投影一致。
+
+/** 1 蓝图格的世界单位数（与球面地面每格弧长相同） */
+export const FLAT_GRID_SPACING = (200.2 * 2 * Math.PI) / 1000;
+
+/**
+ * 全部区域原点的平面网格行列（row/col 可为负，1 单位 = 1 蓝图格）。
+ * @returns {{rowCol: {row: number, col: number}[], warnings: string[]}} 与 areas 下标一一对应
+ */
+export function flatAreaRowCol(areas, primaryAreaIndex = 0) {
+    const {origins, warnings} = computeAreaOrigins(areas, primaryAreaIndex);
+    const rowCol = origins.map((o) => ({
+        row: o.latitude / LATITUDE_STEP,
+        col: o.longitude / pasteLongitudeStep(o.latitude),
+    }));
+    return {rowCol, warnings};
+}
+
+/**
+ * 区域内单个局部偏移的平面世界坐标（+Z 天顶，z 为高度层换算）。
+ * @param {{row: number, col: number}} rowCol - 所属区域原点行列（flatAreaRowCol）
+ * @param {{x: number, y: number, z: number}} localOffset
+ */
+export function flatPosition(rowCol, localOffset) {
+    return {
+        x: (rowCol.col + localOffset.x) * FLAT_GRID_SPACING,
+        y: (rowCol.row + localOffset.y) * FLAT_GRID_SPACING,
+        z: localOffset.z * 1.3333333,
+    };
+}
+
+/**
+ * 整张蓝图的平面落位（渲染姿态 lat=0/lon=0，yaw 朝向由调用方按 Euler(0,0,-yaw) 组装）。
+ * 注：多区域蓝图在纬度带交界处经度步长不同，列展开可能有 ≤1 格的投影差（预览语义可接受，
+ * 单区域蓝图精确——M2 生成器 v1 即单区域）。
+ *
+ * @param {Area[]} areas
+ * @param {Building[]} buildings - decoded doc.buildings
+ * @param {number} [primaryAreaIndex=0]
+ * @returns {{placements: {position: {x,y,z}, lat: number, lon: number}[], warnings: string[]}}
+ *   placements 与 buildings 下标一一对应（无有效区域的建筑 position 为 null）
+ */
+export function buildingFlatPlacements(areas, buildings, primaryAreaIndex = 0) {
+    const {rowCol, warnings} = flatAreaRowCol(areas, primaryAreaIndex);
+    const placements = buildings.map((b) => {
+        const rc = rowCol[b.areaIndex];
+        if (!rc) return {position: null, lat: 0, lon: 0};
+        return {position: flatPosition(rc, b.localOffset), lat: 0, lon: 0};
+    });
+    return {placements, warnings};
+}

@@ -12,22 +12,40 @@ const errEl = document.getElementById('err');
 const selectionEl = document.getElementById('selection');
 const codeEl = document.getElementById('code');
 
-// 调试钩子：验收期在控制台/自动化里定量检查场景
-const preview = new BlueprintPreview(stage, {
-    onSelect: (info) => {
-        if (!info) {
-            selectionEl.style.display = 'none';
-            return;
-        }
-        const b = info.building;
-        selectionEl.style.display = 'block';
-        selectionEl.textContent = `建筑 #${info.index} · itemId=${b.itemId} · modelIndex=${b.modelIndex}`
-            + ` · 区域=${b.areaIndex} · 配方=${b.recipeId || '无'} · 位置=(${b.localOffset.x.toFixed(1)}, ${b.localOffset.y.toFixed(1)})`;
-    },
-    onError: (err) => showError(err),
+// 调试钩子：验收期在控制台/自动化里定量检查场景（工厂函数：平面模式切换时重建实例）
+let lastText = null;
+let lastLabel = '粘贴蓝图';
+function createPreview() {
+    const p = new BlueprintPreview(stage, {
+        projection: document.getElementById('toggle-flat').checked ? 'flat' : 'sphere',
+        onSelect: (info) => {
+            if (!info) {
+                selectionEl.style.display = 'none';
+                return;
+            }
+            const b = info.building;
+            selectionEl.style.display = 'block';
+            selectionEl.textContent = `建筑 #${info.index} · itemId=${b.itemId} · modelIndex=${b.modelIndex}`
+                + ` · 区域=${b.areaIndex} · 配方=${b.recipeId || '无'} · 位置=(${b.localOffset.x.toFixed(1)}, ${b.localOffset.y.toFixed(1)})`;
+        },
+        onError: (err) => showError(err),
+    });
+    window.__preview = p;
+    return p;
+}
+let preview = createPreview();
+
+// 传送带动画开关（默认关：按需渲染下相机静止即零 GPU 占用）
+document.getElementById('toggle-anim').addEventListener('change', (e) => {
+    preview.setBeltAnimation(e.target.checked);
 });
-// 调试钩子：验收期在控制台/自动化里定量检查场景
-window.__preview = preview;
+
+// 平面/球面切换：整实例重建后重载当前蓝图
+document.getElementById('toggle-flat').addEventListener('change', async () => {
+    preview.dispose();
+    preview = createPreview();
+    if (lastText) await loadText(lastText, lastLabel);
+});
 
 function showError(err) {
     errEl.style.display = 'block';
@@ -41,6 +59,8 @@ function clearError() {
 }
 
 async function loadText(text, label) {
+    lastText = text;
+    lastLabel = label;
     clearError();
     try {
         const t0 = performance.now();
