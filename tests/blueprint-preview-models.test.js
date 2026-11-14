@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+import {resolveModelKey, isProceduralModel, buildingKind} from '../src/engine/blueprint/preview/catalog.js';
+import {collectParts} from '../src/engine/blueprint/preview/model-library.js';
+
+test('模型键解析：modelIndex 优先于 itemId，传送带为程序化绘制', () => {
+    assert.equal(resolveModelKey(2303, 65), 'assembler-1');
+    assert.equal(resolveModelKey(2303, 456), 'assembler-4');
+    assert.equal(resolveModelKey(2308), 'oil-refinery');
+    assert.equal(resolveModelKey(2011, 41), 'inserter-1');
+    assert.equal(resolveModelKey(2318, 456), 'assembler-4');
+    assert.equal(resolveModelKey(9999), null, '未知物品无模型键');
+    assert.equal(isProceduralModel('belt-1'), true, '传送带 GLB 为空节点，程序化绘制');
+    assert.equal(isProceduralModel('assembler-1'), false);
+    assert.equal(buildingKind(2002), 'belt');
+    assert.equal(buildingKind(2012), 'sorter');
+    assert.equal(buildingKind(2303), 'machine');
+    assert.equal(buildingKind(2104), 'station');
+});
+
+test('collectParts：LOD/碰撞体/隐藏特效跳过，世界变换烘焙进几何体', async () => {
+    const root = new THREE.Group();
+    const makeMesh = (name, x) => {
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const material = new THREE.MeshStandardMaterial({name});
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = name;
+        mesh.position.set(x, 0, 0);
+        mesh.updateMatrix();
+        return mesh;
+    };
+    root.add(makeMesh('assembler-mk-1', 0));            // 机身：套原生颜色（橙）
+    root.add(makeMesh('assembler-mk-1-lod1', 10));      // LOD：跳过
+    root.add(makeMesh('xxx-collider', 20));             // 碰撞体：跳过
+    root.add(makeMesh('smelter-2-effect', 30));         // 隐藏特效：跳过
+    root.add(makeMesh('xxx-glass', 40));                // 玻璃罩：半透明
+    root.updateMatrixWorld(true);
+
+    const result = await collectParts(root, async () => null);
+    assert.ok(result, '应有可渲染部件');
+    assert.equal(result.parts.length, 2, '只保留机身与玻璃罩');
+
+    const [solid, glass] = result.parts;
+    assert.equal(solid.material.transparent, false, '机身不透明');
+    // 原生颜色表：assembler-mk-1 = [1, 0.393, 0.077]（线性空间）
+    assert.ok(Math.abs(solid.material.color.r - 1) < 1e-6);
+    assert.ok(Math.abs(solid.material.color.g - 0.393) < 1e-5);
+    // 世界变换已烘焙：盒子位于 x=0 → 包围盒中心 x=0
+    solid.geometry.computeBoundingBox();
+    const solidCenter = new THREE.Vector3();
+    solid.geometry.boundingBox.getCenter(solidCenter);
+    assert.ok(Math.abs(solidCenter.x - 0) < 1e-6, `几何体应烘焙位置，center.x=${solidCenter.x}`);
+
+    assert.equal(glass.material.transparent, true, '玻璃罩半透明');
+    glass.geometry.computeBoundingBox();
+    const glassCenter = new THREE.Vector3();
+    glass.geometry.boundingBox.getCenter(glassCenter);
+    assert.ok(Math.abs(glassCenter.x - 40) < 1e-6, `玻璃罩偏移烘焙到 x=40，实际 ${glassCenter.x}`);
+});
+
+test('collectParts：空场景返回 null（走占位盒体路径）', async () => {
+    const root = new THREE.Group();
+    const lodOnly = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+    lodOnly.name = 'xxx-lod1';
+    root.add(lodOnly);
+    root.updateMatrixWorld(true);
+    assert.equal(await collectParts(root, async () => null), null);
+});

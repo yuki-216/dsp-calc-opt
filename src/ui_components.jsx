@@ -1,6 +1,6 @@
 import {createContext, useContext, useState, useEffect} from 'react';
 import {Dropdown, Nav, Navbar, OverlayTrigger, Tooltip} from 'react-bootstrap';
-import {FaExternalLinkAlt, FaMoon, FaProjectDiagram, FaQq, FaReact, FaSearch, FaSun} from 'react-icons/fa';
+import {FaCubes, FaExternalLinkAlt, FaMoon, FaProjectDiagram, FaQq, FaReact, FaSearch, FaSun} from 'react-icons/fa';
 import {useRegisterSW} from 'virtual:pwa-register/react';
 import {GAME_DATA_SOURCES, get_game_data} from './game_data';
 import {GameInfoContext, GameInfoSetterContext} from './contexts.jsx';
@@ -168,6 +168,13 @@ export function Header({onNavigate, currentPage}) {
         }
     }
 
+    function handle_blueprint_viewer(e) {
+        e.preventDefault();
+        if (onNavigate) {
+            onNavigate(currentPage === 'blueprint-viewer' ? 'calculator' : 'blueprint-viewer');
+        }
+    }
+
     /** 新窗口(空白计算页):不附带需求,且作为沙盒不写回父窗口的 localStorage */
     function handle_new_window(e) {
         e.preventDefault();
@@ -205,6 +212,15 @@ export function Header({onNavigate, currentPage}) {
                     >
                         <FaSearch/>
                         <span>种子查看</span>
+                    </Nav.Link>
+                    <Nav.Link
+                        href="#"
+                        className={`d-inline-flex align-items-center gap-1 ${currentPage === 'blueprint-viewer' ? 'active' : ''}`}
+                        onClick={handle_blueprint_viewer}
+                        title="粘贴或导入蓝图串，在行星上预览布局"
+                    >
+                        <FaCubes/>
+                        <span>蓝图查看</span>
                     </Nav.Link>
                     <Nav.Link
                         href="#"

@@ -6,7 +6,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 export default [
     {
-        ignores: ['dist/', 'public/search_seed.js', '.superpowers/'],
+        ignores: ['dist/', 'public/search_seed.js', 'public/basis/', '.superpowers/'],
     },
 
     js.configs.recommended,
@@ -52,7 +52,7 @@ export default [
 
     // 生成脚本（CJS）在 Node.js 中运行
     {
-        files: ['scripts/**/*.cjs'],
+        files: ['scripts/**/*.cjs', 'scripts/**/*.mjs'],
         languageOptions: {
             globals: {
                 ...globals.node,

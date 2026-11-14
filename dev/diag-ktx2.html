@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>KTX2 诊断</title>
+</head>
+<body>
+<pre id="out" style="color:#eee;background:#111;min-height:100vh;padding:12px;white-space:pre-wrap;font-size:12px"></pre>
+<script type="module">
+const out = document.getElementById('out');
+const log = (msg) => { out.textContent += msg + '\n'; };
+try {
+    const THREE = await import('/node_modules/three/build/three.module.js');
+    const {GLTFLoader} = await import('/node_modules/three/examples/jsm/loaders/GLTFLoader.js');
+    const {KTX2Loader} = await import('/node_modules/three/examples/jsm/loaders/KTX2Loader.js');
+    log('[1] three 加载 OK');
+    const canvas = document.createElement('canvas');
+    const renderer = new THREE.WebGLRenderer({canvas});
+    log('[2] WebGL renderer OK');
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier((url) => url.endsWith('basis_transcoder.js') ? '/basis/basis_transcoder.js'
+        : url.endsWith('basis_transcoder.wasm') ? '/basis/basis_transcoder.wasm' : url);
+    const ktx2 = new KTX2Loader(manager).detectSupport(renderer);
+    log('[3] KTX2Loader OK, 支持格式: ' + JSON.stringify({
+        astc: ktx2.supportsASTC?.(), etc1: ktx2.supportsETC1?.(), etc2: ktx2.supportsETC2?.(),
+        bptc: ktx2.supportsBPTC?.(), dxt: ktx2.supportsDXT?.(), pvrtc: ktx2.supportsPVRTC?.(),
+    }));
+    const loader = new GLTFLoader().setKTX2Loader(ktx2);
+    log('[4] 开始加载 oil-refinery.glb …');
+    const gltf = await loader.loadAsync('/src/assets/models/oil-refinery.glb');
+    let meshes = 0, materials = [];
+    gltf.scene.traverse((o) => { if (o.isMesh) { meshes++; materials.push(o.material?.name || '(unnamed)'); } });
+    log('[5] GLB 解析 OK: ' + meshes + ' 个网格, 材质: ' + materials.slice(0, 8).join(', '));
+    log('诊断完成：加载管线正常');
+} catch (err) {
+    log('失败: ' + (err?.message || err));
+    log(err?.stack || '');
+}
+</script>
+</body>
+</html>

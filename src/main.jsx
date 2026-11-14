@@ -5,6 +5,7 @@ import {Header, IconStyles, ThemeProvider} from './ui_components.jsx';
 import {ContextProvider} from './contexts.jsx';
 import {DependencyGraphPage} from './DependencyGraphPage.jsx';
 import SeedViewerPage from './SeedViewerPage.jsx';
+import BlueprintViewerPage from './BlueprintViewerPage.jsx';
 import {persistGet, persistSet} from './sandbox.js';
 
 // Not using 'bootstrap/dist/js/bootstrap.min.js' here, because it breaks dropdown-list
@@ -26,7 +27,7 @@ ReactDOM.createRoot(document.getElementById('icon-styles')).render(
 const STORAGE_KEY_NEEDS = 'dsp-calc-needs-list';
 
 function RootApp() {
-    const [page, setPage] = useState('calculator'); // 'calculator' | 'dependency-graph' | 'seed-viewer'
+    const [page, setPage] = useState('calculator'); // 'calculator' | 'dependency-graph' | 'seed-viewer' | 'blueprint-viewer'
     const [newTabData, setNewTabData] = useState(null);
     const [needs_list, set_needs_list] = useState(() => {
         try {
@@ -68,6 +69,9 @@ function RootApp() {
             </div>
             <div style={{display: page === 'seed-viewer' ? 'contents' : 'none'}}>
                 <SeedViewerPage onNavigate={setPage} isActive={page === 'seed-viewer'}/>
+            </div>
+            <div style={{display: page === 'blueprint-viewer' ? 'contents' : 'none'}}>
+                <BlueprintViewerPage/>
             </div>
         </ContextProvider>
     </ThemeProvider>;

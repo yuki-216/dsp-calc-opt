@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蓝图预览竖切验证（M1）</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; display: flex; flex-direction: column; height: 100vh;
+            background: #0b0e14; color: #cfd8e3; font-family: system-ui, sans-serif;
+        }
+        header { padding: 10px 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        header h1 { font-size: 14px; margin: 0 12px 0 0; font-weight: 600; color: #8fa3bf; }
+        textarea {
+            flex: 1; min-width: 280px; height: 56px; resize: vertical;
+            background: #131a26; color: #cfd8e3; border: 1px solid #2a3446; border-radius: 6px;
+            padding: 8px; font-size: 12px;
+        }
+        button {
+            background: #1d2940; color: #cfd8e3; border: 1px solid #33415c; border-radius: 6px;
+            padding: 8px 14px; cursor: pointer; font-size: 13px;
+        }
+        button:hover { background: #26344f; }
+        #stats { font-size: 12px; color: #8fa3bf; }
+        #stage { flex: 1; position: relative; }
+        #stage canvas { display: block; }
+        #selection {
+            position: absolute; left: 12px; bottom: 12px; padding: 8px 12px;
+            background: rgba(19, 26, 38, 0.9); border: 1px solid #2a3446; border-radius: 6px;
+            font-size: 12px; display: none; max-width: 460px;
+        }
+        .err { color: #ff8080; font-size: 12px; padding: 0 14px 8px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>蓝图预览竖切验证（M1）</h1>
+        <textarea id="code" placeholder="粘贴 BLUEPRINT:... 蓝图串，或点右侧按钮载入内置示例"></textarea>
+        <button id="load-paste">载入粘贴串</button>
+        <button id="load-refinery">载入炼油厂示例</button>
+        <button id="load-dense">载入超密度示例（1.4万+ 建筑）</button>
+        <span id="stats">未载入</span>
+    </header>
+    <div class="err" id="err" style="display:none"></div>
+    <div id="stage"></div>
+    <div id="selection"></div>
+    <script type="module" src="./blueprint-preview-demo.js"></script>
+</body>
+</html>
