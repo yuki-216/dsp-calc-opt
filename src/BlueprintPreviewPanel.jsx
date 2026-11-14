@@ -17,17 +17,15 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onBuildingSelect, onError, onReady, icons, iconsVisible = true, beltAnimation = false},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true},
     ref,
 ) {
     const containerRef = useRef(null);
     const previewRef = useRef(null);
     // 回调走 ref，避免父组件传内联函数导致实例反复重建
-    const onSelectRef = useRef(onBuildingSelect);
     const onErrorRef = useRef(onError);
     const onReadyRef = useRef(onReady);
     useEffect(() => {
-        onSelectRef.current = onBuildingSelect;
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
     });
@@ -36,14 +34,10 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const [loading, setLoading] = useState(false);
     const [modelProgress, setModelProgress] = useState(null);
 
-    // 图标显隐 / 传送带动画都走实例方法，不触发重建
+    // 图标显隐走实例方法，不触发重建
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);
-
-    useEffect(() => {
-        previewRef.current?.setBeltAnimation(beltAnimation);
-    }, [beltAnimation, modelProgress]);
 
     useEffect(() => {
         if (!code) return undefined;
@@ -62,7 +56,6 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 const doc = decodeBlueprint(code, true);
                 instance = new BlueprintPreview(containerRef.current, {
                     projection,
-                    onSelect: (info) => onSelectRef.current?.(info),
                     onError: (err) => {
                         setError(err?.message || String(err));
                         onErrorRef.current?.(err);
@@ -97,7 +90,6 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
-        setBeltAnimation: (v) => previewRef.current?.setBeltAnimation(v),
     }));
 
     return (

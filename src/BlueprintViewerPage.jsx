@@ -37,14 +37,12 @@ const SLOW_PREVIEW_THRESHOLD = 10000;
 export default function BlueprintViewerPage() {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
-    const [beltAnimation, set_beltAnimation] = useState(false); // 默认关：暂停动态渲染时相机静止即零 GPU 占用
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
 
     const [doc, set_doc] = useState(null);
     const [renderStats, set_renderStats] = useState(null);
     const [error, set_error] = useState(null);
-    const [selected, set_selected] = useState(null);
     const panelRef = useRef(null);
     const fileInputRef = useRef(null);
 
@@ -57,7 +55,6 @@ export default function BlueprintViewerPage() {
         const chain = [sourceName, 'Vanilla'].filter((v, i, a) => a.indexOf(v) === i);
         return {
             itemName: (id) => itemById.get(id)?.Name || ('#' + id),
-            recipeName: (id) => recipeById.get(id)?.Name || null,
             resolveIcon: (recipeId) => {
                 const productId = recipeById.get(recipeId)?.Results?.[0];
                 const iconKey = productId ? itemById.get(productId)?.IconName : null;
@@ -75,7 +72,6 @@ export default function BlueprintViewerPage() {
     const iconsOption = useMemo(() => ({url: gameDataLookup.url, resolve: gameDataLookup.resolveIcon}), [gameDataLookup]);
 
     const load_text = useCallback((text, sourceLabel) => {
-        set_selected(null);
         set_renderStats(null);
         const trimmed = (text || '').trim();
         if (!trimmed) {
@@ -108,10 +104,6 @@ export default function BlueprintViewerPage() {
         reader.onerror = () => set_error(`读取文件「${file.name}」失败`);
         reader.readAsText(file);
     }, [load_text]);
-
-    const handle_select = useCallback((info) => {
-        set_selected(info);
-    }, []);
 
     const handle_render_error = useCallback((err) => {
         set_error(err?.message || String(err));
@@ -183,10 +175,12 @@ export default function BlueprintViewerPage() {
             </div>
             {error && <div className="alert alert-danger py-1 px-2 ssmall mb-2">{error}</div>}
             {doc && (
-                <div className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-3" style={{background: 'var(--bs-body-tertiary-bg)'}}>
+                <div
+                    className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-3 align-items-center"
+                    style={{background: 'var(--bs-body-tertiary-bg)'}}
+                >
                     <span className="fw-bold">{doc.name || '(未命名)'}</span>
                     <span>游戏版本 {doc.gameVersion || '未知'}</span>
-                    <span>{doc.summary.areaCount} 区域</span>
                     <span>{doc.summary.buildingCount} 建筑</span>
                     {doc.summary.buildingCount > SLOW_PREVIEW_THRESHOLD && (
                         <span className="text-warning">建筑超过 {SLOW_PREVIEW_THRESHOLD}，渲染可能较慢</span>
@@ -199,67 +193,59 @@ export default function BlueprintViewerPage() {
                     {renderStats?.warnings?.length > 0 && (
                         <span className="text-warning">{renderStats.warnings.join('；')}</span>
                     )}
-                    <span className="form-check form-check-inline mb-0">
-                        <input
-                            type="checkbox"
-                            className="form-check-input"
-                            id="toggle-recipe-icons"
-                            checked={showIcons}
-                            onChange={(e) => set_showIcons(e.target.checked)}
-                        />
-                        <label className="form-check-label ssmall" htmlFor="toggle-recipe-icons">配方图标</label>
-                    </span>
-                    <span className="form-check form-check-inline mb-0">
-                        <input
-                            type="checkbox"
-                            className="form-check-input"
-                            id="toggle-belt-animation"
-                            checked={beltAnimation}
-                            onChange={(e) => set_beltAnimation(e.target.checked)}
-                        />
-                        <label className="form-check-label ssmall" htmlFor="toggle-belt-animation">传送带动画</label>
-                    </span>
-                    <span className="d-inline-flex align-items-center gap-2">
-                        <span className="text-muted ssmall">视角</span>
-                        <span className="btn-group btn-group-sm" role="group" aria-label="预览视角">
-                            <button
-                                type="button"
-                                className={`btn btn-outline-secondary ${projection === 'sphere' ? 'active' : ''}`}
-                                onClick={() => set_projection('sphere')}
-                            >
-                                球面
-                            </button>
-                            <button
-                                type="button"
-                                className={`btn btn-outline-secondary ${projection === 'flat' ? 'active' : ''}`}
-                                onClick={() => set_projection('flat')}
-                            >
-                                平面
-                            </button>
-                        </span>
-                    </span>
                 </div>
             )}
             {doc && (
-                <BlueprintPreviewPanel
-                    ref={panelRef}
-                    code={doc.rawText}
-                    fill
-                    projection={projection}
-                    icons={iconsOption}
-                    iconsVisible={showIcons}
-                    beltAnimation={beltAnimation}
-                    onBuildingSelect={handle_select}
-                    onError={handle_render_error}
-                    onReady={set_renderStats}
-                />
-            )}
-            {selected && (
-                <div className="border rounded p-2 mt-2 ssmall" style={{background: 'var(--bs-body-tertiary-bg)'}}>
-                    选中建筑 · {gameDataLookup.itemName(selected.building.itemId)}
-                    · 区域={selected.building.areaIndex}
-                    {selected.building.recipeId > 0 && ` · 配方：${gameDataLookup.recipeName(selected.building.recipeId) || '未知'}`}
-                    · 位置=({selected.building.localOffset.x.toFixed(1)}, {selected.building.localOffset.y.toFixed(1)})
+                <div style={{position: 'relative', flex: 1, minHeight: 240, display: 'flex'}}>
+                    <BlueprintPreviewPanel
+                        ref={panelRef}
+                        code={doc.rawText}
+                        fill
+                        projection={projection}
+                        icons={iconsOption}
+                        iconsVisible={showIcons}
+                        onError={handle_render_error}
+                        onReady={set_renderStats}
+                    />
+                    {/* 渲染窗口右上角覆盖控件：与左上角操作提示对称 */}
+                    <div
+                        className="ssmall d-inline-flex align-items-center gap-3"
+                        style={{
+                            position: 'absolute', top: 10, right: 10, zIndex: 5,
+                            background: 'rgba(11,14,20,0.72)', border: '1px solid rgba(63,79,102,0.55)',
+                            borderRadius: 6, padding: '5px 12px',
+                        }}
+                    >
+                        <label className="form-check form-check-inline mb-0" style={{color: '#cfd8e3', cursor: 'pointer'}}>
+                            <input
+                                type="checkbox"
+                                className="form-check-input"
+                                id="toggle-recipe-icons"
+                                checked={showIcons}
+                                onChange={(e) => set_showIcons(e.target.checked)}
+                            />
+                            <span className="form-check-label">配方图标</span>
+                        </label>
+                        <span className="d-inline-flex align-items-center gap-2">
+                            <span style={{color: '#8fa3bf'}}>视角</span>
+                            <span className="btn-group btn-group-sm" role="group" aria-label="预览视角">
+                                <button
+                                    type="button"
+                                    className={`btn btn-outline-secondary ${projection === 'sphere' ? 'active' : ''}`}
+                                    onClick={() => set_projection('sphere')}
+                                >
+                                    球面
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`btn btn-outline-secondary ${projection === 'flat' ? 'active' : ''}`}
+                                    onClick={() => set_projection('flat')}
+                                >
+                                    平面
+                                </button>
+                            </span>
+                        </span>
+                    </div>
                 </div>
             )}
         </div>

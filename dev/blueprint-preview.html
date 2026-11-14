@@ -25,11 +25,6 @@
         #stats { font-size: 12px; color: #8fa3bf; }
         #stage { flex: 1; position: relative; }
         #stage canvas { display: block; }
-        #selection {
-            position: absolute; left: 12px; bottom: 12px; padding: 8px 12px;
-            background: rgba(19, 26, 38, 0.9); border: 1px solid #2a3446; border-radius: 6px;
-            font-size: 12px; display: none; max-width: 460px;
-        }
         .err { color: #ff8080; font-size: 12px; padding: 0 14px 8px; white-space: pre-wrap; }
     </style>
 </head>
@@ -41,16 +36,12 @@
         <button id="load-refinery">载入炼油厂示例</button>
         <button id="load-dense">载入超密度示例（1.4万+ 建筑）</button>
         <label style="font-size: 12px; color: #8fa3bf; cursor: pointer; user-select: none;">
-            <input type="checkbox" id="toggle-anim" style="vertical-align: middle;"> 传送带动画
-        </label>
-        <label style="font-size: 12px; color: #8fa3bf; cursor: pointer; user-select: none;">
             <input type="checkbox" id="toggle-flat" style="vertical-align: middle;"> 平面模式
         </label>
         <span id="stats">未载入</span>
     </header>
     <div class="err" id="err" style="display:none"></div>
     <div id="stage"></div>
-    <div id="selection"></div>
     <script type="module" src="./blueprint-preview-demo.js"></script>
 </body>
 </html>

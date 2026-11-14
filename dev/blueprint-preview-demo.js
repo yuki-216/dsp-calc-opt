@@ -9,7 +9,6 @@ import {BlueprintPreview} from '../src/engine/blueprint/preview/blueprint-previe
 const stage = document.getElementById('stage');
 const statsEl = document.getElementById('stats');
 const errEl = document.getElementById('err');
-const selectionEl = document.getElementById('selection');
 const codeEl = document.getElementById('code');
 
 // 调试钩子：验收期在控制台/自动化里定量检查场景（工厂函数：平面模式切换时重建实例）
@@ -18,27 +17,12 @@ let lastLabel = '粘贴蓝图';
 function createPreview() {
     const p = new BlueprintPreview(stage, {
         projection: document.getElementById('toggle-flat').checked ? 'flat' : 'sphere',
-        onSelect: (info) => {
-            if (!info) {
-                selectionEl.style.display = 'none';
-                return;
-            }
-            const b = info.building;
-            selectionEl.style.display = 'block';
-            selectionEl.textContent = `建筑 #${info.index} · itemId=${b.itemId} · modelIndex=${b.modelIndex}`
-                + ` · 区域=${b.areaIndex} · 配方=${b.recipeId || '无'} · 位置=(${b.localOffset.x.toFixed(1)}, ${b.localOffset.y.toFixed(1)})`;
-        },
         onError: (err) => showError(err),
     });
     window.__preview = p;
     return p;
 }
 let preview = createPreview();
-
-// 传送带动画开关（默认关：按需渲染下相机静止即零 GPU 占用）
-document.getElementById('toggle-anim').addEventListener('change', (e) => {
-    preview.setBeltAnimation(e.target.checked);
-});
 
 // 平面/球面切换：整实例重建后重载当前蓝图
 document.getElementById('toggle-flat').addEventListener('change', async () => {

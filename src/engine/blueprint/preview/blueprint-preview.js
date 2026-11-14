@@ -72,8 +72,6 @@ void main() {
 `;
 
 const BELT_FRAGMENT = `
-uniform float uTime;
-uniform float uFlow;    // 箭头流速（源项目 1.1）
 uniform vec3 uBelt;
 uniform vec3 uSteel;
 varying vec3 vLocal;
@@ -83,8 +81,8 @@ void main() {
   // 带面按局部朝向判定（单位盒 y∈[0,1]，顶面恰在 1）：垂直升降段的顶面朝向侧面，箭头跟着贴在这一面
   float top = step(0.99, vLocal.y);
   float across = abs(vLocal.z) * 2.0;
-  // 箭头尖端在带中线、两翼向后张开，整体沿运输方向（局部 +x）移动
-  float c = fract(vFlow + across * 0.42 - uTime * uFlow);
+  // 静态箭头：尖端在带中线、两翼向后张开，位置由链相位（vFlow）锚定——流向可读，无时间项
+  float c = fract(vFlow + across * 0.42);
   float chevron = smoothstep(0.0, 0.07, c) * (1.0 - smoothstep(0.26, 0.34, c));
   float inner = 1.0 - smoothstep(0.58, 0.66, across);
   vec3 col = uBelt;
@@ -144,20 +142,16 @@ function sorterArmMatrix(item, flat = false) {
 export class BlueprintPreview {
     /**
      * @param {HTMLElement} container - 预览挂载容器（内部追加 canvas）
-     * @param {{onSelect?: (info: {index: number, building: object} | null) => void,
-     *          onError?: (err: Error) => void,
+     * @param {{onError?: (err: Error) => void,
      *          projection?: 'sphere' | 'flat'}} [options]
      *          projection：球面（默认，贴地跟随相机）/ 平面（等距 2.5D 正交，无曲面信息）
      */
     constructor(container, options = {}) {
         this.container = container;
-        this.onSelect = options.onSelect || (() => {});
         this.onError = options.onError || (() => {});
         this.projection = options.projection === 'flat' ? 'flat' : 'sphere';
         this.buildingGroup = null;
         this.meshes = [];
-        this.instanceToBuilding = [];
-        this.selectedBuildingIndex = -1;
         this.disposed = false;
 
         this.scene = new THREE.Scene();
@@ -181,21 +175,27 @@ export class BlueprintPreview {
         this.renderer.domElement.style.height = '100%';
         this.renderer.domElement.style.touchAction = 'none';
 
+        // 左上角交互提示（DOM 覆盖层，pointer-events 关闭不影响拾取，随视角模式切换内容）
+        this._hintEl = document.createElement('div');
+        this._hintEl.style.cssText = [
+            'position:absolute', 'top:10px', 'left:10px', 'padding:7px 10px',
+            'background:rgba(11,14,20,0.72)', 'border:1px solid rgba(63,79,102,0.55)', 'border-radius:6px',
+            'color:#cfd8e3', 'font:11px/1.9 system-ui,sans-serif', 'white-space:nowrap',
+            'pointer-events:none', 'user-select:none',
+        ].join(';');
+        this._hintEl.innerHTML = this._hintContent();
+        container.appendChild(this._hintEl);
+
         // 贴地跟随视角：相机始终悬停在目标点正上方、视线沿径向垂直球面（与球面相切），
         // 拖拽平移 = 在球面上移动中心点，滚轮/捏合 = 改变悬停高度（平面模式用 _flatView）
         this._view = {lat: 0.3, lon: 0.6, dist: 600, pitch: 90, heading: 0};
         this._iconLayers = [];
         this._iconsVisible = true;
-        this._beltFlowMaterials = [];
-        // 按需渲染：只在内容变化时真正 render（动画开=每帧重绘 30fps 上限；
-        // 动画关+相机静止=零渲染，rAF 循环只做标志位检查）。动画默认关（用户开关控制）。
-        this._beltAnimation = false;
-        this._beltTime = 0;      // 动画累计钟（暂停不跳相，与墙钟解耦）
-        this._lastFrame = 0;
+        // 按需渲染：只在内容变化时真正 render（相机拖拽期间受 30fps 节流）；
+        // 传送带为静态渲染（箭头图案按链相位锚定、无时间项），相机静止即零渲染
         this._needsRender = true;
         this._lastRender = 0;
         this._pointers = new Map();
-        this._dragStart = null;
         this._pinchDist = null;
 
         this._buildEnvironment();
@@ -208,6 +208,26 @@ export class BlueprintPreview {
 
         this._renderLoop = this._renderLoop.bind(this);
         this._frameId = requestAnimationFrame(this._renderLoop);
+    }
+
+    /** 左上角交互提示内容（按视角模式） */
+    _hintContent() {
+        const row = (key, text) => `<div><b style="color:#8fb8dd">${key}</b>&ensp;${text}</div>`;
+        if (this.projection === 'flat') {
+            return [
+                row('左键水平拖', '旋转视角（松手吸附 90°）'),
+                row('Ctrl / 中键拖', '平移'),
+                row('滚轮', '以光标为中心缩放'),
+                row('双击', '复位视角'),
+            ].join('');
+        }
+        return [
+            row('左键拖动', '平移视角'),
+            row('Alt 拖动', '俯仰角度'),
+            row('Ctrl / 中键拖', '旋转视角'),
+            row('滚轮', '缩放悬停高度'),
+            row('双击', '复位视角'),
+        ].join('');
     }
 
     /** 环境底座：球面=行星球体+纬带界线；平面=按内容包围盒重建（_rebuildFlatEnvironment） */
@@ -309,15 +329,18 @@ export class BlueprintPreview {
 
     _bindEvents() {
         const canvas = this.renderer.domElement;
-        // 拖动 = 在球面上平移中心点（抓取地表语义）；滚轮/双指 = 缩放悬停高度；
-        // 拖动与单击区分：位移超过阈值不视为点选（参考实现同思路）
+        // 中键拖 = 视角操作（见 _resolveDragGesture），拦截浏览器中键自动滚动
+        canvas.addEventListener('mousedown', (e) => {
+            if (e.button === 1) e.preventDefault();
+        });
+        // 拖动语义见 _resolveDragGesture；拖动与单击区分：位移超过阈值不视为点选（参考实现同思路）
         canvas.addEventListener('pointerdown', (e) => {
             try { canvas.setPointerCapture(e.pointerId); } catch { /* 合成事件的 pointerId 未激活，忽略 */ }
             this._pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
             if (this._pointers.size === 1) {
-                this._dragStart = {x: e.clientX, y: e.clientY, moved: false};
+                this._dragGesture = this._resolveDragGesture(e);
             } else {
-                this._dragStart = null; // 进入双指捏合
+                this._dragGesture = null; // 进入双指捏合
                 this._pinchDist = null;
             }
         });
@@ -327,25 +350,14 @@ export class BlueprintPreview {
             const dx = e.clientX - prev.x;
             const dy = e.clientY - prev.y;
             this._pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-            if (this._pointers.size === 1 && this._dragStart) {
-                if (Math.hypot(e.clientX - this._dragStart.x, e.clientY - this._dragStart.y) > 5) {
-                    this._dragStart.moved = true;
-                }
-                if (this.projection === 'flat') {
-                    // 平面：左键水平拖 = 无级旋转方位角（松手吸附 90° 档位）；Ctrl+拖 = 平移；
-                    // 滚轮指锚缩放也承担视角移动（光标处为缩放中心）
-                    if (e.ctrlKey) {
-                        this._flatPan(dx, dy);
-                    } else if (e.buttons & 1) {
-                        this._flatRotating = true;
-                        this._flatRotate(dx);
-                    }
-                } else if (e.ctrlKey) {
-                    this._adjustPitch(dy);
-                } else if (e.altKey) {
-                    this._adjustHeading(dx);
-                } else if (e.buttons & 1) {
-                    this._pan(dx, dy);
+            if (this._pointers.size === 1 && this._dragGesture) {
+                // 手势语义按下时已锁定（_dragGesture），中途按键变化不切换动作
+                switch (this._dragGesture) {
+                    case 'flatPan': this._flatPan(dx, dy); break;
+                    case 'flatRotate': this._flatRotating = true; this._flatRotate(dx); break;
+                    case 'pitch': this._adjustPitch(dy); break;
+                    case 'heading': this._adjustHeading(dx); break;
+                    case 'pan': this._pan(dx, dy); break;
                 }
             } else if (this._pointers.size === 2) {
                 const [a, b] = [...this._pointers.values()];
@@ -360,18 +372,14 @@ export class BlueprintPreview {
         const releasePointer = (e) => {
             this._pointers.delete(e.pointerId);
             this._pinchDist = null;
+            this._dragGesture = null;
         };
         canvas.addEventListener('pointerup', (e) => {
-            const dragStart = this._dragStart;
             releasePointer(e);
             if (this._flatRotating) {
                 this._flatRotating = false;
                 this._snapFlatAzimuth();
             }
-            if (!dragStart) return;
-            const moved = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
-            if (moved > 5) return;
-            this._pick(e);
         });
         canvas.addEventListener('pointercancel', releasePointer);
         canvas.addEventListener('wheel', (e) => {
@@ -379,9 +387,7 @@ export class BlueprintPreview {
             if (this.projection === 'flat') this._flatZoomAt(e, Math.exp(-e.deltaY * 0.0015));
             else this._zoomBy(Math.exp(e.deltaY * 0.0012));
         }, {passive: false});
-        canvas.addEventListener('dblclick', () => {
-            if (this.projection === 'flat') this.resetView(); // 平面双击复位取景
-        });
+        canvas.addEventListener('dblclick', () => this.resetView()); // 双击复位取景（球面/平面通用）
         // 上下文丢失：阻止默认（否则浏览器会移除画布），并暂停渲染等待恢复
         canvas.addEventListener('webglcontextlost', (e) => {
             e.preventDefault();
@@ -391,6 +397,24 @@ export class BlueprintPreview {
             this._contextLost = false;
             this._needsRender = true; // 恢复后立即重绘一帧
         });
+    }
+
+    /**
+     * 拖拽手势语义：在按下瞬间一次性确定，整段拖拽保持不变（中途改按键不切换动作，
+     * 消除"同一拖拽忽而旋转忽而俯仰"）。中键等效 Ctrl。
+     * 球面：左键=球面平移，Alt=俯仰，Ctrl/中键=绕目标旋转；平面：左键=旋转（松手吸附），Ctrl/中键=平移。
+     */
+    _resolveDragGesture(e) {
+        const middle = e.button === 1;
+        if (this.projection === 'flat') {
+            if (e.ctrlKey || middle) return 'flatPan';
+            if (e.button === 0) return 'flatRotate';
+            return null;
+        }
+        if (e.altKey) return 'pitch';
+        if (e.ctrlKey || middle) return 'heading';
+        if (e.button === 0) return 'pan';
+        return null;
     }
 
     /** 拖拽平移：按悬停高度换算每像素弧度，抓取地表语义（内容跟随光标，方向随旋转角） */
@@ -408,14 +432,14 @@ export class BlueprintPreview {
         this._updateCamera();
     }
 
-    /** Ctrl+拖拽：俯仰角微调（90°=垂直俯视，3°≈贴地掠射）；上拖抬高 */
+    /** Alt+拖拽：俯仰角微调（90°=垂直俯视，3°≈贴地掠射）；上拖抬高（中键等效 Ctrl=旋转，不进此分支） */
     _adjustPitch(dy) {
         const v = this._view;
         v.pitch = Math.min(90, Math.max(3, v.pitch - dy * 0.15));
         this._updateCamera();
     }
 
-    /** Alt+拖拽：旋转角（绕目标点径向的屏幕朝向），任意俯仰角下生效 */
+    /** Ctrl/中键+拖拽：旋转角（绕目标点径向的屏幕朝向），任意俯仰角下生效 */
     _adjustHeading(dx) {
         const v = this._view;
         v.heading = ((v.heading + dx * 0.3) % 360 + 360) % 360;
@@ -594,82 +618,6 @@ export class BlueprintPreview {
         this._updateCamera();
     }
 
-    /** 射线拾取实例建筑 */
-    _pick(event) {
-        const rect = this.renderer.domElement.getBoundingClientRect();
-        const pointer = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1,
-        );
-        const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(pointer, this.camera);
-        const hits = raycaster.intersectObjects(this.meshes, false);
-        if (!hits.length || hits[0].instanceId === undefined) {
-            this.setSelected(null);
-            this.onSelect(null);
-            return;
-        }
-        const mesh = hits[0].object;
-        const buildingIndex = mesh.userData.buildingIndices[hits[0].instanceId];
-        this.setSelected(buildingIndex);
-        this.onSelect({index: buildingIndex, building: this._doc.buildings[buildingIndex]});
-    }
-
-    /**
-     * 高亮选中建筑（覆盖一个略大的线框盒）；null 取消。
-     * @param {number | null} buildingIndex - Document.buildings 下标
-     */
-    setSelected(buildingIndex) {
-        this._needsRender = true; // 高亮变化 → 按需渲染（含取消选中路径）
-        if (buildingIndex === null || buildingIndex === undefined || buildingIndex < 0) {
-            this.selectedBuildingIndex = -1;
-            if (this._highlight) this._highlight.visible = false;
-            return;
-        }
-        if (!this._highlight) {
-            const geo = new THREE.BoxGeometry(1, 1, 1);
-            this._highlight = new THREE.LineSegments(
-                new THREE.EdgesGeometry(geo),
-                new THREE.LineBasicMaterial({color: 0xffd166}),
-            );
-            geo.dispose();
-            this._highlight.visible = false;
-            this.buildingGroup?.add(this._highlight);
-        }
-        const building = this._doc?.buildings[buildingIndex];
-        const placement = building ? this._placements?.[buildingIndex] : null;
-        if (!building || !placement) return;
-        this.selectedBuildingIndex = buildingIndex;
-        const {position, lat, lon} = placement;
-        tmpEuler.set(-lat, lon, -(building.yaw * Math.PI) / 180, 'YXZ');
-        tmpQuat.setFromEuler(tmpEuler);
-        // 高亮框中心与尺寸：模型建筑用实测包围盒，盒体建筑用外观表
-        const modelKey = resolveModelKey(building.itemId, building.modelIndex);
-        const entry = modelKey && !isProceduralModel(modelKey) ? this._library?.peek(modelKey) : null;
-        let centerOffset;
-        let size;
-        if (entry?.status === 'ready') {
-            size = Math.max(entry.size.x, entry.size.y, entry.size.z) * 1.15 + 0.2;
-            centerOffset = entry.center.clone().applyQuaternion(tmpQuat);
-        } else {
-            const appearance = MODEL_APPEARANCE[building.modelIndex] || FALLBACK_APPEARANCE;
-            size = Math.max(appearance.box[0], appearance.box[1], appearance.box[2]) * 1.15 + 0.2;
-            centerOffset = new THREE.Vector3(
-                appearance.offset[0], appearance.offset[2], appearance.offset[1] + appearance.box[1] / 2,
-            ).applyQuaternion(tmpQuat);
-        }
-        tmpPosition.set(
-            position.x + centerOffset.x,
-            position.y + centerOffset.y,
-            position.z + centerOffset.z,
-        );
-        tmpMatrix.compose(tmpPosition, tmpQuat, tmpScale.set(size, size, size));
-        this._highlight.matrix.copy(tmpMatrix);
-        this._highlight.matrixAutoUpdate = false;
-        this._highlight.matrixWorldNeedsUpdate = true;
-        this._highlight.visible = true;
-    }
-
     /**
      * 加载解码后的文档并重建场景（异步：首次会拉取用到的 GLB 模型）。
      * @param {Document} doc - decodeBlueprint 的结果
@@ -678,11 +626,9 @@ export class BlueprintPreview {
      */
     async load(doc, {onProgress, icons} = {}) {
         this._doc = doc;
-        this.selectedBuildingIndex = -1;
         this._clearBuildingGroup();
         this.buildingGroup = new THREE.Group();
         this.scene.add(this.buildingGroup);
-        this._highlight = null;
         if (!this._library) this._library = new ModelLibrary(this.renderer, MODEL_URLS, MASK_URLS);
 
         const {origins, warnings} = computeAreaOrigins(doc.areas, doc.primaryAreaIndex);
@@ -698,11 +644,9 @@ export class BlueprintPreview {
         const sorterItems = [];
         const neededKeys = [];
         const positionsById = new Map();
-        const placements = new Array(doc.buildings.length);
         for (let i = 0; i < doc.buildings.length; i++) {
             const b = doc.buildings[i];
             const placement = this._placementOf(b);
-            placements[i] = placement;
             if (!placement) continue;
             positionsById.set(b.index, placement.position);
             if (buildingKind(b.itemId) === 'sorter') {
@@ -735,7 +679,6 @@ export class BlueprintPreview {
                 });
             }
         }
-        this._placements = placements;
         await this._library.loadMany(neededKeys, onProgress);
 
         this.meshes = [];
@@ -758,7 +701,6 @@ export class BlueprintPreview {
         if (icons) {
             this._disposeIconLayers();
             const byUrl = new Map();
-            let iconTotal = 0;
             for (let i = 0; i < doc.buildings.length; i++) {
                 const b = doc.buildings[i];
                 const kind = buildingKind(b.itemId);
@@ -787,7 +729,6 @@ export class BlueprintPreview {
                         1 - icon.entry.y / icon.entry.total_height,
                     ],
                 });
-                iconTotal += 1;
             }
             for (const [url, items] of byUrl) {
                 const layer = new IconLayer(this.scene, {url});
@@ -795,7 +736,6 @@ export class BlueprintPreview {
                 layer.setVisible(this._iconsVisible);
                 this._iconLayers.push(layer);
             }
-            if (iconTotal > 0) warnings.push('配方图标 ' + iconTotal + ' 个');
         }
         if (this.projection === 'flat') this._rebuildFlatEnvironment();
         this.resetView();
@@ -808,7 +748,6 @@ export class BlueprintPreview {
             tmpEuler.set(-item.lat, item.lon, -(item.yaw * Math.PI) / 180, 'YXZ');
             return new THREE.Quaternion().setFromEuler(tmpEuler).multiply(MODEL_UP_FIX);
         });
-        const buildingIndices = bucket.map((item) => item.index);
         for (const part of entry.parts) {
             const mesh = new THREE.InstancedMesh(part.geometry, part.material, bucket.length);
             for (let k = 0; k < bucket.length; k++) {
@@ -819,7 +758,6 @@ export class BlueprintPreview {
                 this._buildingsBox.expandByPoint(tmpPosition);
             }
             mesh.instanceMatrix.needsUpdate = true;
-            mesh.userData.buildingIndices = buildingIndices;
             mesh.userData.buildingKey = entry.key;
             this.buildingGroup.add(mesh);
             this.meshes.push(mesh);
@@ -835,7 +773,6 @@ export class BlueprintPreview {
         const color = appearance.color ?? FALLBACK_APPEARANCE.color;
         const material = new THREE.MeshBasicMaterial({color});
         const mesh = new THREE.InstancedMesh(geometry, material, bucket.length);
-        const buildingIndices = new Array(bucket.length);
         for (let k = 0; k < bucket.length; k++) {
             const item = bucket[k];
             tmpPosition.set(item.position.x, item.position.y, item.position.z);
@@ -844,12 +781,10 @@ export class BlueprintPreview {
             tmpQuat.setFromEuler(tmpEuler);
             tmpMatrix.compose(tmpPosition, tmpQuat, tmpScale);
             mesh.setMatrixAt(k, tmpMatrix);
-            buildingIndices[k] = item.index;
             this._buildingsBox.expandByPoint(tmpPosition);
             this._buildingTops.set(item.index, {top: appearance.box[1], foot: Math.max(appearance.box[0], appearance.box[2])});
         }
         mesh.instanceMatrix.needsUpdate = true;
-        mesh.userData.buildingIndices = buildingIndices;
         mesh.userData.buildingKey = key;
         this.buildingGroup.add(mesh);
         this.meshes.push(mesh);
@@ -871,7 +806,7 @@ export class BlueprintPreview {
     /**
      * 传送带网络（参考项目 algorithm-viz 同构：GLB 为空节点 → 程序化带体）。
      * 全部带段共用单个 InstancedMesh（全蓝图 1 个 draw call、≈40 顶点/段）：
-     * 路径形态编码在实例矩阵 + 斜接端截面里，加载时写一次后 GPU 端静止（动的是 uTime）。
+     * 路径形态与箭头图案编码在实例矩阵/斜接端截面/链相位里，加载时写一次后 GPU 端完全静止。
      */
     _buildBeltNetwork(beltBuckets) {
         // 1) 展平全部带节点（index 为 Building.index，供连接图与拾取映射）
@@ -885,7 +820,6 @@ export class BlueprintPreview {
                     lon: item.lon,
                     yaw: item.b.yaw,
                     outputIndex: item.b.outputObjIdx,
-                    docIndex: item.index,
                     modelIndex: item.b.modelIndex,
                 });
             }
@@ -897,8 +831,6 @@ export class BlueprintPreview {
         const tierByIndex = {35: 0, 36: 1, 37: 2};
         const material = new THREE.ShaderMaterial({
             uniforms: {
-                uTime: {value: 0},
-                uFlow: {value: 1.1},
                 uBelt: {value: new THREE.Color('#1a2336')},
                 uSteel: {value: new THREE.Color('#8b97ab')},
                 uTiers: {value: [35, 36, 37].map((mi) => new THREE.Color(MODEL_APPEARANCE[mi].color))},
@@ -906,7 +838,6 @@ export class BlueprintPreview {
             vertexShader: BELT_VERTEX,
             fragmentShader: BELT_FRAGMENT,
         });
-        this._beltFlowMaterials.push(material);
 
         const template = new THREE.BoxGeometry(1, 1, 1, 3, 1, 1);
         template.translate(0, 0.5, 0); // y∈[0,1]：片元按 vLocal.y 判顶面
@@ -918,7 +849,6 @@ export class BlueprintPreview {
         const endSides = new Float32Array(count * 3);
         const endUps = new Float32Array(count * 3);
         const colors = new Float32Array(count);
-        const buildingIndices = new Array(count);
         const xAxis = new THREE.Vector3();
         const yAxis = new THREE.Vector3();
         const zAxis = new THREE.Vector3();
@@ -945,7 +875,6 @@ export class BlueprintPreview {
             endSides.set([shape.endSide.x, shape.endSide.y, shape.endSide.z], k * 3);
             endUps.set([shape.endUp.x, shape.endUp.y, shape.endUp.z], k * 3);
             colors[k] = tierByIndex[node.modelIndex] ?? 0;
-            buildingIndices[k] = node.docIndex;
             tmpPosition.set(node.position.x, node.position.y, node.position.z);
             this._buildingsBox.expandByPoint(tmpPosition);
         }
@@ -957,7 +886,6 @@ export class BlueprintPreview {
         mesh.geometry.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 1));
         mesh.instanceMatrix.needsUpdate = true;
         mesh.frustumCulled = false;
-        mesh.userData.buildingIndices = buildingIndices;
         mesh.userData.buildingKey = 'belt';
         this.buildingGroup.add(mesh);
         this.meshes.push(mesh);
@@ -977,7 +905,6 @@ export class BlueprintPreview {
             byKey.get(key).push(item);
         }
         for (const [key, bucket] of byKey) {
-            const buildingIndices = new Array(bucket.length);
             const entry = key.startsWith('box:') ? null : this._library.peek(key);
             const matrices = bucket.map((item) => sorterArmMatrix(item, this.projection === 'flat'));
             if (key.startsWith('box:')) {
@@ -987,10 +914,8 @@ export class BlueprintPreview {
                 const mesh = new THREE.InstancedMesh(geometry, material, bucket.length);
                 for (let k = 0; k < bucket.length; k++) {
                     mesh.setMatrixAt(k, matrices[k]);
-                    buildingIndices[k] = bucket[k].index;
                 }
                 mesh.instanceMatrix.needsUpdate = true;
-                mesh.userData.buildingIndices = buildingIndices;
                 this.buildingGroup.add(mesh);
                 this.meshes.push(mesh);
                 continue;
@@ -999,10 +924,8 @@ export class BlueprintPreview {
                 const mesh = new THREE.InstancedMesh(part.geometry, part.material, bucket.length);
                 for (let k = 0; k < bucket.length; k++) {
                     mesh.setMatrixAt(k, matrices[k]);
-                    buildingIndices[k] = bucket[k].index;
                 }
                 mesh.instanceMatrix.needsUpdate = true;
-                mesh.userData.buildingIndices = buildingIndices;
                 this.buildingGroup.add(mesh);
                 this.meshes.push(mesh);
             }
@@ -1062,39 +985,15 @@ export class BlueprintPreview {
         if (this.disposed) return;
         this._frameId = requestAnimationFrame(this._renderLoop);
         if (this._contextLost) return;
+        // 按需渲染：画面内容不变就不重绘（拖拽期间由 _needsRender 持续置位，此处 30fps 节流兜底）
         const now = performance.now();
-        const dt = Math.min((now - (this._lastFrame || now)) / 1000, 0.1); // 上限防切后台后大跳
-        this._lastFrame = now;
-        // 动态传送带：动画开时推进累计钟并请求重绘（GPU 相位动画，零每帧 CPU 几何计算）
-        if (this._beltAnimation) {
-            this._beltTime += dt;
-            for (const m of this._beltFlowMaterials) m.uniforms.uTime.value = this._beltTime;
-            this._needsRender = true;
-        }
         if (!this._needsRender || now - this._lastRender < 33) return;
         this._lastRender = now;
         this._needsRender = false;
         this.renderer.render(this.scene, this.camera);
     }
 
-    /**
-     * 传送带动画开关（配合按需渲染）：关闭时 uTime 冻结在当前相位（箭头静止而非消失），
-     * 相机静止时整个场景零渲染；开启后从冻结相位继续滚动（累计钟不跳相）。
-     * @param {boolean} enabled
-     */
-    setBeltAnimation(enabled) {
-        const next = !!enabled;
-        if (this._beltAnimation === next) return;
-        this._beltAnimation = next;
-        this._needsRender = true; // 状态切换立即重绘一帧
-    }
-
     _clearBuildingGroup() {
-        if (this._highlight) {
-            this._highlight.geometry.dispose();
-            this._highlight.material.dispose();
-            this._highlight = null;
-        }
         if (!this.buildingGroup) return;
         for (const mesh of this.meshes) {
             mesh.geometry.dispose();
@@ -1103,7 +1002,6 @@ export class BlueprintPreview {
         this.scene.remove(this.buildingGroup);
         this.buildingGroup = null;
         this.meshes = [];
-        this.instanceToBuilding = [];
     }
 
     /** 释放全部 GPU 资源并移除画布（实例不可复用，需重新创建） */
@@ -1120,7 +1018,6 @@ export class BlueprintPreview {
             }
             this._flatEnvGroup.clear();
         }
-        this._beltFlowMaterials = [];
         this._iconLayers = [];
         this._library?.dispose();
         this._library = null;
@@ -1129,5 +1026,6 @@ export class BlueprintPreview {
         const lose = this.renderer.domElement.getContext('webgl2') || this.renderer.domElement.getContext('webgl');
         lose?.getExtension('WEBGL_lose_context')?.loseContext();
         this.renderer.domElement.remove();
+        this._hintEl?.remove();
     }
 }
