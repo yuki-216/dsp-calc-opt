@@ -261,6 +261,28 @@ q = quaternion * q;
   - 若蓝图确实用 `parameters[1]` 记录速率/喷涂/层数，分析器可以继续按该口径解释，但要知道它不是游戏运行时解析。
 - 运行时堆叠/喷涂：`CargoPath` 的 `stack`（1..4）与 `inc`（增产点数）；蓝图不保存已喷涂货物的 inc。
 
+### 喷涂机
+
+- `SpraycoaterDesc.incItemId` 是允许的增产剂物品；`SpraycoaterComponent` 有 `cargoBeltId` 与 `incBeltId`。
+- 蓝图里喷涂机属 `BuildingType.Other`，`parameters` 为空；粘贴/放置时由 `PlanetFactory` 按
+  `addonAreaColPoses` 几何重新贴带：
+  - addon 0（长通道，逻辑中心在喷涂机脚下）→ **cargoBeltId**（被喷涂的货物带）；
+  - addon 1（短通道，高 1.3333、向前 -1.25，旋转 90°）→ **incBeltId**（增产剂供料带，通常在高处横跨）。
+- `InternalUpdate` 从 inc 带当前位置取货，识别 `incItemId`，设置 `incAbility`（1/2/3）与喷涂次数；
+  从 cargo 带当前位置取货，把 `inc` 设为 `min(stack, incCount+extraIncCount) × incAbility`，最大 4。
+- 因此“无供料带 = 无效”成立；但供料带靠几何通道匹配，不是 `outputObjIdx` 连接。
+
+### 自动集装机
+
+- `PilerComponent` 有 `inputBeltId/outputBeltId` 和 `PilerState`（None/Pile/Split）。
+- 粘贴后 `RematchPilerConnection` 读两个端口的 `isOutput`：
+  - slot0 是 output → Pile（输入带 → 输出带，堆叠）；
+  - slot0 不是 output → Split（拆堆）；
+  - 缺一端 → None（不工作）。
+- Pile 模式把两个 cargo 的 stack 合并，超过 4 时拆成 4 + 余数，inc 按堆叠数加权；
+  Split 模式把 stack 对半拆。需要供电（consumerRatio > 0.1）。
+- 蓝图不保存 PilerState；它由带连接方向在运行时重新判定。
+
 ---
 
 ## 10. 生成边界（本版本）
@@ -291,13 +313,15 @@ q = quaternion * q;
   - 保留 `source-conservative`：节点球+胶囊、0.46 m 带段规则，仅作源项目近似对照；
   - 建筑 OBB/8 m 空间哈希/SAT 与原生 OverlapBox 的数值语义对齐（相切不算交叠）。
 - `power.js`：2201 覆盖 10.5/连接 22.5；接电点用建筑原点（普通建筑正确，堆叠建筑未覆盖）。
-- 分拣器槽位修正/自动匹配/堆叠建筑接电点尚未实现，报告已标注未验证。
+- `spray.js`：已按原生 addon 0/1 几何匹配货物带与高处供料带；无供料带仍判无效。
+- 分拣器槽位修正/自动匹配、集装机 Pile/Split 方向、堆叠建筑接电点尚未实现，报告已标注未验证。
 
 待补（按优先级）：
 
 1. 分拣器槽位修正与 `parameters[0]` 长度一致性检查；
 2. 分拣器端点缺失时的 0.8 m 自动匹配（提高真实蓝图兼容）；
-3. 堆叠建筑（研究站/多级制造台）的接电点与碰撞；
+3. 集装机 Pile/Split 方向与两端带连接；
+4. 堆叠建筑（研究站/多级制造台）的接电点与碰撞；
 4. 覆盖/升级已有世界对象的行为（需要世界状态，分析器不建模）；
 5. 跨 Area 的 0.2 m 桶候选（需要球面世界坐标）；
 6. 带→带距离/坡度、Area/热带框的静态检查（生成器已有部分）。

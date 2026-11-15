@@ -101,3 +101,19 @@ test('多个增产剂等级 → AN_E_MULTI_PROLIFERATOR', () => {
         belt(5, {parameters: [1007, 10]}), // 000010 → B=1 → 一级
     ]), ANALYSIS_ERROR.MULTI_PROLIFERATOR);
 });
+
+test('原生贴带：addon0=货物带，addon1=高处供料带', () => {
+    const {graph, spray} = resolve([
+        belt(1, {x: 10, y: 10, z: 0, output: 2, yaw: 0}),
+        belt(2, {x: 10, y: 11, z: 0, yaw: 0}),
+        // 供料带：Unity addon1 逻辑中心 (0,1.3333,-1.25) → 蓝图 (10, 8.75, 1.3333)，方向东西
+        belt(3, {x: 10, y: 8.75, z: 1.3333, output: 4, yaw: 90, parameters: [1142, 0]}),
+        belt(4, {x: 11, y: 8.75, z: 1.3333, yaw: 90}),
+        sprayer(5, {x: 10, y: 10, z: 0}),
+    ]);
+    assert.equal(graph.sprayers.get(5).cargoBelt, 1);
+    assert.equal(graph.sprayers.get(5).feedBelt, 3);
+    assert.equal(graph.sprayers.get(5).effective, true);
+    assert.equal(graph.sprayers.get(5).level, 2);
+    assert.equal(spray.level, 2);
+});

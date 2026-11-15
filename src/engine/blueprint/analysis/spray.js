@@ -12,6 +12,8 @@ import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
     PROLIFERATOR_ITEM_LEVEL, parseBeltSignal,
 } from './rules.js';
+import {getDefaultColliderCatalog} from './collision/catalog.js';
+import {poseToLocal} from './collision/frame.js';
 
 /** 喷涂机/集装机与带格的贴合容差（米）：游戏记录里约 0.001 m */
 const ATTACH_EPSILON = 0.02;
@@ -21,7 +23,8 @@ const ATTACH_EPSILON = 0.02;
  * 喷涂机本体与带格同坐标（记录误差 < 0.001 m）；找不到带格时标记无效。
  * @param {Object} graph
  */
-export function attachBeltDevices(graph) {
+export function attachBeltDevices(graph, options = {}) {
+    const catalog = options.catalog || getDefaultColliderCatalog();
     const belts = [...graph.belts.values()];
     const nearestBelt = (device) => {
         let best = null;
@@ -41,9 +44,18 @@ export function attachBeltDevices(graph) {
     };
 
     for (const sprayer of graph.sprayers.values()) {
-        const belt = nearestBelt(sprayer);
-        sprayer.attachedBelt = belt ? belt.index : null;
-        if (!belt) {
+        const native = nativeSprayerBelts(sprayer, graph, catalog);
+        if (native) {
+            sprayer.cargoBelt = native.cargoBeltIndex;
+            sprayer.feedBelt = native.feedBeltIndex;
+            sprayer.attachedBelt = native.cargoBeltIndex;
+        } else {
+            const belt = nearestBelt(sprayer);
+            sprayer.cargoBelt = belt ? belt.index : null;
+            sprayer.feedBelt = null;
+            sprayer.attachedBelt = belt ? belt.index : null;
+        }
+        if (sprayer.attachedBelt === null) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.SPRAYER_NO_BELT,
                 message: `喷涂机 ${sprayer.index} 不在任何传送带格上，视为无效`,
@@ -78,7 +90,9 @@ export function resolveSprayLevels(graph, beltItems, ctx) {
 
     for (const sprayer of graph.sprayers.values()) {
         if (!sprayer.attachedBelt) continue;
-        const feed = findFeed(sprayer, graph, beltItems, ctx);
+        const feed = (sprayer.feedBelt !== null && sprayer.feedBelt !== undefined
+            ? feedFromBelt(graph, sprayer.feedBelt, beltItems, ctx)
+            : null) || findFeed(sprayer, graph, beltItems, ctx);
         sprayer.feed = feed;
         if (!feed) {
             graph.warnings.push({
@@ -133,6 +147,88 @@ export function resolveSprayLevels(graph, beltItems, ctx) {
     }
     const level = levels.size === 1 ? [...levels][0] : 0;
     return {level, sources};
+}
+
+/**
+ * 原生喷涂机贴带：按 PrefabDesc 的两个 addon 通道几何匹配带（PlanetFactory.TryConnAddonBuilding）。
+ * addon 0 = 货物带（被喷涂的带），addon 1 = 增产剂供料带（通常在高处横跨）。
+ * 返回 null 表示模型缺少几何，调用方退回按坐标贴带。
+ */
+function nativeSprayerBelts(sprayer, graph, catalog) {
+    const model = catalog.resolve(sprayer.record.itemId, sprayer.record.modelIndex);
+    const geometry = model?.geometry;
+    if (!geometry || !Array.isArray(geometry.addonAreaColPoses) ||
+        !Array.isArray(geometry.addonAreaSize) || geometry.addonAreaColPoses.length === 0) {
+        return null;
+    }
+    const belts = [...graph.belts.values()].filter((belt) => belt.areaIndex === sprayer.record.areaIndex);
+    const results = [];
+    for (let i = 0; i < geometry.addonAreaColPoses.length; i += 1) {
+        const type = geometry.addonAreaColPoses[i];
+        const size = geometry.addonAreaSize[i];
+        if (!type || !size) {
+            results.push(null);
+            continue;
+        }
+        const pose = poseToLocal(sprayer.record, type);
+        const length = Number(size[2]) * 1.5;
+        const a = [
+            pose.center[0] - pose.axes[2][0] * length,
+            pose.center[1] - pose.axes[2][1] * length,
+            pose.center[2] - pose.axes[2][2] * length,
+        ];
+        const b = [
+            pose.center[0] + pose.axes[2][0] * length,
+            pose.center[1] + pose.axes[2][1] * length,
+            pose.center[2] + pose.axes[2][2] * length,
+        ];
+        const logical = poseToLocal(sprayer.record, {
+            position: geometry.addonAreaPoses?.[i]?.position || [0, 0, 0],
+            rotation: [0, 0, 0, 1],
+        }).center;
+        let best = null;
+        let bestCenter = Infinity;
+        for (const belt of belts) {
+            const point = [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z];
+            const centerDistance = (point[0] - logical[0]) ** 2 + (point[1] - logical[1]) ** 2 +
+                (point[2] - logical[2]) ** 2;
+            if (centerDistance >= 1 || centerDistance >= bestCenter) continue;
+            const lineDistance = pointToSegmentDistance(point, a, b);
+            if (lineDistance >= 0.3) continue;
+            best = belt;
+            bestCenter = centerDistance;
+        }
+        results.push(best ? best.index : null);
+    }
+    return {
+        cargoBeltIndex: results[0] ?? null,
+        feedBeltIndex: results[1] ?? null,
+    };
+}
+
+function pointToSegmentDistance(point, a, b) {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const ap = [point[0] - a[0], point[1] - a[1], point[2] - a[2]];
+    const lengthSquared = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const t = lengthSquared > 1e-12
+        ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / lengthSquared))
+        : 0;
+    const dx = point[0] - (a[0] + ab[0] * t);
+    const dy = point[1] - (a[1] + ab[1] * t);
+    const dz = point[2] - (a[2] + ab[2] * t);
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function feedFromBelt(graph, beltIndex, beltItems, ctx) {
+    const belt = graph.belts.get(beltIndex);
+    if (!belt) return null;
+    const marker = parseBeltSignal(belt.parameters, {format: ctx.signalFormat}).itemId;
+    return {
+        kind: 'belt',
+        index: belt.index,
+        itemId: marker || beltItems.get(belt.index) || 0,
+        native: true,
+    };
 }
 
 /**

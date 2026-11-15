@@ -80,7 +80,7 @@ function analyzeBlueprint(doc, ctx) {
             );
         }
 
-        attachBeltDevices(graph);
+        attachBeltDevices(graph, {catalog: ctx.colliderCatalog});
         const itemInfo = resolveBeltItems(graph, ctx);
         diagnostics.itemEvidence = itemInfo.evidence;
 
