@@ -15,6 +15,8 @@ import {findDenseMergeCandidates, denseWarnings} from './dense-candidates.js';
 import {attachBeltDevices, resolveSprayLevels} from './spray.js';
 import {resolveBeltItems} from './items.js';
 import {solveStaticFlow} from './static-flow.js';
+import {analyzePower} from './power.js';
+import {analyzeCollision} from './collision/analyze-collision.js';
 import {buildProducts} from './final-products.js';
 import {buildFailureReport, buildSuccessReport} from './report.js';
 
@@ -87,6 +89,14 @@ function analyzeBlueprint(doc, ctx) {
         diagnostics.runs = flow.runs;
         diagnostics.machineRates = flow.machineRates;
 
+        const power = analyzePower(graph, ctx.power || {});
+        graph.warnings.push(...power.warnings);
+
+        const collision = ctx.collision === false
+            ? null
+            : analyzeCollision(graph, {catalog: ctx.colliderCatalog});
+        if (collision) graph.warnings.push(...collision.warnings);
+
         const products = buildProducts({
             produced: flow.produced,
             consumed: flow.consumed,
@@ -102,6 +112,8 @@ function analyzeBlueprint(doc, ctx) {
             products,
             bottlenecks: flow.bottlenecks,
             spray: {level: spray.level, sources: spray.sources},
+            power,
+            collision,
             diagnostics,
         });
     } catch (err) {

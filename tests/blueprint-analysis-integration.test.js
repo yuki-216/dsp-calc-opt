@@ -28,6 +28,8 @@ test('集成：refinery-same-side 给出确定性报告', () => {
     );
     assert.equal(report.stats.buildings, 13);
     assert.equal(report.spray.level, 0);
+    assert.equal(report.collision.ok, true, '源项目离线模型未发现碰撞');
+    assert.equal(report.power.ok, false, '样本没有电塔，供电应报告未覆盖');
 });
 
 test('集成：dense-73125 无候选节点合并，但混带导致整图拒绝且不输出产量', () => {
@@ -60,6 +62,8 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     assert.equal(report.warnings.some((warning) => warning.code.startsWith('AN_E_')), false);
     assert.equal(report.spray.level, 0);
     assert.deepEqual(report.diagnostics.denseCandidates, []);
+    assert.equal(report.power.ok, true, '生成器电塔应覆盖全部消费者并单网');
+    assert.equal(report.collision.ok, true, '生成蓝图静态/带/分拣器预检应无冲突');
 
     const gear = report.products.find((product) => product.itemName === '齿轮');
     assert.ok(gear, '应识别到最终产物齿轮');

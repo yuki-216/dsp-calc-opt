@@ -7,6 +7,7 @@
 
 import {readFileSync} from 'node:fs';
 import {createAnalysisContext} from '../../src/engine/blueprint/analysis/analyze.js';
+import {ITEM_MODEL_INDEX} from '../../src/engine/blueprint/preview/catalog.js';
 
 const RAW = JSON.parse(readFileSync(new URL('../../data/Vanilla.json', import.meta.url), 'utf8'));
 
@@ -73,7 +74,7 @@ export function inserter(index, options = {}) {
     } = options;
     const insItem = levelItem || 2010 + level;
     return {
-        num: -102, recordLayout: 'v2', index, itemId: insItem, modelIndex: 40 + level, areaIndex,
+        num: -102, recordLayout: 'v2', index, itemId: insItem, modelIndex: ITEM_MODEL_INDEX[insItem] ?? (40 + level), areaIndex,
         localOffset: point(x, y, z), yaw: 0, tilt: 0, pitch: 0,
         localOffset2: point(x2, y2, z2), yaw2: 0, tilt2: 0, pitch2: 0,
         outputObjIdx: to, inputObjIdx: from,
@@ -94,7 +95,7 @@ export function machine(index, options = {}) {
         parameters,
     } = options;
     return {
-        num: -102, recordLayout: 'v2', index, itemId: machineItem, modelIndex: 62, areaIndex,
+        num: -102, recordLayout: 'v2', index, itemId: machineItem, modelIndex: ITEM_MODEL_INDEX[machineItem] ?? 62, areaIndex,
         localOffset: point(x, y, z), yaw: 0, tilt: 0, pitch: 0,
         localOffset2: point(x, y, z), yaw2: 0, tilt2: 0, pitch2: 0,
         outputObjIdx: -1, inputObjIdx: -1,
@@ -120,7 +121,7 @@ export function station(index, options = {}) {
         parameters[slotIndex * 6 + 1] = slot.role || 0;
     });
     return {
-        num: -102, recordLayout: 'v2', index, itemId: stationItem, modelIndex: 49, areaIndex,
+        num: -102, recordLayout: 'v2', index, itemId: stationItem, modelIndex: ITEM_MODEL_INDEX[stationItem] ?? 49, areaIndex,
         localOffset: point(x, y, z), yaw: 0, tilt: 0, pitch: 0,
         localOffset2: point(x, y, z), yaw2: 0, tilt2: 0, pitch2: 0,
         outputObjIdx: -1, inputObjIdx: -1,
@@ -134,7 +135,7 @@ export function station(index, options = {}) {
 export function storage(index, options = {}) {
     const {x = 0, y = 0, z = 0, itemId: storageItem = 2101, areaIndex = 0} = options;
     return {
-        num: -102, recordLayout: 'v2', index, itemId: storageItem, modelIndex: 51, areaIndex,
+        num: -102, recordLayout: 'v2', index, itemId: storageItem, modelIndex: ITEM_MODEL_INDEX[storageItem] ?? 51, areaIndex,
         localOffset: point(x, y, z), yaw: 0, tilt: 0, pitch: 0,
         localOffset2: point(x, y, z), yaw2: 0, tilt2: 0, pitch2: 0,
         outputObjIdx: -1, inputObjIdx: -1,
@@ -153,6 +154,20 @@ export function sprayer(index, options = {}) {
         localOffset2: point(x, y, z), yaw2: 0, tilt2: 0, pitch2: 0,
         outputObjIdx: -1, inputObjIdx: -1,
         outputToSlot, inputFromSlot, outputFromSlot: 15, inputToSlot: 14,
+        outputOffset: 0, inputOffset: 0, recipeId: 0, filterId: 0,
+        parameters: [], content: '',
+    };
+}
+
+/** 电力感应塔记录（2201） */
+export function powerPole(index, options = {}) {
+    const {x = 0, y = 0, z = 0, areaIndex = 0} = options;
+    return {
+        num: -102, recordLayout: 'v2', index, itemId: 2201, modelIndex: 44, areaIndex,
+        localOffset: point(x, y, z), yaw: 0, tilt: 0, pitch: 0,
+        localOffset2: point(x, y, z), yaw2: 0, tilt2: 0, pitch2: 0,
+        outputObjIdx: -1, inputObjIdx: -1,
+        outputToSlot: 0, inputFromSlot: 0, outputFromSlot: 0, inputToSlot: 0,
         outputOffset: 0, inputOffset: 0, recipeId: 0, filterId: 0,
         parameters: [], content: '',
     };

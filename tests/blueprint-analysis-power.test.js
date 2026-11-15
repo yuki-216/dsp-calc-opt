@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {buildAnalysisGraph} from '../src/engine/blueprint/analysis/graph.js';
+import {analyzePower, POWER_COVER_RADIUS, POWER_CONNECT_DISTANCE} from '../src/engine/blueprint/analysis/power.js';
+import {ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
+import {
+    createVanillaAnalysisContext, itemId, recipeId,
+    makeDoc, belt, machine, inserter, station, sprayer, storage, powerPole,
+} from './helpers/blueprint-fixture.js';
+
+const ctx = createVanillaAnalysisContext();
+const IRON_RECIPE = recipeId('铁块', 1);
+
+function graphOf(buildings) {
+    return buildAnalysisGraph(makeDoc(buildings), ctx);
+}
+
+test('电塔覆盖与单电网', () => {
+    const power = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0}),
+    ]));
+    assert.equal(power.ok, true);
+    assert.equal(power.poles, 1);
+    assert.equal(power.consumers, 1);
+    assert.equal(power.networks, 1);
+    assert.equal(power.uncovered.length, 0);
+});
+
+test('超出 10.5 m 覆盖 → uncovered', () => {
+    const power = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: POWER_COVER_RADIUS + 0.5, y: 0}),
+    ]));
+    assert.equal(power.ok, false);
+    assert.equal(power.uncovered.length, 1);
+    assert.equal(power.uncovered[0].index, 10);
+});
+
+test('两塔 22.5 m 内单网，超过则多网', () => {
+    const close = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0}),
+        powerPole(2, {x: POWER_CONNECT_DISTANCE - 0.1, y: 0}),
+    ]));
+    assert.equal(close.networks, 1);
+
+    const far = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0}),
+        powerPole(2, {x: POWER_CONNECT_DISTANCE + 0.1, y: 0}),
+    ]));
+    assert.equal(far.networks, 2);
+    assert.equal(far.ok, false);
+});
+
+test('消费者类型：机器/分拣器/物流塔/喷涂机/监测器', () => {
+    const buildings = [
+        powerPole(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 1, y: 0}),
+        belt(20, {x: 2, y: 0, parameters: [itemId('铁矿'), 0]}),
+        inserter(11, {x: 2, y: 0, from: 20, to: 10}),
+        station(12, {x: 3, y: 0}),
+        sprayer(13, {x: 4, y: 0}),
+        {...storage(14, {x: 5, y: 0}), itemId: 2030, modelIndex: 208},
+    ];
+    const power = analyzePower(graphOf(buildings));
+    assert.equal(power.consumers, 5);
+    assert.equal(power.counts.machine, 1);
+    assert.equal(power.counts.inserter, 1);
+    assert.equal(power.counts.station, 1);
+    assert.equal(power.counts.sprayer, 1);
+    assert.equal(power.counts.monitor, 1);
+});
+
+test('无电塔但有消费者 → 全部未覆盖并给出警告', () => {
+    const power = analyzePower(graphOf([
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 0}),
+    ]));
+    assert.equal(power.ok, false);
+    assert.equal(power.uncovered.length, 1);
+    assert.ok(power.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_UNCOVERED));
+});
