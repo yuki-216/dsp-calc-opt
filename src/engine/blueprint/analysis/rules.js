@@ -1,0 +1,346 @@
+/**
+ * 蓝图分析基础规则：信号/集装/喷涂/运力/配方速率。
+ *
+ * 全部为纯函数与常量，不依赖 DOM、计算器状态或具体数据集；游戏数据由调用方注入
+ * （rawData.recipes / rawData.items）。口径来源见 CONTEXT.md 与实施计划 §2。
+ */
+
+// ---- 建筑 itemId ----
+export const BELT_ITEM_IDS = [2001, 2002, 2003];
+export const INSERTER_ITEM_IDS = [2011, 2012, 2013, 2014];
+export const WHITE_INSERTER_ITEM_ID = 2014;
+export const SPLITTER_ITEM_ID = 2020;
+export const MONITOR_ITEM_ID = 2030;
+export const PILER_ITEM_ID = 2040;
+export const STORAGE_ITEM_IDS = [2101, 2102];
+export const STATION_ITEM_IDS = [2103, 2104];
+export const ORBITAL_COLLECTOR_ITEM_ID = 2105;
+export const STORAGE_TANK_ITEM_ID = 2106;
+export const DISPENSER_ITEM_ID = 2107;
+export const POWER_POLE_ITEM_ID = 2201;
+export const POWER_ITEM_MIN = 2201;
+export const POWER_ITEM_MAX = 2213;
+export const SPRAYER_ITEM_ID = 2313;
+export const FRACTIONATOR_ITEM_ID = 2314;
+export const EXTRACTOR_ITEM_IDS = [2301, 2306, 2307, 2316];
+export const LAB_ITEM_IDS = [2901, 2902];
+export const DEFENSE_ITEM_MIN = 3001;
+export const DEFENSE_ITEM_MAX = 3010;
+
+/** 增产剂物品 ID（供料带标记 → 等级） */
+export const PROLIFERATOR_ITEM_LEVEL = {1141: 1, 1142: 2, 1143: 3};
+
+/** 增产模式（机器 parameters[0]，与源项目 ProductionMode 对齐） */
+export const PRODUCTION_MODE = {NONE: 0, SPEED: 1, PRODUCT: 2, LENS: 3};
+
+/**
+ * 增产剂效果（game_data.js 同源）：level → {product, speed}
+ * 产品模式乘产出；加速模式乘速率（原料与产出同比）。
+ */
+export const PROLIFERATOR_EFFECTS = [
+    null,
+    {product: 1.125, speed: 1.25},
+    {product: 1.2, speed: 1.5},
+    {product: 1.25, speed: 2},
+];
+
+/** 信号格式：AAAABC = 速率4/喷涂1/层数1；BCAAAA = 喷涂1/层数1/速率4 */
+export const SIGNAL_FORMAT = {AAAABC: 'AAAABC', BCAAAA: 'BCAAAA'};
+export const DEFAULT_SIGNAL_FORMAT = SIGNAL_FORMAT.AAAABC;
+
+/** 传送带证明/层数上限 */
+export const MAX_STACK_LAYERS = 4;
+
+/** 错误码（阶段 A 至少这些；其余为分析器内部细分） */
+export const ANALYSIS_ERROR = {
+    DENSE_MERGE_CANDIDATE: 'AN_E_DENSE_MERGE_CANDIDATE',
+    DISPENSER_UNSUPPORTED: 'AN_E_DISPENSER_UNSUPPORTED',
+    ITEM_AMBIGUOUS: 'AN_E_ITEM_AMBIGUOUS',
+    ITEM_CONFLICT: 'AN_E_ITEM_CONFLICT',
+    UNSUPPORTED_FLOW: 'AN_E_UNSUPPORTED_FLOW',
+    UNKNOWN_RECIPE: 'AN_E_UNKNOWN_RECIPE',
+    UNKNOWN_ITEM: 'AN_E_UNKNOWN_ITEM',
+    MIXED_BELT: 'AN_E_MIXED_BELT',
+    MULTI_PROLIFERATOR: 'AN_E_MULTI_PROLIFERATOR',
+    UNSUPPORTED_BUILDING: 'AN_E_UNSUPPORTED_BUILDING',
+    BROKEN_LINK: 'AN_E_BROKEN_LINK',
+    MERGE_OVERFLOW: 'AN_E_MERGE_OVERFLOW',
+    SLOT_CONFLICT: 'AN_E_SLOT_CONFLICT',
+    INVALID_BLUEPRINT: 'AN_E_INVALID_BLUEPRINT',
+};
+
+/** 警告码（不中断分析） */
+export const ANALYSIS_WARNING = {
+    DENSE_UNVERIFIED: 'AN_W_DENSE_UNVERIFIED',
+    SPRAYER_NO_BELT: 'AN_W_SPRAYER_NO_BELT',
+    SPRAYER_NO_FEED: 'AN_W_SPRAYER_NO_FEED',
+    PILER_NO_BELT: 'AN_W_PILER_NO_BELT',
+    FACTORY_MISMATCH: 'AN_W_FACTORY_MISMATCH',
+    INVALID_SIGNAL: 'AN_W_INVALID_SIGNAL',
+    INVALID_INSERTER_DISTANCE: 'AN_W_INVALID_INSERTER_DISTANCE',
+    UNSORTED_FLOW: 'AN_W_UNSORTED_FLOW',
+    STARVED_MACHINE: 'AN_W_STARVED_MACHINE',
+    BELT_CAPPED: 'AN_W_BELT_CAPPED',
+    MERGE_LAYER_MISMATCH: 'AN_W_MERGE_LAYER_MISMATCH',
+    EXTERNAL_SUPPLY: 'AN_W_EXTERNAL_SUPPLY',
+    OUTPUT_UNCONNECTED: 'AN_W_OUTPUT_UNCONNECTED',
+    LENS_UNSUPPORTED: 'AN_W_LENS_UNSUPPORTED',
+    SPRAYER_FEED_DEFAULT: 'AN_W_SPRAYER_FEED_DEFAULT',
+    UNSUPPORTED_BUILDING: 'AN_W_UNSUPPORTED_BUILDING',
+};
+
+/** 携带错误码的分析错误；analyze 捕获后转为 ok:false 报告 */
+export class AnalysisError extends Error {
+    /**
+     * @param {string} code
+     * @param {string} message
+     * @param {Object} [details]
+     */
+    constructor(code, message, details = {}) {
+        super(`${code}: ${message}`);
+        this.name = 'AnalysisError';
+        this.code = code;
+        this.details = details;
+    }
+}
+
+/**
+ * 建筑分类（只看 itemId；机器/其它由 graph.js 结合 recipeId 与连接再判定）
+ * @param {number} itemId
+ * @returns {'belt'|'inserter'|'piler'|'splitter'|'monitor'|'sprayer'|'station'|'storage'|'orbital-collector'|'storage-tank'|'dispenser'|'power'|'extractor'|'fractionator'|'lab'|'defense'|'unknown'}
+ */
+export function buildingCategory(itemId) {
+    if (BELT_ITEM_IDS.includes(itemId)) return 'belt';
+    if (INSERTER_ITEM_IDS.includes(itemId)) return 'inserter';
+    if (itemId === PILER_ITEM_ID) return 'piler';
+    if (itemId === SPLITTER_ITEM_ID) return 'splitter';
+    if (itemId === MONITOR_ITEM_ID) return 'monitor';
+    if (itemId === SPRAYER_ITEM_ID) return 'sprayer';
+    if (STATION_ITEM_IDS.includes(itemId)) return 'station';
+    if (STORAGE_ITEM_IDS.includes(itemId)) return 'storage';
+    if (itemId === ORBITAL_COLLECTOR_ITEM_ID) return 'orbital-collector';
+    if (itemId === STORAGE_TANK_ITEM_ID) return 'storage-tank';
+    if (itemId === DISPENSER_ITEM_ID) return 'dispenser';
+    if (itemId >= POWER_ITEM_MIN && itemId <= POWER_ITEM_MAX) return 'power';
+    if (EXTRACTOR_ITEM_IDS.includes(itemId)) return 'extractor';
+    if (itemId === FRACTIONATOR_ITEM_ID) return 'fractionator';
+    if (LAB_ITEM_IDS.includes(itemId)) return 'lab';
+    if (itemId >= DEFENSE_ITEM_MIN && itemId <= DEFENSE_ITEM_MAX) return 'defense';
+    return 'unknown';
+}
+
+/**
+ * 传送带等级（2001/2002/2003 → 1/2/3）；非传送带返回 0
+ * @param {number} itemId
+ * @returns {number}
+ */
+export function beltLevelOfItem(itemId) {
+    const index = BELT_ITEM_IDS.indexOf(itemId);
+    return index === -1 ? 0 : index + 1;
+}
+
+/**
+ * 物理带速（件/min），不含集装层数。
+ * @param {number} level 1..3
+ * @returns {number}
+ */
+export function beltPhysicalSpeed(level) {
+    if (level === 1) return 360;
+    if (level === 2) return 720;
+    if (level === 3) return 1800;
+    throw new Error(`传送带等级 ${level} 无效，支持 1 到 3`);
+}
+
+/**
+ * 运输带速 = 物理带速 × 集装层数。
+ * @param {number} level 1..3
+ * @param {number} layers 1..4
+ * @returns {number}
+ */
+export function beltTransportCapacity(level, layers) {
+    const safeLayers = Math.min(MAX_STACK_LAYERS, Math.max(1, Math.round(layers) || 1));
+    return beltPhysicalSpeed(level) * safeLayers;
+}
+
+/**
+ * 信号 C → 集装层数：0 仍为 1 层，超过 4 按 4 层。
+ * @param {number} c
+ * @returns {number}
+ */
+export function stackLayersFromSignal(c) {
+    const n = Number.isFinite(c) ? Math.trunc(c) : 0;
+    if (n <= 0) return 1;
+    return Math.min(MAX_STACK_LAYERS, n);
+}
+
+/**
+ * 信号 B（增产点数）→ 喷涂等级：0 无，1 一级，2..3 二级，4..9 三级。
+ * @param {number} b
+ * @returns {0|1|2|3}
+ */
+export function sprayLevelFromPoints(b) {
+    const n = Number.isFinite(b) ? Math.trunc(b) : 0;
+    if (n <= 0) return 0;
+    if (n === 1) return 1;
+    if (n <= 3) return 2;
+    return 3;
+}
+
+/**
+ * 解析传送带物品标记/信号。
+ *
+ * parameters 语义（原生蓝图常见形式）：
+ *   parameters[0] = 物品 ID（0/缺失 = 无物品标记）
+ *   parameters[1] = 信号整数（0/缺失 = 无信号）；正数按全局六位格式解析。
+ * 不足六位按格式补零；超过六位视为非法信号（hasSignal=false + invalid=true）。
+ *
+ * @param {number[]} parameters
+ * @param {{format?: 'AAAABC'|'BCAAAA'}} [options]
+ * @returns {{itemId: number, hasMarker: boolean, hasSignal: boolean, invalid: boolean,
+ *            rawSignal: number, digits: string, speed: number|null, speedRaw: number,
+ *            sprayPoints: number, sprayLevel: number, stackLayers: number, format: string}}
+ */
+export function parseBeltSignal(parameters = [], options = {}) {
+    const format = options.format === SIGNAL_FORMAT.BCAAAA ? SIGNAL_FORMAT.BCAAAA : DEFAULT_SIGNAL_FORMAT;
+    const itemId = Number.isInteger(parameters[0]) && parameters[0] > 0 ? parameters[0] : 0;
+    const rawSignal = Number.isInteger(parameters[1]) && parameters[1] > 0 ? parameters[1] : 0;
+    const result = {
+        itemId,
+        hasMarker: itemId > 0,
+        hasSignal: false,
+        invalid: false,
+        rawSignal,
+        digits: '',
+        speed: null,
+        speedRaw: 0,
+        sprayPoints: 0,
+        sprayLevel: 0,
+        stackLayers: 1,
+        format,
+    };
+    if (rawSignal === 0) return result;
+
+    const digits = String(rawSignal);
+    if (digits.length > 6) {
+        result.invalid = true;
+        return result;
+    }
+    const padded = format === SIGNAL_FORMAT.BCAAAA
+        ? digits.padEnd(6, '0')
+        : digits.padStart(6, '0');
+    const at = (index) => Number(padded[index]) || 0;
+    const rate = format === SIGNAL_FORMAT.BCAAAA
+        ? Number(padded.slice(2)) || 0
+        : Number(padded.slice(0, 4)) || 0;
+    const b = format === SIGNAL_FORMAT.BCAAAA ? at(0) : at(4);
+    const c = format === SIGNAL_FORMAT.BCAAAA ? at(1) : at(5);
+
+    result.hasSignal = true;
+    result.digits = padded;
+    result.speedRaw = rate;
+    // AAAA=0 视为“未给出生成速度”，由消费方按满运力处理；只有正数才是显式速度
+    result.speed = rate > 0 ? rate : null;
+    result.sprayPoints = b;
+    result.sprayLevel = sprayLevelFromPoints(b);
+    result.stackLayers = stackLayersFromSignal(c);
+    return result;
+}
+
+/**
+ * 分拣器等级（2011..2014 → 1..4）
+ * @param {number} itemId
+ * @returns {number}
+ */
+export function inserterLevelOfItem(itemId) {
+    const index = INSERTER_ITEM_IDS.indexOf(itemId);
+    return index === -1 ? 0 : index + 1;
+}
+
+// 分拣器原型：单程计时 STT（tick）与零科技每周期批量（与 layout/geometry.js 同源）
+const INSERTER_STT_TICKS = [null, 20, 10, 5, 3];
+const INSERTER_BATCH = [null, 1, 1, 1, 2];
+
+/**
+ * 分拣器额定运力（件/min）。
+ * 普通分拣器按 level×跨度查几何公式（跨度 1/2/3 → 90/45/30、180/90/60、360/180/120）。
+ * 白抓（2014）按“最高科技简化”：4 × 所连传送带物理带速，忽略跨度。
+ *
+ * @param {number} itemId 2011..2014
+ * @param {number} distance 跨度 1..3（白抓忽略）
+ * @param {number} [whiteBeltLevel] 白抓所连带级 1..3；缺省按 3
+ * @returns {number}
+ */
+export function inserterCapacity(itemId, distance = 1, whiteBeltLevel = 3) {
+    const level = inserterLevelOfItem(itemId);
+    if (level === 0) return 0;
+    if (level === 4) {
+        const beltLevel = whiteBeltLevel >= 1 && whiteBeltLevel <= 3 ? whiteBeltLevel : 3;
+        return beltPhysicalSpeed(beltLevel) * 4;
+    }
+    const span = distance >= 1 && distance <= 3 ? distance : 1;
+    const batch = INSERTER_BATCH[level];
+    const cycleTicks = 2 * (INSERTER_STT_TICKS[level] * span + batch - 1);
+    return (batch * 3600) / cycleTicks;
+}
+
+/**
+ * 配方满负荷速率（单台机器，speed 为机器 Speed 倍率）。
+ * TimeSpend 单位是 tick（60/s）；速率 = 数量 × 3600 / TimeSpend × Speed。
+ *
+ * @param {{Items?: number[], ItemCounts?: number[], Results?: number[], ResultCounts?: number[], TimeSpend?: number}} recipe
+ * @param {number} [machineSpeed]
+ * @returns {{craftsPerMinute: number, inputs: Array<{itemId: number, perCraft: number}>,
+ *            outputs: Array<{itemId: number, perCraft: number}>}}
+ */
+export function recipeFullRates(recipe, machineSpeed = 1) {
+    const timeSpend = Number(recipe?.TimeSpend);
+    const speed = Number.isFinite(machineSpeed) && machineSpeed > 0 ? machineSpeed : 1;
+    if (!Number.isFinite(timeSpend) || timeSpend <= 0) {
+        throw new AnalysisError(ANALYSIS_ERROR.UNKNOWN_RECIPE, '配方时间无效');
+    }
+    const craftsPerMinute = (3600 / timeSpend) * speed;
+    const inputs = [];
+    const outputs = [];
+    const items = recipe?.Items || [];
+    const itemCounts = recipe?.ItemCounts || [];
+    const results = recipe?.Results || [];
+    const resultCounts = recipe?.ResultCounts || [];
+    for (let i = 0; i < items.length; i += 1) {
+        if (items[i] > 0 && itemCounts[i] > 0) {
+            inputs.push({itemId: items[i], perCraft: itemCounts[i]});
+        }
+    }
+    for (let i = 0; i < results.length; i += 1) {
+        if (results[i] > 0 && resultCounts[i] > 0) {
+            outputs.push({itemId: results[i], perCraft: resultCounts[i]});
+        }
+    }
+    return {craftsPerMinute, inputs, outputs};
+}
+
+/**
+ * 增产倍率；模式 0 或无等级返回 1。
+ * @param {number} level 0..3
+ * @param {number} mode 0..3
+ * @returns {number}
+ */
+export function proliferatorMultiplier(level, mode) {
+    const effect = PROLIFERATOR_EFFECTS[level];
+    if (!effect) return 1;
+    if (mode === PRODUCTION_MODE.SPEED) return effect.speed;
+    if (mode === PRODUCTION_MODE.PRODUCT) return effect.product;
+    return 1;
+}
+
+/**
+ * 普通分拣器距离参数（parameters[0]）：非法/缺失按 1。
+ * @param {number[]} parameters
+ * @returns {{distance: number, invalid: boolean}}
+ */
+export function inserterDistance(parameters = []) {
+    const raw = Number(parameters?.[0]);
+    if (!Number.isFinite(raw)) return {distance: 1, invalid: false};
+    const rounded = Math.round(raw);
+    if (rounded < 1 || rounded > 3) return {distance: 1, invalid: true};
+    return {distance: rounded, invalid: false};
+}

@@ -1,0 +1,415 @@
+/**
+ * 蓝图 → 分析图：index 映射、建筑分类、带/分拣器/机器/塔仓连接。
+ *
+ * 关键事实（实施计划 §4）：
+ *  - Building.index 是唯一记录号；outputObjIdx/inputObjIdx 指向 index，不是数组下标；
+ *  - 带→带连接以上游 outputObjIdx 为准，下游 inputObjIdx 通常为 -1，不能反推；
+ *  - 并带 = 多个上游带 outputObjIdx 指向同一下游带，outputToSlot 分配 1..3 输入槽；
+ *  - 带↔塔/仓：带→塔用带的 outputObjIdx + outputToSlot，塔→带用带的 inputObjIdx + inputFromSlot。
+ */
+
+import {
+    ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
+    PRODUCTION_MODE, STATION_ITEM_IDS, STORAGE_ITEM_IDS,
+    beltLevelOfItem, buildingCategory, inserterDistance, inserterLevelOfItem, inserterCapacity,
+    recipeFullRates,
+} from './rules.js';
+
+const MAX_BELT_INPUTS = 3;
+const STATION_SLOT_COUNT = 12;
+const STATION_ROLE_SUPPLY = 1;
+const STATION_ROLE_DEMAND = 2;
+
+/**
+ * @typedef {{kind: string, index: number}} Endpoint
+ * @typedef {{buildings: Array, byIndex: Map<number, Object>, belts: Map<number, Object>,
+ *            inserters: Map<number, Object>, machines: Map<number, Object>,
+ *            stations: Map<number, Object>, storages: Map<number, Object>,
+ *            sprayers: Map<number, Object>, pilers: Map<number, Object>,
+ *            ignored: Array, warnings: Array, stats: Object}} AnalysisGraph
+ */
+
+/**
+ * 建立分析图；结构性致命错误抛 AnalysisError。
+ * @param {Object} doc decodeBlueprint 结果
+ * @param {{recipes: Map<number, Object>, items: Map<number, Object>}} ctx
+ * @returns {AnalysisGraph}
+ */
+export function buildAnalysisGraph(doc, ctx) {
+    if (!doc || !Array.isArray(doc.buildings)) {
+        throw new AnalysisError(ANALYSIS_ERROR.INVALID_BLUEPRINT, '蓝图文档缺少 buildings');
+    }
+    const warnings = [];
+    const ignored = [];
+    const byIndex = new Map();
+    for (const b of doc.buildings) {
+        if (byIndex.has(b.index)) {
+            throw new AnalysisError(ANALYSIS_ERROR.INVALID_BLUEPRINT, `建筑 index ${b.index} 重复`);
+        }
+        byIndex.set(b.index, b);
+    }
+
+    /** @type {AnalysisGraph} */
+    const graph = {
+        doc,
+        buildings: doc.buildings,
+        byIndex,
+        belts: new Map(),
+        inserters: new Map(),
+        machines: new Map(),
+        stations: new Map(),
+        storages: new Map(),
+        sprayers: new Map(),
+        pilers: new Map(),
+        ignored,
+        warnings,
+        stats: {
+            buildings: doc.buildings.length,
+            areas: Array.isArray(doc.areas) ? doc.areas.length : 0,
+            belts: 0,
+            sorters: 0,
+            machines: 0,
+            stations: 0,
+            storages: 0,
+        },
+    };
+
+    // 被引用的建筑集合：用于区分“未连接的不支持建筑（忽略）”与“参与流的不支持建筑（整图拒绝）”
+    const referenced = new Set();
+    for (const b of doc.buildings) {
+        if (b.outputObjIdx >= 0) referenced.add(b.outputObjIdx);
+        if (b.inputObjIdx >= 0) referenced.add(b.inputObjIdx);
+    }
+    const isConnected = (b) => b.outputObjIdx >= 0 || b.inputObjIdx >= 0 || referenced.has(b.index);
+
+    const unsupportedConnected = [];
+    for (const b of doc.buildings) {
+        const category = buildingCategory(b.itemId);
+        if (category === 'belt') {
+            graph.belts.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                level: beltLevelOfItem(b.itemId),
+                areaIndex: b.areaIndex,
+                localOffset: b.localOffset,
+                upstreamBelts: [],
+                nextBeltIndex: null,
+                headSource: null,
+                downstream: null,
+                parameters: b.parameters || [],
+            });
+            continue;
+        }
+        if (category === 'inserter') {
+            graph.inserters.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                level: inserterLevelOfItem(b.itemId),
+                filterId: b.filterId > 0 ? b.filterId : 0,
+                from: null,
+                to: null,
+                capacityPerMinute: 0,
+                distance: 1,
+                invalid: false,
+            });
+            continue;
+        }
+        if (category === 'sprayer') {
+            graph.sprayers.set(b.index, {
+                index: b.index,
+                record: b,
+                attachedBelt: null,
+                feed: null,
+                effective: false,
+                level: 0,
+            });
+            continue;
+        }
+        if (category === 'piler') {
+            graph.pilers.set(b.index, {index: b.index, record: b, attachedBelt: null});
+            continue;
+        }
+        if (category === 'station') {
+            graph.stations.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                slots: parseStationSlots(b.parameters || []),
+            });
+            continue;
+        }
+        if (category === 'storage') {
+            graph.storages.set(b.index, {index: b.index, record: b});
+            continue;
+        }
+        if (category === 'dispenser') {
+            // 物流配送器：出现即整图回退（计划 A1）
+            throw new AnalysisError(
+                ANALYSIS_ERROR.DISPENSER_UNSUPPORTED,
+                `建筑 ${b.index} 为物流配送器（2107），蓝图分析不支持`,
+                {buildingIndex: b.index},
+            );
+        }
+        if (category === 'power' || category === 'monitor' || category === 'defense') {
+            ignored.push({index: b.index, itemId: b.itemId, category});
+            if (isConnected(b)) {
+                warnings.push({
+                    code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
+                    message: `建筑 ${b.index}（itemId ${b.itemId}）不参与物流，但存在连接引用，已忽略`,
+                });
+            }
+            continue;
+        }
+
+        // 配方机器：recipeId > 0 且分类不是特殊建筑
+        if (b.recipeId > 0) {
+            const recipe = ctx.recipes.get(b.recipeId);
+            if (!recipe) {
+                throw new AnalysisError(
+                    ANALYSIS_ERROR.UNKNOWN_RECIPE,
+                    `建筑 ${b.index} 的配方 ${b.recipeId} 不在当前数据集`,
+                    {buildingIndex: b.index, recipeId: b.recipeId},
+                );
+            }
+            const machineItem = ctx.items.get(b.itemId);
+            const machineSpeed = Number(machineItem?.Speed) > 0 ? Number(machineItem.Speed) : 1;
+            if (!machineItem?.Speed) {
+                warnings.push({
+                    code: ANALYSIS_WARNING.FACTORY_MISMATCH,
+                    message: `建筑 ${b.index}（itemId ${b.itemId}）缺少 Speed，按 1 计算`,
+                });
+            } else if (Array.isArray(recipe.Factories) && !recipe.Factories.includes(b.itemId)) {
+                warnings.push({
+                    code: ANALYSIS_WARNING.FACTORY_MISMATCH,
+                    message: `建筑 ${b.index} 的机器 ${b.itemId} 不在配方 ${b.recipeId} 的设施列表中`,
+                });
+            }
+            const full = recipeFullRates(recipe, machineSpeed);
+            const mode = Number.isInteger(b.parameters?.[0]) ? b.parameters[0] : 0;
+            graph.machines.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                recipeId: b.recipeId,
+                recipe,
+                machineSpeed,
+                productionMode: mode >= 0 && mode <= 3 ? mode : PRODUCTION_MODE.NONE,
+                craftsPerMinute: full.craftsPerMinute,
+                baseInputs: full.inputs,
+                baseOutputs: full.outputs,
+                inputPorts: [],
+                outputPorts: [],
+                rate: 1,
+            });
+            continue;
+        }
+
+        // 其余：分流器/矿机/抽水站/分馏塔/研究站/储液罐/轨道采集器/未知
+        if (isConnected(b)) {
+            unsupportedConnected.push({index: b.index, itemId: b.itemId, category});
+        } else {
+            ignored.push({index: b.index, itemId: b.itemId, category});
+        }
+    }
+
+    if (unsupportedConnected.length > 0) {
+        const first = unsupportedConnected[0];
+        throw new AnalysisError(
+            ANALYSIS_ERROR.UNSUPPORTED_BUILDING,
+            `蓝图含不支持的物流建筑：index ${first.index}（itemId ${first.itemId}，${first.category}）` +
+                (unsupportedConnected.length > 1 ? ` 等 ${unsupportedConnected.length} 个` : ''),
+            {buildings: unsupportedConnected},
+        );
+    }
+
+    // ---- 连接解析 ----
+    const endpointOf = (index) => {
+        if (!Number.isInteger(index) || index < 0) return null;
+        const target = byIndex.get(index);
+        if (!target) return null;
+        const category = buildingCategory(target.itemId);
+        if (category === 'belt') return {kind: 'belt', index};
+        if (category === 'inserter') return {kind: 'inserter', index};
+        if (category === 'station') return {kind: 'station', index};
+        if (category === 'storage') return {kind: 'storage', index};
+        if (category === 'sprayer') return {kind: 'sprayer', index};
+        if (category === 'piler') return {kind: 'piler', index};
+        if (graph.machines.has(index)) return {kind: 'machine', index};
+        return {kind: 'other', index};
+    };
+
+    // 带→带：以上游 outputObjIdx 建下游输入列表与槽位
+    for (const belt of graph.belts.values()) {
+        const out = belt.record.outputObjIdx;
+        if (out >= 0) {
+            const target = endpointOf(out);
+            if (!target) {
+                throw new AnalysisError(
+                    ANALYSIS_ERROR.BROKEN_LINK,
+                    `带 ${belt.index} 的 outputObjIdx ${out} 不存在`,
+                    {buildingIndex: belt.index, target: out},
+                );
+            }
+            belt.downstream = target;
+            if (target.kind === 'belt') belt.nextBeltIndex = target.index;
+        }
+        const input = belt.record.inputObjIdx;
+        if (input >= 0) {
+            const source = endpointOf(input);
+            if (!source) {
+                throw new AnalysisError(
+                    ANALYSIS_ERROR.BROKEN_LINK,
+                    `带 ${belt.index} 的 inputObjIdx ${input} 不存在`,
+                    {buildingIndex: belt.index, target: input},
+                );
+            }
+            belt.headSource = source;
+        }
+    }
+
+    // 上游带聚合 + 并带槽位校验
+    for (const belt of graph.belts.values()) {
+        const sources = [];
+        for (const candidate of graph.belts.values()) {
+            if (candidate.record.outputObjIdx === belt.index) sources.push(candidate);
+        }
+        sources.sort((a, b) => a.index - b.index);
+        belt.upstreamBelts = sources.map((s) => s.index);
+        if (sources.length > MAX_BELT_INPUTS) {
+            throw new AnalysisError(
+                ANALYSIS_ERROR.MERGE_OVERFLOW,
+                `带 ${belt.index} 有 ${sources.length} 个带输入，超过 ${MAX_BELT_INPUTS}`,
+                {buildingIndex: belt.index, upstream: belt.upstreamBelts},
+            );
+        }
+        if (sources.length > 1) {
+            const used = new Map();
+            for (const source of sources) {
+                const slot = source.record.outputToSlot;
+                if (slot >= 1 && slot <= 3) {
+                    if (used.has(slot)) {
+                        throw new AnalysisError(
+                            ANALYSIS_ERROR.SLOT_CONFLICT,
+                            `带 ${belt.index} 的并带输入槽 ${slot} 被 ${used.get(slot)} 与 ${source.index} 重复占用`,
+                            {buildingIndex: belt.index, slot},
+                        );
+                    }
+                    used.set(slot, source.index);
+                }
+            }
+        }
+    }
+
+    // 分拣器端点
+    for (const ins of graph.inserters.values()) {
+        const from = endpointOf(ins.record.inputObjIdx);
+        const to = endpointOf(ins.record.outputObjIdx);
+        if (!from) {
+            throw new AnalysisError(
+                ANALYSIS_ERROR.BROKEN_LINK,
+                `分拣器 ${ins.index} 的 inputObjIdx ${ins.record.inputObjIdx} 无效`,
+                {buildingIndex: ins.index},
+            );
+        }
+        if (!to) {
+            throw new AnalysisError(
+                ANALYSIS_ERROR.BROKEN_LINK,
+                `分拣器 ${ins.index} 的 outputObjIdx ${ins.record.outputObjIdx} 无效`,
+                {buildingIndex: ins.index},
+            );
+        }
+        ins.from = from;
+        ins.to = to;
+        const distanceInfo = inserterDistance(ins.record.parameters || []);
+        ins.distance = distanceInfo.distance;
+        if (distanceInfo.invalid) {
+            warnings.push({
+                code: ANALYSIS_WARNING.INVALID_INSERTER_DISTANCE,
+                message: `分拣器 ${ins.index} 的跨度参数非法，按 1 计算`,
+            });
+        }
+        const endpointKinds = [from.kind, to.kind];
+        // 分拣器允许 带↔带（把物品从一条带搬到另一条带）；机器↔机器、分拣器端点无效
+        const invalidPair =
+            (endpointKinds[0] === 'machine' && endpointKinds[1] === 'machine') ||
+            endpointKinds.includes('other') ||
+            endpointKinds.includes('inserter');
+        ins.invalid = invalidPair;
+        if (invalidPair) {
+            warnings.push({
+                code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
+                message: `分拣器 ${ins.index} 的端点组合 ${from.kind}→${to.kind} 不参与物流，已忽略`,
+            });
+            continue;
+        }
+        const beltEndpoint = from.kind === 'belt' ? graph.belts.get(from.index)
+            : to.kind === 'belt' ? graph.belts.get(to.index) : null;
+        const whiteBeltLevel = beltEndpoint ? beltEndpoint.level : 3;
+        ins.capacityPerMinute = inserterCapacity(ins.itemId, ins.distance, whiteBeltLevel);
+        if (ins.filterId > 0 && !ctx.items.has(ins.filterId)) {
+            throw new AnalysisError(
+                ANALYSIS_ERROR.UNKNOWN_ITEM,
+                `分拣器 ${ins.index} 的过滤物品 ${ins.filterId} 不在当前数据集`,
+                {buildingIndex: ins.index, itemId: ins.filterId},
+            );
+        }
+    }
+
+    // 直接连接（带→机器/塔/仓/喷涂机）端点类别校验
+    for (const belt of graph.belts.values()) {
+        const downstream = belt.downstream;
+        if (downstream && downstream.kind === 'inserter') {
+            // 带 outputObjIdx 指向分拣器不是合法物流连接
+            throw new AnalysisError(
+                ANALYSIS_ERROR.BROKEN_LINK,
+                `带 ${belt.index} 直连到分拣器 ${downstream.index}`,
+                {buildingIndex: belt.index},
+            );
+        }
+        const headSource = belt.headSource;
+        if (headSource && headSource.kind === 'machine') {
+            // 机器直连出带（部分建筑允许）；保留为 source，由 static-flow 处理
+            continue;
+        }
+    }
+
+    graph.stats.belts = graph.belts.size;
+    graph.stats.sorters = graph.inserters.size;
+    graph.stats.machines = graph.machines.size;
+    graph.stats.stations = graph.stations.size;
+    graph.stats.storages = graph.storages.size;
+    return graph;
+}
+
+/**
+ * 塔参数 → 12 个物品槽（每组 6 个整数：itemId, role, ...）
+ * role 1 = 供应（塔→带），2 = 需求（带→塔）。
+ * @param {number[]} parameters
+ * @returns {Array<{itemId: number, role: number}>}
+ */
+export function parseStationSlots(parameters) {
+    const slots = [];
+    for (let i = 0; i < STATION_SLOT_COUNT; i += 1) {
+        const base = i * 6;
+        slots.push({
+            itemId: Number.isInteger(parameters[base]) ? parameters[base] : 0,
+            role: Number.isInteger(parameters[base + 1]) ? parameters[base + 1] : 0,
+        });
+    }
+    return slots;
+}
+
+/**
+ * 塔槽位角色 → 物流方向
+ * @param {number} role
+ * @returns {'supply'|'demand'|'unknown'}
+ */
+export function stationRoleKind(role) {
+    if (role === STATION_ROLE_SUPPLY) return 'supply';
+    if (role === STATION_ROLE_DEMAND) return 'demand';
+    return 'unknown';
+}
+
+export {STATION_ITEM_IDS, STORAGE_ITEM_IDS, STATION_ROLE_SUPPLY, STATION_ROLE_DEMAND};

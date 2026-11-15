@@ -88,7 +88,7 @@ export async function generateBlueprint(req) {
         // ---- 6. Document 组装 + 编码 ----
         progress('encode', 5, 5);
         const gameIdOfName = itemNameToId;
-        const docBuildings = placed.buildings.map((b, index) => toCodecBuilding(b, index, gameIdOfName));
+        const docBuildings = placed.buildings.map((b, index) => toCodecBuilding(b, index));
         const mainItems = Object.keys(result.productionByItem || {});
         const iconItems = [...mainItems, ...rows.slice(0, 4).map(r => r.mainItem)]
             .map(n => gameIdOfName.get(n)).filter(id => Number(id) > 0);
@@ -170,7 +170,7 @@ export async function generateBlueprint(req) {
 }
 
 /** 布局建筑 → codec Building（v2 记录；Index = 数组序，与布局互连下标一致） */
-function toCodecBuilding(b, index, gameIdOfName) {
+function toCodecBuilding(b, index) {
     const modelIndex = ITEM_MODEL_INDEX[b.itemId] ?? 0;
     const base = {
         num: -102,
@@ -207,11 +207,8 @@ function toCodecBuilding(b, index, gameIdOfName) {
     if (b.type === 'machine') {
         base.recipeId = b.recipeId || 0;
     }
-    if (b.stub) {
-        // 带端接口：Parameters=[物品游戏ID, 速率向上取整]（参考项目外供 lane 同款）
-        const itemId = gameIdOfName.get(b.stub.item) || 0;
-        base.parameters = [itemId, Math.ceil(b.stub.rate)];
-    }
+    // 带标记由 row-layout 写在每条路径起点（parameters=[物品ID, 六位信号]），
+    // 这里不再按 stub 覆盖，避免把速率整数写成非法信号。
     return base;
 }
 

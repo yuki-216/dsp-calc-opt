@@ -208,9 +208,11 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     let beltPathSeq = 0;
     const stats = {machines: 0, belts: 0, inserters: 0, poles: 0, links: 0, degraded: stubbedEdges.size, stubs: []};
 
-    /** 轴对齐折线 → 逐格带链 */
-    function layBeltPath(points, level, stub) {
+    /** 轴对齐折线 → 逐格带链；每条路径起点写物品标记（分析器据此确定带物品） */
+    function layBeltPath(points, level, stub, marker = null) {
         const cells = polyCells(points);
+        const markerItemId = marker ? (itemIdByName.get(marker.item) || 0) : 0;
+        const markerSignal = marker ? (marker.signal || 0) : 0;
         cells.forEach((c, i) => {
             take(c.x, c.y, `belt path#${beltPathSeq}`);
             const b = {
@@ -223,6 +225,8 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                 pathId: beltPathSeq,
                 key: `belt:${beltPathSeq}:${i}`,
                 stub: i === 0 && stub ? {...stub} : null,
+                // parameters[0]=物品标记，[1]=六位信号（0=无信号）；供料 stub 写生成速度
+                parameters: i === 0 && markerItemId ? [markerItemId, markerSignal] : [],
             };
             if (i < cells.length - 1) {
                 const n = cells[i + 1];
@@ -288,14 +292,14 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                     {x: entry, y: trackY},
                     {x: entry, y: cLane.y},
                     {x: cPlan.laneEnd, y: cLane.y},
-                ], lane.level);
+                ], lane.level, null, {item: lane.item});
                 stats.links += 1;
             } else {
                 // leftover stub：道东行出块即止（带头 = 末格）
                 layBeltPath([
                     {x: 0, y: lane.y},
                     {x: exit, y: lane.y},
-                ], lane.level, {item: lane.item, rate: lane.rate, side: 'out'});
+                ], lane.level, {item: lane.item, rate: lane.rate, side: 'out'}, {item: lane.item});
                 stats.stubs.push({kind: 'out', item: lane.item, rate: lane.rate});
             }
         }
@@ -306,7 +310,8 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             layBeltPath([
                 {x: entry, y: lane.y},
                 {x: plan.laneEnd, y: lane.y},
-            ], lane.level, {item: lane.item, rate: lane.rate, side: 'in'});
+            ], lane.level, {item: lane.item, rate: lane.rate, side: 'in'},
+            {item: lane.item, signal: Math.min(999999, Math.ceil(lane.rate) * 100)});
             stats.stubs.push({kind: 'in', item: lane.item, rate: lane.rate});
         }
     }
