@@ -2,6 +2,7 @@ import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'rea
 import {FaCubes} from 'react-icons/fa';
 import BlueprintPreviewPanel from './BlueprintPreviewPanel';
 import BlueprintGeneratorPanel from './BlueprintGeneratorPanel';
+import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
@@ -140,6 +141,7 @@ export default function BlueprintViewerPage({needs_list}) {
                 <span className="text-muted ssmall">粘贴蓝图串或导入 .txt / .dspbp 文件，在行星上预览布局（预览落位为建议纬带，仅原版 200 分段行星）</span>
             </div>
             <BlueprintGeneratorPanel needs_list={needs_list} onGenerated={handle_generated}/>
+            <BlueprintAnalysisPanel blueprint={doc?.rawText} onApplied={handle_generated}/>
             <div className="d-flex gap-2 mb-2 align-items-start">
                 <textarea
                     className="form-control form-control-sm font-monospace"

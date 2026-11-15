@@ -1,0 +1,321 @@
+import {useContext, useEffect, useRef, useState} from 'react';
+import {FaChartBar} from 'react-icons/fa';
+import {GameInfoContext} from './contexts';
+import {BlueprintAnalysisClient} from './blueprint_analysis';
+
+/**
+ * 蓝图分析/带级优化面板（阶段 D）。
+ *
+ * 输入是当前已载入的蓝图串；分析/优化在 Worker 中执行，主线程只做状态与报告渲染。
+ * 优化结果可一键回填到查看器预览（onApplied），不自动覆盖用户输入。
+ */
+
+const STAGE_LABELS = {
+    decode: '解码',
+    analyze: '静态带流/供电/碰撞',
+    optimize: '降级求解',
+    encode: '编码自检',
+    done: '完成',
+};
+
+function LevelCheckbox({value, label, checked, onChange}) {
+    return (
+        <label className="d-inline-flex align-items-center gap-1 me-2 ssmall">
+            <input
+                type="checkbox"
+                className="form-check-input"
+                checked={checked}
+                onChange={() => onChange(value)}
+            />
+            {label}
+        </label>
+    );
+}
+
+export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
+    const game_info = useContext(GameInfoContext);
+    const [open, set_open] = useState(false);
+    const [busy, set_busy] = useState(false);
+    const [stage, set_stage] = useState(null);
+    const [error, set_error] = useState(null);
+    const [report, set_report] = useState(null);
+    const [optimized, set_optimized] = useState(null);
+    const [copied, set_copied] = useState(false);
+    const [beltLevels, set_beltLevels] = useState([1, 2, 3]);
+    const [inserterLevels, set_inserterLevels] = useState([1, 2, 3, 4]);
+    const [safety, set_safety] = useState('0.85');
+    const clientRef = useRef(null);
+
+    useEffect(() => {
+        set_report(null);
+        set_optimized(null);
+        set_error(null);
+        set_stage(null);
+    }, [blueprint]);
+
+    useEffect(() => () => clientRef.current?.cancel(), []);
+
+    const getClient = () => {
+        if (!clientRef.current) clientRef.current = new BlueprintAnalysisClient();
+        return clientRef.current;
+    };
+
+    const toggleLevel = (setter, value) => {
+        setter((previous) => (previous.includes(value)
+            ? previous.filter((level) => level !== value)
+            : [...previous, value].sort((a, b) => a - b)));
+    };
+
+    const handle_analyze = async () => {
+        if (!blueprint || busy) return;
+        set_busy(true);
+        set_error(null);
+        set_report(null);
+        set_optimized(null);
+        set_stage(STAGE_LABELS.decode);
+        try {
+            const result = await getClient().analyze({
+                blueprint,
+                gameSource: game_info?.game_name || 'Vanilla',
+            }, (stageKey) => set_stage(STAGE_LABELS[stageKey] || stageKey));
+            set_report(result);
+        } catch (err) {
+            if (err?.code !== 'AN_E_CANCELLED') set_error(err?.code ? `${err.code}: ${err.message}` : String(err));
+        } finally {
+            set_busy(false);
+            set_stage(null);
+        }
+    };
+
+    const handle_optimize = async () => {
+        if (!blueprint || busy) return;
+        if (!beltLevels.length && !inserterLevels.length) {
+            set_error('至少选择一种允许的传送带或分拣器等级');
+            return;
+        }
+        const safetyValue = Number(safety);
+        if (!(safetyValue > 0 && safetyValue <= 1)) {
+            set_error('安全线必须是 0~1 之间的小数（默认 0.85）');
+            return;
+        }
+        set_busy(true);
+        set_error(null);
+        set_optimized(null);
+        set_stage(STAGE_LABELS.decode);
+        try {
+            const result = await getClient().optimize({
+                blueprint,
+                gameSource: game_info?.game_name || 'Vanilla',
+                options: {
+                    beltLevels,
+                    inserterLevels,
+                    safety: safetyValue,
+                    maxRounds: 2,
+                },
+            }, (stageKey) => set_stage(STAGE_LABELS[stageKey] || stageKey));
+            set_optimized(result);
+        } catch (err) {
+            if (err?.code !== 'AN_E_CANCELLED') set_error(err?.code ? `${err.code}: ${err.message}` : String(err));
+        } finally {
+            set_busy(false);
+            set_stage(null);
+        }
+    };
+
+    const handle_copy = async () => {
+        if (!optimized?.blueprint) return;
+        try {
+            await navigator.clipboard.writeText(optimized.blueprint);
+            set_copied(true);
+            setTimeout(() => set_copied(false), 2000);
+        } catch {
+            document.getElementById('bp-analysis-output')?.select();
+        }
+    };
+
+    if (import.meta.env.DEV) {
+        window.__bpAnalyze = {
+            analyze: handle_analyze,
+            optimize: handle_optimize,
+            setBeltLevels: set_beltLevels,
+            setInserterLevels: set_inserterLevels,
+            setSafety: set_safety,
+            getReport: () => report,
+            getOptimized: () => optimized,
+        };
+    }
+
+    const products = report?.ok ? report.products.filter((product) => product.kind === 'final') : [];
+    const bottlenecks = report?.ok ? (report.bottlenecks || []).slice(0, 5) : [];
+
+    return (
+        <div className="border rounded mb-2" style={{background: 'var(--bs-body-tertiary-bg)'}}>
+            <button
+                type="button"
+                className="btn btn-sm w-100 d-flex align-items-center gap-2 text-start px-2 py-1"
+                onClick={() => set_open((value) => !value)}
+                aria-expanded={open}
+            >
+                <FaChartBar className="text-success"/>
+                <span className="fw-bold">分析蓝图 / 带级优化</span>
+                <span className="text-muted ssmall ms-2">
+                    {blueprint ? '当前蓝图' : '先载入蓝图'}
+                </span>
+            </button>
+            {open && (
+                <div className="px-2 pb-2">
+                    <div className="d-flex flex-wrap align-items-center gap-2 my-1">
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-success"
+                            onClick={handle_analyze}
+                            disabled={!blueprint || busy}
+                        >
+                            分析
+                        </button>
+                        <span className="text-muted ssmall">允许带级</span>
+                        <LevelCheckbox value={1} label="Mk.I" checked={beltLevels.includes(1)}
+                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
+                        <LevelCheckbox value={2} label="Mk.II" checked={beltLevels.includes(2)}
+                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
+                        <LevelCheckbox value={3} label="Mk.III" checked={beltLevels.includes(3)}
+                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
+                        <span className="text-muted ssmall ms-2">分拣器</span>
+                        <LevelCheckbox value={1} label="黄" checked={inserterLevels.includes(1)}
+                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
+                        <LevelCheckbox value={2} label="绿" checked={inserterLevels.includes(2)}
+                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
+                        <LevelCheckbox value={3} label="蓝" checked={inserterLevels.includes(3)}
+                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
+                        <LevelCheckbox value={4} label="白" checked={inserterLevels.includes(4)}
+                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
+                        <label className="d-inline-flex align-items-center gap-1 ssmall ms-2">
+                            安全线
+                            <input
+                                type="number"
+                                className="form-control form-control-sm"
+                                style={{width: 72}}
+                                min="0.5"
+                                max="1"
+                                step="0.01"
+                                value={safety}
+                                onChange={(event) => set_safety(event.target.value)}
+                            />
+                        </label>
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-success"
+                            onClick={handle_optimize}
+                            disabled={!blueprint || busy}
+                        >
+                            不减产降级
+                        </button>
+                    </div>
+
+                    {busy && (
+                        <div className="text-muted ssmall mb-1">
+                            <span className="spinner-border spinner-border-sm me-1"/>
+                            {stage || '处理中'}
+                        </div>
+                    )}
+                    {error && <div className="alert alert-danger py-1 px-2 ssmall mb-1">{error}</div>}
+
+                    {report && !report.ok && (
+                        <div className="alert alert-warning py-1 px-2 ssmall mb-1">
+                            <span className="fw-bold">{report.code}</span>：{report.message}
+                            {report.diagnostics?.denseCandidates?.length > 0 &&
+                                `（密铺候选 ${report.diagnostics.denseCandidates.length} 处）`}
+                        </div>
+                    )}
+
+                    {report?.ok && (
+                        <div className="border rounded p-2 mb-1" style={{background: 'var(--bs-body-bg)'}}>
+                            <div className="d-flex flex-wrap gap-3 ssmall mb-1">
+                                <span>{report.stats.buildings} 建筑 / {report.stats.belts} 带 / {report.stats.sorters} 分拣器 / {report.stats.machines} 机器</span>
+                                <span>喷涂：{report.spray.level ? `Mk.${report.spray.level}` : '无'}</span>
+                                <span className={report.power?.ok ? 'text-success' : 'text-warning'}>
+                                    供电：{report.power ? `${report.power.poles} 塔 / ${report.power.networks} 网 / 未覆盖 ${report.power.uncovered.length}` : '未检查'}
+                                </span>
+                                <span className={report.collision?.ok ? 'text-success' : 'text-warning'}>
+                                    碰撞：{report.collision ? (report.collision.ok ? '未发现冲突' : `${report.collision.conflicts.length} 冲突`) : '未检查'}
+                                    {report.collision?.conservative?.length > 0 && `，保守告警 ${report.collision.conservative.length}`}
+                                </span>
+                            </div>
+                            <div className="ssmall">
+                                <span className="fw-bold">最终产物：</span>
+                                {products.length === 0 && <span className="text-muted">无</span>}
+                                {products.map((product) => (
+                                    <span key={product.itemId} className="me-3">
+                                        {product.itemName} {product.rate.toFixed(2)}/min
+                                    </span>
+                                ))}
+                            </div>
+                            {bottlenecks.length > 0 && (
+                                <div className="ssmall text-muted mt-1">
+                                    <span className="fw-bold">瓶颈：</span>
+                                    {bottlenecks.map((entry) => (
+                                        <span key={`${entry.type}-${entry.index}`} className="me-3">
+                                            {entry.type} #{entry.index} {Math.round(entry.utilization * 100)}%
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                            {(report.warnings || []).length > 0 && (
+                                <details className="ssmall mt-1">
+                                    <summary className="text-muted">警告 {report.warnings.length} 条</summary>
+                                    <ul className="mb-0 ps-3">
+                                        {report.warnings.slice(0, 12).map((warning, index) => (
+                                            <li key={`${warning.code}-${index}`}>{warning.code}: {warning.message}</li>
+                                        ))}
+                                    </ul>
+                                </details>
+                            )}
+                        </div>
+                    )}
+
+                    {optimized && (
+                        <div className={`alert py-1 px-2 ssmall mb-1 ${optimized.ok ? 'alert-success' : 'alert-warning'}`}>
+                            {optimized.ok ? (
+                                <>
+                                    <div className="fw-bold">
+                                        优化完成：改动 {optimized.diff.length} 处，成本 {optimized.savings.before} → {optimized.savings.after}
+                                        （-{optimized.savings.delta}），迭代 {optimized.iterations} 次
+                                    </div>
+                                    <div>
+                                        最终产物：
+                                        {optimized.after.products.filter((product) => product.kind === 'final').map((product) => (
+                                            <span key={product.itemId} className="me-3">
+                                                {product.itemName} {product.rate.toFixed(2)}/min
+                                            </span>
+                                        ))}
+                                    </div>
+                                    {optimized.warnings.length > 0 && (
+                                        <div className="text-warning">跳过：{optimized.warnings.join('；')}</div>
+                                    )}
+                                    <textarea
+                                        id="bp-analysis-output"
+                                        className="form-control form-control-sm font-monospace mt-1"
+                                        style={{height: 48, fontSize: 10}}
+                                        readOnly
+                                        value={optimized.blueprint}
+                                    />
+                                    <div className="d-flex gap-2 mt-1">
+                                        <button type="button" className="btn btn-sm btn-success"
+                                            onClick={() => onApplied?.(optimized.blueprint)}>
+                                            应用到预览
+                                        </button>
+                                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={handle_copy}>
+                                            {copied ? '已复制' : '复制蓝图串'}
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <span><span className="fw-bold">{optimized.code}</span>：{optimized.message}</span>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
