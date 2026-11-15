@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
+import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
+import {
+    createVanillaAnalysisContext, itemId, recipeId,
+    makeDoc, belt, inserter, machine, powerPole,
+} from './helpers/blueprint-fixture.js';
+
+const ctx = createVanillaAnalysisContext();
+const IRON_ORE = itemId('铁矿');
+const IRON_PLATE = itemId('铁块');
+const IRON_RECIPE = recipeId('铁块', 1);
+
+function chain(start, length, {x = 0, y = 0, itemId: beltItem = 2003, parameters = []} = {}) {
+    const buildings = [];
+    for (let i = 0; i < length; i += 1) {
+        const index = start + i;
+        buildings.push(belt(index, {
+            itemId: beltItem,
+            x: x + i,
+            y,
+            output: i < length - 1 ? index + 1 : -1,
+            parameters: i === 0 ? parameters : [],
+        }));
+    }
+    return {buildings, first: start, last: start + length - 1};
+}
+
+function makeBlueMachineDoc() {
+    const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = chain(10, 2, {y: 5});
+    const buildings = [
+        ...input.buildings,
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}),
+        inserter(200, {level: 3, from: input.last, to: 100, x: 2, y: 0, x2: 2, y2: 2.5}),
+        inserter(201, {level: 3, from: 100, to: output.first, x: 2, y: 2.5, x2: 0, y2: 5}),
+        powerPole(300, {x: 5, y: 5}),
+    ];
+    return makeDoc(buildings);
+}
+
+test('过度带级会被降到最低可行等级且产量不变', () => {
+    const doc = makeBlueMachineDoc();
+    const result = optimizeBlueprint(doc, ctx, {maxRounds: 1});
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.verified, true);
+    assert.ok(result.diff.length > 0);
+    assert.ok(result.diff.every((entry) => entry.kind === 'belt' || entry.kind === 'inserter'));
+
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const originalByIndex = new Map(doc.buildings.map((building) => [building.index, building]));
+    for (const building of decoded.buildings) {
+        const original = originalByIndex.get(building.index);
+        assert.ok(original);
+        assert.equal(building.inputObjIdx, original.inputObjIdx);
+        assert.equal(building.outputObjIdx, original.outputObjIdx);
+        assert.deepEqual(building.localOffset, original.localOffset);
+        assert.deepEqual(building.parameters, original.parameters);
+    }
+    const belts = decoded.buildings.filter((building) => building.itemId >= 2001 && building.itemId <= 2003);
+    assert.ok(belts.length >= 5);
+    assert.ok(belts.every((building) => building.itemId === 2001), '60/min 应全部降到 Mk.I');
+
+    const plate = result.after.products.find((product) => product.itemId === IRON_PLATE && product.kind === 'final');
+    assert.ok(plate);
+    assert.ok(Math.abs(plate.rate - 60) < 1e-6, `产量应保持 60，实际 ${plate.rate}`);
+    assert.ok(result.savings.delta > 0);
+});
+
+test('只允许 [2,3] 时不会降到 Mk.I', () => {
+    const doc = makeBlueMachineDoc();
+    const result = optimizeBlueprint(doc, ctx, {
+        maxRounds: 1,
+        beltLevels: [2, 3],
+        includeInserters: false,
+    });
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const originalByIndex = new Map(doc.buildings.map((building) => [building.index, building]));
+    for (const building of decoded.buildings) {
+        const original = originalByIndex.get(building.index);
+        assert.ok(original);
+        assert.equal(building.inputObjIdx, original.inputObjIdx);
+        assert.equal(building.outputObjIdx, original.outputObjIdx);
+        assert.deepEqual(building.localOffset, original.localOffset);
+        assert.deepEqual(building.parameters, original.parameters);
+    }
+    const belts = decoded.buildings.filter((building) => building.itemId >= 2001 && building.itemId <= 2003);
+    assert.ok(belts.every((building) => building.itemId === 2002), '应统一降到 Mk.II');
+});
+
+test('利用率超过安全线的输入带不降级', () => {
+    // 11 台熔炉共享一条 Mk.II 输入带，信号 650/min → 利用率 650/720=90.3%
+    const input = chain(1, 12, {y: 0, itemId: 2002, parameters: [IRON_ORE, 65001]});
+    const buildings = [...input.buildings];
+    for (let i = 0; i < 11; i += 1) {
+        const output = chain(20 + i * 5, 2, {y: 5 + i * 2, itemId: 2003});
+        buildings.push(...output.buildings);
+        buildings.push(machine(100 + i, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}));
+        buildings.push(inserter(200 + i, {
+            level: 3, from: input.first + 1 + i, to: 100 + i,
+            x: 0, y: 0, x2: 0, y2: 2.5,
+        }));
+        buildings.push(inserter(400 + i, {
+            level: 3, from: 100 + i, to: output.first,
+            x: 0, y: 2.5, x2: 0, y2: 5 + i * 2,
+        }));
+    }
+    const result = optimizeBlueprint(makeDoc(buildings), ctx, {
+        maxRounds: 1,
+        includeInserters: false,
+        beltLevels: [1, 2],
+        safety: 0.85,
+    });
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const headBelt = decoded.buildings.find((building) => building.index === 1);
+    assert.equal(headBelt.itemId, 2002, '高利用率头部不应降级（尾部低流量段可分段降级）');
+    const inputBelts = decoded.buildings.filter((building) => building.index >= 1 && building.index <= 12);
+    assert.ok(inputBelts.some((building) => building.itemId === 2002));
+});
+
+test('分拣器按排降级并保持同排等级一致', () => {
+    const doc = makeBlueMachineDoc();
+    const result = optimizeBlueprint(doc, ctx, {
+        maxRounds: 1,
+        includeBelts: false,
+        inserterLevels: [1, 2, 3, 4],
+    });
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const inserters = decoded.buildings.filter((building) => building.itemId >= 2011 && building.itemId <= 2014);
+    assert.equal(inserters.length, 2);
+    assert.ok(inserters.every((building) => building.itemId === 2011), '60/min 应降到黄抓');
+    assert.ok(result.diff.every((entry) => entry.kind === 'inserter'));
+});
+
+test('无最终产物时拒绝优化', () => {
+    const doc = makeDoc([
+        belt(1, {parameters: [IRON_ORE, 0]}),
+    ]);
+    const result = optimizeBlueprint(doc, ctx);
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'AN_E_NO_FINAL_PRODUCTS');
+});

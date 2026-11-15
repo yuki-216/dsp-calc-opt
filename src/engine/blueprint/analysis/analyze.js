@@ -62,6 +62,8 @@ function analyzeBlueprint(doc, ctx) {
         itemEvidence: [],
         runs: [],
         machineRates: [],
+        beltUtilization: [],
+        sorterUtilization: [],
         sprayerSources: [],
     };
     try {
@@ -88,9 +90,16 @@ function analyzeBlueprint(doc, ctx) {
         const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, ctx);
         diagnostics.runs = flow.runs;
         diagnostics.machineRates = flow.machineRates;
+        diagnostics.beltUtilization = flow.beltUsage;
+        diagnostics.sorterUtilization = [...flow.inserterUsage].map(([index, value]) => ({
+            index,
+            flow: value.flow,
+            capacity: value.capacity,
+            utilization: value.capacity > 0 ? value.flow / value.capacity : 0,
+        }));
 
-        const power = analyzePower(graph, ctx.power || {});
-        graph.warnings.push(...power.warnings);
+        const power = ctx.power === false ? null : analyzePower(graph, ctx.power || {});
+        if (power) graph.warnings.push(...power.warnings);
 
         const collision = ctx.collision === false
             ? null

@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {analyzeBlueprint, createAnalysisContext, parseBeltSignal} from '../src/engine/blueprint/analysis/analyze.js';
+import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
 
 const server = await getViteServer();
 const {get_game_data} = await server.ssrLoadModule('/src/game_data.js');
@@ -83,4 +84,39 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     assert.ok(sourceStub, '应至少有一个带生成速度信号的源 stub');
     const sourceSignal = parseBeltSignal(sourceStub.parameters);
     assert.ok(sourceSignal.speed > 0, '源 stub 信号应解析出生成速度');
+});
+
+test('集成：M2 蓝图不减产降级并严格回写', async () => {
+    const result = await generateBlueprint({
+        gameData: get_game_data('Vanilla'),
+        schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
+        settings: {},
+        needs: [{id: '齿轮', count: 10}],
+        sprayCosts: null,
+        rawData,
+        tier: 1,
+        beltLv: 3,
+        inserterLv: 4,
+    });
+    assert.equal(result.ok, true, result.message);
+    const doc = decodeBlueprint(result.blueprint, true);
+    const optimized = optimizeBlueprint(doc, ctx, {maxRounds: 1});
+    assert.equal(optimized.ok, true, optimized.message);
+    assert.equal(optimized.verified, true);
+    assert.ok(optimized.diff.length > 0);
+    assert.ok(optimized.diff.every((entry) => entry.kind === 'belt' || entry.kind === 'inserter'));
+    assert.ok(optimized.savings.delta > 0);
+    const gear = optimized.after.products.find((product) => product.itemName === '齿轮');
+    assert.ok(gear);
+    assert.ok(Math.abs(gear.rate - 10) < 1e-6, `降级后齿轮产量应保持 10，实际 ${gear.rate}`);
+
+    const decoded = decodeBlueprint(optimized.blueprint, true);
+    assert.equal(decoded.buildings.length, doc.buildings.length);
+    const beforeByIndex = new Map(doc.buildings.map((building) => [building.index, building]));
+    for (const building of decoded.buildings) {
+        const before = beforeByIndex.get(building.index);
+        assert.equal(building.inputObjIdx, before.inputObjIdx);
+        assert.equal(building.outputObjIdx, before.outputObjIdx);
+        assert.deepEqual(building.localOffset, before.localOffset);
+    }
 });

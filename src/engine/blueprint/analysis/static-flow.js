@@ -90,6 +90,8 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, ctx) {
         storageIn: flow.storageIn,
         storageOut: flow.storageOut,
         sprayerFeed: flow.sprayerFeed,
+        beltUsage: flow.beltUsage,
+        inserterUsage: flow.inserterUsage,
     };
 }
 
@@ -754,6 +756,19 @@ function solveRates(order, runs, events, effects, graph, ctx) {
         storageOut: pass.storageOut,
         sprayerFeed: pass.sprayerFeed,
         bottlenecks: mergePortBottlenecks(collectBottlenecks(pass, runs), events),
+        inserterUsage: pass.inserterUsage,
+        beltUsage: runs.flatMap((run, runId) => run.cells.map((belt, cellIndex) => {
+            const cell = pass.cellLoads[runId][cellIndex];
+            return {
+                index: belt.index,
+                runId,
+                cellIndex,
+                itemId: run.itemId,
+                flow: cell.load,
+                capacity: cell.capacity,
+                utilization: cell.capacity > 0 ? cell.load / cell.capacity : 0,
+            };
+        })),
     };
 }
 
@@ -788,6 +803,7 @@ function runPass(order, runs, events, effects, graph, ctx) {
         cellLoads: runs.map((run) => run.cells.map(() => ({load: 0, capacity: 0, itemId: 0}))),
         beltCapped: [],
         sorterLimited: new Map(),
+        inserterUsage: new Map(),
     };
     const addTo = (map, itemId, amount) => {
         if (!(amount > 0)) return;
@@ -881,6 +897,7 @@ function runPass(order, runs, events, effects, graph, ctx) {
                         received.get(event.machineIndex).set(event.itemId,
                             (received.get(event.machineIndex).get(event.itemId) || 0) + take);
                         remainingInput.get(event.machineIndex).set(event.itemId, remaining - take);
+                        noteInserterUsage(pass, event, take);
                         consumeExternal(run, pass, take, flowBefore, event.itemId);
                     }
                     if (take + 1e-9 < remaining && take + 1e-9 >= event.capacity) {
@@ -893,6 +910,7 @@ function runPass(order, runs, events, effects, graph, ctx) {
                         if (event.kind === 'sink-station') addTo(pass.stationIn, event.itemId, take);
                         else if (event.kind === 'sink-storage') addTo(pass.storageIn, event.itemId, take);
                         else if (event.kind === 'sink-sprayer') addTo(pass.sprayerFeed, event.itemId, take);
+                        noteInserterUsage(pass, event, take);
                         consumeExternal(run, pass, take, flowBefore, event.itemId);
                     }
                     if (take + 1e-9 < Math.min(event.capacity, flowBefore)) {
@@ -921,6 +939,7 @@ function runPass(order, runs, events, effects, graph, ctx) {
                         if (event.sourceKind === 'station') addTo(pass.stationOut, event.itemId, add);
                         else if (event.sourceKind === 'storage') addTo(pass.storageOut, event.itemId, add);
                     }
+                    noteInserterUsage(pass, event, add);
                     if (add + 1e-9 < want && add + 1e-9 >= event.capacity) {
                         noteSorterLimit(pass, event, add);
                     }
@@ -1073,6 +1092,24 @@ function attributeExternalOutflow(run, pass, amount) {
         pass.storageOut.set(run.itemId, (pass.storageOut.get(run.itemId) || 0) + amount);
     }
     run.externalRemaining = 0;
+}
+
+/**
+ * 记录分拣器实际搬运量；一个事件可能聚合同机器的多臂，按臂数均分。
+ * 优化器用它判断某分拣器是否接近容量。
+ */
+function noteInserterUsage(pass, event, amount) {
+    const indexes = event.inserterIndexes;
+    if (!indexes || indexes.length === 0 || !(amount > 0)) return;
+    const perInserter = amount / indexes.length;
+    const capacityPer = Number.isFinite(event.capacity) ? event.capacity / indexes.length : Infinity;
+    for (const index of indexes) {
+        const previous = pass.inserterUsage.get(index) || {flow: 0, capacity: 0};
+        pass.inserterUsage.set(index, {
+            flow: previous.flow + perInserter,
+            capacity: Number.isFinite(capacityPer) ? Math.max(previous.capacity, capacityPer) : previous.capacity,
+        });
+    }
 }
 
 function noteSorterLimit(pass, event, actual) {
