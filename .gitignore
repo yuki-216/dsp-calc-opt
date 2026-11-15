@@ -69,3 +69,6 @@ icon/*.png
 
 # 个人面试材料（不提交）
 docs/面试项目介绍-*.md
+
+# ZCode 会话/工具数据
+.zcode/
