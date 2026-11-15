@@ -20,6 +20,7 @@ import {layoutRows} from './row-layout.js';
 import {findBandPlacement, latitudeDegreesOfRow, tierBands} from './band-fit.js';
 import {encodeBlueprint, withItemIcons} from '../codec/index.js';
 import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
+import {nativePreflight} from './preflight.js';
 
 /**
  * @param {Object} req
@@ -141,6 +142,18 @@ export async function generateBlueprint(req) {
             summary: {buildingCount: docBuildings.length, areaCount: 1, itemCounts: {}},
         };
 
+        // 生成后原生预检：重叠合并、碰撞、带距、分拣器槽位、供电
+        const preflight = nativePreflight(doc, rawData);
+        if (!preflight.ok) {
+            return {
+                ok: false,
+                code: preflight.code,
+                message: preflight.message,
+                warnings,
+                details: preflight.details,
+            };
+        }
+
         const withIcons = uniqueIcons.length ? withItemIcons(doc, uniqueIcons) : doc;
         const {blueprint, verified} = encodeBlueprint(withIcons, 1);
 
@@ -159,9 +172,10 @@ export async function generateBlueprint(req) {
                 beltLv,
                 inserterLv,
             },
-            warnings,
+            warnings: [...warnings, ...preflight.warnings],
             excluded,
             pasteHint,
+            preflight: preflight.stats,
             name: autoName,
         };
     } catch (err) {
