@@ -6,8 +6,8 @@ import {findDenseMergeCandidates} from '../src/engine/blueprint/analysis/dense-c
 import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
 import {ANALYSIS_ERROR} from '../src/engine/blueprint/analysis/rules.js';
 import {
-    createVanillaAnalysisContext,
-    makeDoc, belt,
+    createVanillaAnalysisContext, recipeId,
+    makeDoc, belt, machine,
 } from './helpers/blueprint-fixture.js';
 
 const ctx = createVanillaAnalysisContext();
@@ -33,13 +33,13 @@ test('独立平行带（间距 0.6 m）不误报', () => {
     assert.equal(candidates.length, 0);
 });
 
-test('模型序号与 itemId 不匹配 → 不判候选，标记未验证', () => {
+test('模型序号与 itemId 不匹配：按 modelIndex 仍判候选，并标记未验证', () => {
     const graph = buildAnalysisGraph(makeDoc([
         belt(1, {x: 10, y: 10, z: 0, modelIndex: 999}),
         belt(2, {x: 10.05, y: 10, z: 0, modelIndex: 999}),
     ]), ctx);
     const {candidates, unverifiedBelts} = findDenseMergeCandidates(graph);
-    assert.equal(candidates.length, 0);
+    assert.ok(candidates.length > 0);
     assert.equal(unverifiedBelts.length, 2);
 });
 
@@ -53,4 +53,14 @@ test('命中候选 → analyzeBlueprint 整图拒绝且不输出产量', () => {
     assert.deepEqual(report.products, []);
     assert.equal(report.diagnostics.denseCandidates.length > 0, true);
     assert.equal(report.unsupported.length, 1);
+});
+
+test('同模型非带建筑在 0.2m 桶内 → 候选合并（原生对非带不做距离判断）', () => {
+    const ctx2 = createVanillaAnalysisContext();
+    const graph = buildAnalysisGraph(makeDoc([
+        machine(1, {itemId: 2303, recipeId: recipeId('铁块', 1), x: 10, y: 10}),
+        machine(2, {itemId: 2303, recipeId: recipeId('铁块', 1), x: 10.05, y: 10}),
+    ]), ctx2);
+    const {candidates} = findDenseMergeCandidates(graph);
+    assert.ok(candidates.some((entry) => entry.kind === 'building'));
 });

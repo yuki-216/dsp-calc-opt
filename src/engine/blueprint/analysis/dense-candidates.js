@@ -1,14 +1,17 @@
 /**
- * 密铺候选节点合并检测（实施计划 A1/Q18）。
+ * 蓝图粘贴期“重叠节点合并”候选检测（Q18）。
  *
- * 移植源项目 helper/blueprint/build/algorithm/dense_belt_collision.go：
- *  - 两组原版位移 + 0.200001234567891 m 位置桶；
- *  - 节点位置先按邻接加权平滑（前后都是带时 0.7*center + 0.15*(left+right)，float32）；
- *  - 同桶同模型序号的节点，平滑位置距离平方 < 0.25 即视为会被游戏粘贴期合并的候选。
+ * 依据反编译 `BuildTool_BlueprintPaste.ArrangeOverlapBP`（游戏 0.10.35.29151）：
+ *  - 两组固定位移 + 0.200001234567891 m 位置桶（hash_one/hash_two）；
+ *  - 桶内比较 `PrefabDesc`（本分析用 modelIndex 作为等价键）；
+ *  - 带：先按 input/output 邻居做 0.7*center + 0.15*(left+right) 平滑，
+ *    同桶且平滑位置距离平方 < 0.25 才合并；
+ *  - 非带（含分拣器/建筑）：同桶且同 desc 直接合并，不再做距离判断；
+ *    分拣器节点位置为 lpos*(71/81) + lpos2*1.4234567。
  *
- * 边界：本项目的 localOffset 是区域局部坐标；检测只在同一区域（areaIndex）内进行，
- * 不做球面世界坐标映射（跨区域候选可能漏检，报告里通过 unverified/limitation 标注）。
- * 这不是游戏原生算法，只是源项目离线近似的复刻；任一候选都按 Q18 整图拒绝。
+ * 任一候选都意味着游戏粘贴会改写节点/连接，按 Q18 整图拒绝。
+ * 边界：本项目用区域局部坐标；原生使用行星世界坐标。跨区域候选可能漏检，
+ * 同区域内的桶判定与原生一致；不冒充完整 Unity Physics 或粘贴验收。
  */
 
 import {ANALYSIS_WARNING} from './rules.js';
@@ -20,113 +23,129 @@ const POSITION_SHIFTS = [
     [0.013579111315171921, 0.01987654321234568, 0.012357111317192328],
 ];
 
-/** Go math.Round：half away from zero */
-function goRound(value) {
-    return value >= 0 ? Math.floor(value + 0.5) : Math.ceil(value - 0.5);
+/** Go/游戏 fast_round：四舍五入远离 0（C# int 截断） */
+function fastRound(value) {
+    return value > 0 ? Math.trunc(value + 0.5) : Math.trunc(value - 0.5);
 }
 
-/** float32 精度收敛（复刻源项目返回值） */
-function f32(value) {
-    return Math.fround(value);
-}
-
-/**
- * @param {{x: number, y: number, z: number}} point
- * @param {number} pass 0/1
- * @returns {string}
- */
 function bucketKey(point, pass, areaIndex) {
     const shift = POSITION_SHIFTS[pass];
     const axes = [point.x, point.y, point.z];
     let key = `${areaIndex}|`;
     for (let axis = 0; axis < 3; axis += 1) {
-        const raw = goRound((axes[axis] + shift[axis]) / MERGE_CELL_SIZE) + 1048576;
+        const raw = fastRound((axes[axis] + shift[axis]) / MERGE_CELL_SIZE) + 1048576;
         key += `${raw & 0x1fffff},`;
     }
     return key;
 }
 
-/**
- * 邻接加权平滑位置；前后不是带时返回原位置。
- * @param {number} index
- * @param {Object} graph
- * @returns {{x: number, y: number, z: number}}
- */
-function mergePointOf(index, graph) {
-    const belt = graph.belts.get(index);
+/** 带节点平滑位置（原生 float32 运算近似） */
+function beltMergePoint(belt, graph) {
     const position = belt.record.localOffset;
-    const inputBelt = graph.belts.get(findUpstreamBeltIndex(belt, graph));
-    const outputBelt = graph.belts.get(belt.nextBeltIndex);
-    if (!inputBelt || !outputBelt) return position;
-    const smooth = (center, left, right) => {
-        const center32 = f32(center);
-        const sum32 = f32(f32(left) + f32(right));
-        return f32(f32(f32(0.7) * center32) + f32(f32(0.15) * sum32));
-    };
+    const input = belt.upstreamBelts.length > 0 ? graph.belts.get(belt.upstreamBelts[0]) : null;
+    const output = belt.nextBeltIndex !== null ? graph.belts.get(belt.nextBeltIndex) : null;
+    if (!input || !output) return position;
+    const smooth = (center, left, right) => Math.fround(
+        Math.fround(0.7) * Math.fround(center) +
+        Math.fround(0.15) * Math.fround(Math.fround(left) + Math.fround(right)),
+    );
     return {
-        x: smooth(position.x, inputBelt.record.localOffset.x, outputBelt.record.localOffset.x),
-        y: smooth(position.y, inputBelt.record.localOffset.y, outputBelt.record.localOffset.y),
-        z: smooth(position.z, inputBelt.record.localOffset.z, outputBelt.record.localOffset.z),
+        x: smooth(position.x, input.record.localOffset.x, output.record.localOffset.x),
+        y: smooth(position.y, input.record.localOffset.y, output.record.localOffset.y),
+        z: smooth(position.z, input.record.localOffset.z, output.record.localOffset.z),
+    };
+}
+
+/** 分拣器节点位置：lpos*(71/81) + lpos2*1.4234567 */
+function inserterMergePoint(record) {
+    const a = record.localOffset;
+    const b = record.localOffset2;
+    return {
+        x: a.x * (71 / 81) + b.x * 1.4234567,
+        y: a.y * (71 / 81) + b.y * 1.4234567,
+        z: a.z * (71 / 81) + b.z * 1.4234567,
     };
 }
 
 /**
- * 上游带：优先 inputObjIdx（原生记录的带→带反向字段），否则取 outputObjIdx 指向本带的上游。
- * @param {Object} belt
  * @param {Object} graph
- * @returns {number}
- */
-function findUpstreamBeltIndex(belt, graph) {
-    if (belt.record.inputObjIdx >= 0 && graph.belts.has(belt.record.inputObjIdx)) {
-        return belt.record.inputObjIdx;
-    }
-    return belt.upstreamBelts.length > 0 ? belt.upstreamBelts[0] : -1;
-}
-
-/**
- * 检测候选节点合并。
- * @param {Object} graph buildAnalysisGraph 结果
  * @returns {{candidates: Array, unverifiedBelts: Array}}
  */
 export function findDenseMergeCandidates(graph) {
     const candidates = [];
     const unverifiedBelts = [];
     const buckets = [new Map(), new Map()];
-    const belts = [...graph.belts.values()].sort((a, b) => a.index - b.index);
+    const records = [...graph.buildings].sort((a, b) => a.index - b.index);
 
-    for (const belt of belts) {
-        if (belt.record.modelIndex !== belt.itemId - 1966) {
-            unverifiedBelts.push({index: belt.index, itemId: belt.itemId, modelIndex: belt.record.modelIndex});
-            continue;
+    for (const record of records) {
+        const belt = graph.belts.get(record.index);
+        let point;
+        let isBelt = false;
+        if (belt) {
+            isBelt = true;
+            point = beltMergePoint(belt, graph);
+            if (record.modelIndex !== record.itemId - 1966) {
+                unverifiedBelts.push({
+                    index: record.index,
+                    itemId: record.itemId,
+                    modelIndex: record.modelIndex,
+                });
+            }
+        } else if (graph.inserters.has(record.index)) {
+            point = inserterMergePoint(record);
+        } else {
+            point = record.localOffset;
         }
-        const point = mergePointOf(belt.index, graph);
+        // PrefabDesc 等价键：优先 modelIndex（prefab），缺失时退回 itemId
+        const descKey = record.modelIndex > 0 ? `m${record.modelIndex}` : `i${record.itemId}`;
+
         for (let pass = 0; pass < 2; pass += 1) {
-            const key = bucketKey(point, pass, belt.areaIndex);
+            const key = bucketKey(point, pass, record.areaIndex);
             const previousIndex = buckets[pass].get(key);
             if (previousIndex === undefined) {
-                buckets[pass].set(key, belt.index);
+                buckets[pass].set(key, record.index);
                 continue;
             }
-            const previous = graph.belts.get(previousIndex);
-            if (previous.record.modelIndex !== belt.record.modelIndex) {
-                buckets[pass].set(key, belt.index);
+            const previous = graph.byIndex.get(previousIndex);
+            if (!previous) {
+                buckets[pass].set(key, record.index);
                 continue;
             }
-            buckets[pass].set(key, belt.index);
-            const a = mergePointOf(belt.index, graph);
-            const c = mergePointOf(previous.index, graph);
-            const dx = a.x - c.x;
-            const dy = a.y - c.y;
-            const dz = a.z - c.z;
-            const distanceSquared = dx * dx + dy * dy + dz * dz;
-            if (distanceSquared < MERGE_DISTANCE_SQUARED) {
+            const previousDesc = previous.modelIndex > 0
+                ? `m${previous.modelIndex}`
+                : `i${previous.itemId}`;
+            if (previousDesc !== descKey) {
+                // 原生：desc 不同不覆盖桶，当前记录本轮不进入该桶
+                continue;
+            }
+            buckets[pass].set(key, record.index);
+            if (isBelt) {
+                const previousBelt = graph.belts.get(previous.index);
+                if (!previousBelt) continue;
+                const a = point;
+                const c = beltMergePoint(previousBelt, graph);
+                const distanceSquared = (a.x - c.x) ** 2 + (a.y - c.y) ** 2 + (a.z - c.z) ** 2;
+                if (distanceSquared < MERGE_DISTANCE_SQUARED) {
+                    candidates.push({
+                        a: record.index,
+                        b: previous.index,
+                        areaIndex: record.areaIndex,
+                        kind: 'belt',
+                        distance: Math.sqrt(distanceSquared),
+                        positionA: {...record.localOffset},
+                        positionB: {...previous.localOffset},
+                    });
+                }
+            } else {
                 candidates.push({
-                    a: belt.index,
+                    a: record.index,
                     b: previous.index,
-                    areaIndex: belt.areaIndex,
-                    distance: Math.sqrt(distanceSquared),
-                    positionA: {...belt.record.localOffset},
-                    positionB: {...previous.record.localOffset},
+                    areaIndex: record.areaIndex,
+                    kind: graph.inserters.has(record.index) ? 'inserter' : 'building',
+                    itemId: record.itemId,
+                    modelIndex: record.modelIndex,
+                    positionA: {...record.localOffset},
+                    positionB: {...previous.localOffset},
                 });
             }
         }
@@ -135,7 +154,6 @@ export function findDenseMergeCandidates(graph) {
 }
 
 /**
- * 候选检测摘要 → 警告列表（unverified 不致死，只标注）。
  * @param {{unverifiedBelts: Array}} result
  * @returns {Array<{code: string, message: string}>}
  */
@@ -143,7 +161,7 @@ export function denseWarnings(result) {
     if (!result.unverifiedBelts.length) return [];
     return [{
         code: ANALYSIS_WARNING.DENSE_UNVERIFIED,
-        message: `有 ${result.unverifiedBelts.length} 条传送带的模型序号与 itemId 不匹配，密铺候选检测已跳过这些带`,
+        message: `有 ${result.unverifiedBelts.length} 条传送带的模型序号与 itemId 不匹配，碰撞盒解析可能未验证`,
     }];
 }
 

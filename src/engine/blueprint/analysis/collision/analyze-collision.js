@@ -32,17 +32,19 @@ const CROSSING_EPSILON = 1e-6;
  */
 export function analyzeCollision(graph, options = {}) {
     const catalog = options.catalog || getDefaultColliderCatalog();
+    const mode = options.mode === 'source-conservative' ? 'source-conservative' : 'native';
     const conflicts = [];
     const conservative = [];
     const unverified = [];
 
     const staticObjects = buildStaticBoxes(graph, catalog, unverified);
     checkStaticPairs(staticObjects, conflicts);
-    checkBeltBuilding(graph, staticObjects, catalog, conflicts);
+    checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode);
     if (options.includeBelts !== false) {
-        checkBeltCrossings(graph, conservative);
+        checkBeltCrossings(graph, conservative, mode);
     }
     checkInserterGeometry(graph, conflicts);
+    checkInserterPairs(graph, catalog, conflicts, unverified);
 
     const warnings = [];
     if (conflicts.length > 0) {
@@ -55,7 +57,9 @@ export function analyzeCollision(graph, options = {}) {
     if (conservative.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_CONSERVATIVE,
-            message: `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
+            message: mode === 'native'
+                ? `带与带距离 <0.46 m 共 ${conservative.length} 处；原生粘贴在同批 dotsCursor>1 时豁免，需按实际粘贴点位判断`
+                : `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
         });
     }
     if (unverified.length > 0) {
@@ -67,6 +71,7 @@ export function analyzeCollision(graph, options = {}) {
 
     return {
         ok: conflicts.length === 0,
+        mode,
         catalogVersion: catalog.version,
         buildId: catalog.buildId,
         checked: {
@@ -79,11 +84,17 @@ export function analyzeCollision(graph, options = {}) {
         conservative,
         unverified,
         warnings,
-        notes: [
-            '离线近似：静态盒来自游戏资源数值，SAT/空间哈希为源项目自写实现',
-            '未覆盖：Unity Physics、地形、既有世界实体、建造顺序、科技限制',
-            '分拣器角度/网格修正未量化，仅检查端点跨度',
-        ],
+        notes: mode === 'native'
+            ? [
+                'native 模式：对照 BuildTool_BlueprintPaste.CheckBuildConditions',
+                '带：0.23m 节点球（抬高0.2m）对建筑建造盒；同一蓝图内带与带不互撞',
+                '建筑：buildColliders OBB；分拣器：只与分拣器互撞（动态拉伸盒）',
+                '未覆盖：Unity Physics 其它层、地形、既有世界实体、覆盖替换、科技限制',
+            ]
+            : [
+                'source-conservative 模式：源项目离线近似（带节点球+缩短胶囊、0.46m 带段规则）',
+                '结论只代表源项目模型，不代表游戏原生粘贴判定',
+            ],
     };
 }
 
@@ -168,7 +179,7 @@ function checkStaticPairs(staticObjects, conflicts) {
 // 带 vs 建筑
 // ---------------------------------------------------------------------------
 
-function checkBeltBuilding(graph, staticObjects, catalog, conflicts) {
+function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
     const {boxes, hash} = staticObjects;
     if (boxes.length === 0) return;
     const reported = new Set();
@@ -187,9 +198,11 @@ function checkBeltBuilding(graph, staticObjects, catalog, conflicts) {
             const sphereHit = segmentDistanceSquared(entry.box, probe.center, probe.center)
                 < BELT_NODE_RADIUS * BELT_NODE_RADIUS - CROSSING_EPSILON;
             if (!sphereHit) continue;
-            const capsuleHit = segmentDistanceSquared(entry.box, probe.first, probe.second)
-                < BELT_NODE_RADIUS * BELT_NODE_RADIUS - CROSSING_EPSILON;
-            if (!capsuleHit) continue;
+            if (mode === 'source-conservative') {
+                const capsuleHit = segmentDistanceSquared(entry.box, probe.first, probe.second)
+                    < BELT_NODE_RADIUS * BELT_NODE_RADIUS - CROSSING_EPSILON;
+                if (!capsuleHit) continue;
+            }
             if (isLinkedBeltBuilding(belt, entry.owner, graph)) continue;
             if (entry.building.itemId === 2313 &&
                 sprayerAllowsBelt(entry.building, [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z], belt, graph, catalog)) {
@@ -353,7 +366,7 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
 // 带 vs 带（保守告警）
 // ---------------------------------------------------------------------------
 
-function checkBeltCrossings(graph, conservative) {
+function checkBeltCrossings(graph, conservative, mode) {
     const spans = [];
     for (const belt of [...graph.belts.values()].sort((a, b) => a.index - b.index)) {
         const point = [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z];
@@ -392,11 +405,13 @@ function checkBeltCrossings(graph, conservative) {
                 reported.add(key);
                 conservative.push({
                     type: 'belt-crossing',
-                    rule: 'source-conservative-0.46m',
-                    severity: 'conservative',
+                    rule: mode === 'native' ? 'native-belt-belt-dots-dependent' : 'source-conservative-0.46m',
+                    severity: mode === 'native' ? 'unverified' : 'conservative',
                     a: a.indices[0],
                     b: b.indices[0],
-                    message: `无连接带段 ${a.indices[0]}→${a.indices[1]} 与 ${b.indices[0]}→${b.indices[1]} 距离 ${Math.sqrt(distance).toFixed(3)} m < 0.46 m`,
+                    message: mode === 'native'
+                        ? `无连接带段 ${a.indices[0]}→${a.indices[1]} 与 ${b.indices[0]}→${b.indices[1]} 距离 ${Math.sqrt(distance).toFixed(3)} m < 0.46 m；原生同批带在 dotsCursor>1 时豁免，实际取决于粘贴点位数`
+                        : `无连接带段 ${a.indices[0]}→${a.indices[1]} 与 ${b.indices[0]}→${b.indices[1]} 距离 ${Math.sqrt(distance).toFixed(3)} m < 0.46 m`,
                 });
             }
         }
@@ -438,6 +453,104 @@ function checkInserterGeometry(graph, conflicts) {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// 分拣器 vs 分拣器（原生动态拉伸盒）
+// ---------------------------------------------------------------------------
+
+/**
+ * 复刻 BuildTool_BlueprintPaste.CheckBuildConditions 中的分拣器盒：
+ * ext.z = 端点距离/2 + 原型 ext.z − 0.5，带端点各向外 +0.35；中心再乘姿态。
+ * 原生只在分拣器之间检查（分拣器与建筑/带互不碰撞）。
+ */
+function checkInserterPairs(graph, catalog, conflicts) {
+    const boxes = [];
+    for (const inserter of [...graph.inserters.values()].sort((a, b) => a.index - b.index)) {
+        if (inserter.invalid) continue;
+        const model = catalog.resolve(inserter.itemId, inserter.record.modelIndex);
+        const base = model?.colliders?.[0];
+        if (!base) continue;
+        const box = inserterDynamicBox(inserter, base);
+        if (box && isValidBox(box)) boxes.push({owner: inserter.index, box});
+    }
+    if (boxes.length < 2) return;
+    const hash = createSpatialHash(8);
+    boxes.forEach((entry, index) => hash.insert(index, boxBounds(entry.box)));
+    const reported = new Set();
+    for (let i = 0; i < boxes.length; i += 1) {
+        for (const j of hash.query(boxBounds(boxes[i].box))) {
+            if (j <= i) continue;
+            const a = boxes[i];
+            const b = boxes[j];
+            const pairKey = a.owner < b.owner ? `${a.owner}|${b.owner}` : `${b.owner}|${a.owner}`;
+            if (reported.has(pairKey)) continue;
+            if (boxesOverlap(a.box, b.box)) {
+                reported.add(pairKey);
+                conflicts.push({
+                    type: 'inserter-inserter',
+                    rule: 'inserter-dynamic-box',
+                    severity: 'error',
+                    a: a.owner,
+                    b: b.owner,
+                    message: `分拣器 ${a.owner} 与 ${b.owner} 的动态拉伸盒相交`,
+                    position: a.box.center,
+                });
+            }
+        }
+    }
+}
+
+function inserterDynamicBox(inserter, base) {
+    const p1 = inserter.record.localOffset;
+    const p2 = inserter.record.localOffset2;
+    const start = [p1.x, p1.y, p1.z];
+    const end = [p2.x, p2.y, p2.z];
+    const delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+    const distance = Math.hypot(delta[0], delta[1], delta[2]);
+    if (!(distance > 1e-6)) return null;
+    const forward = [delta[0] / distance, delta[1] / distance, delta[2] / distance];
+    const upCandidate = LOCAL_UP;
+    let side = [
+        upCandidate[1] * forward[2] - upCandidate[2] * forward[1],
+        upCandidate[2] * forward[0] - upCandidate[0] * forward[2],
+        upCandidate[0] * forward[1] - upCandidate[1] * forward[0],
+    ];
+    let sideLength = Math.hypot(side[0], side[1], side[2]);
+    if (sideLength < 1e-6) {
+        side = [1, 0, 0];
+        sideLength = 1;
+    }
+    side = [side[0] / sideLength, side[1] / sideLength, side[2] / sideLength];
+    const up = [
+        forward[1] * side[2] - forward[2] * side[1],
+        forward[2] * side[0] - forward[0] * side[2],
+        forward[0] * side[1] - forward[1] * side[0],
+    ];
+
+    let halfLength = distance * 0.5 + base.ext[2] - 0.5;
+    let centerShift = 0;
+    const inputBelt = inserter.from.kind === 'belt';
+    const outputBelt = inserter.to.kind === 'belt';
+    if (inputBelt) {
+        halfLength += 0.35;
+        centerShift -= 0.35;
+    }
+    if (outputBelt) {
+        halfLength += 0.35;
+        centerShift += 0.35;
+    }
+    if (halfLength < 0.1) halfLength = 0.1;
+    const center = [
+        (start[0] + end[0]) / 2 + forward[0] * centerShift + up[0] * base.pos[1],
+        (start[1] + end[1]) / 2 + forward[1] * centerShift + up[1] * base.pos[1],
+        (start[2] + end[2]) / 2 + forward[2] * centerShift + up[2] * base.pos[1],
+    ];
+    return {
+        center,
+        half: [base.ext[0], base.ext[1], halfLength],
+        axes: [side, up, forward],
+    };
 }
 
 // ---------------------------------------------------------------------------

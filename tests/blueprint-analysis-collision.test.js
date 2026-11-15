@@ -84,16 +84,23 @@ test('带节点侵占建筑盒 → 冲突；有分拣器连接则豁免', () => 
     assert.equal(linked.ok, true);
 });
 
-test('无连接带段 <0.46 m → 保守告警而非硬冲突', () => {
-    const result = analyzeCollision(graphOf([
+test('带↔带：native 只报未验证；source-conservative 报 0.46m 保守告警', () => {
+    const buildings = [
         belt(1, {x: 0, y: 0, output: 2}),
         belt(2, {x: 2, y: 0}),
         belt(3, {x: 1, y: -1, output: 4}),
         belt(4, {x: 1, y: 1}),
-    ]), {catalog});
-    assert.equal(result.ok, true);
-    assert.ok(result.conservative.length > 0);
-    assert.ok(result.conservative.every((entry) => entry.severity === 'conservative'));
+    ];
+    const native = analyzeCollision(graphOf(buildings), {catalog});
+    assert.equal(native.ok, true);
+    assert.equal(native.mode, 'native');
+    assert.ok(native.conservative.length > 0, '仍提示带段接近，但标为未验证');
+    assert.ok(native.conservative.every((entry) => entry.severity === 'unverified'));
+
+    const conservative = analyzeCollision(graphOf(buildings), {catalog, mode: 'source-conservative'});
+    assert.equal(conservative.ok, true);
+    assert.ok(conservative.conservative.length > 0);
+    assert.ok(conservative.conservative.every((entry) => entry.severity === 'conservative'));
 });
 
 test('分拣器跨度超出范围 → 冲突', () => {
@@ -112,4 +119,16 @@ test('电塔自身参与静态碰撞', () => {
         machine(2, {itemId: 2303, recipeId: IRON_RECIPE, x: 5, y: 5}),
     ]), {catalog});
     assert.equal(result.ok, false);
+});
+
+test('分拣器之间按原生动态拉伸盒互撞', () => {
+    const result = analyzeCollision(graphOf([
+        machine(1, {itemId: 2303, recipeId: IRON_RECIPE, x: 0, y: 10}),
+        machine(2, {itemId: 2303, recipeId: IRON_RECIPE, x: 0.2, y: 10}),
+        belt(3, {x: 0, y: 0, parameters: [1101, 0]}),
+        belt(4, {x: 0.2, y: 0, parameters: [1101, 0]}),
+        inserter(5, {from: 3, to: 1, x: 0, y: 0, x2: 0, y2: 10, distance: 3}),
+        inserter(6, {from: 4, to: 2, x: 0.2, y: 0, x2: 0.2, y2: 10, distance: 3}),
+    ]), {catalog});
+    assert.ok(result.conflicts.some((entry) => entry.type === 'inserter-inserter'), JSON.stringify(result.conflicts));
 });

@@ -99,14 +99,16 @@ test('利用率超过安全线的输入带不降级', () => {
     for (let i = 0; i < 11; i += 1) {
         const output = chain(20 + i * 5, 2, {y: 5 + i * 2, itemId: 2003});
         buildings.push(...output.buildings);
-        buildings.push(machine(100 + i, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}));
+        const mx = i * 3;
+        const my = 2.5 + i * 2;
+        buildings.push(machine(100 + i, {itemId: 2302, recipeId: IRON_RECIPE, x: mx, y: my}));
         buildings.push(inserter(200 + i, {
             level: 3, from: input.first + 1 + i, to: 100 + i,
-            x: 0, y: 0, x2: 0, y2: 2.5,
+            x: i, y: 0, x2: mx, y2: my, distance: 3,
         }));
         buildings.push(inserter(400 + i, {
             level: 3, from: 100 + i, to: output.first,
-            x: 0, y: 2.5, x2: 0, y2: 5 + i * 2,
+            x: mx, y: my, x2: mx, y2: 5 + i * 2, distance: 3,
         }));
     }
     const result = optimizeBlueprint(makeDoc(buildings), ctx, {
