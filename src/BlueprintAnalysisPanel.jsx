@@ -18,6 +18,29 @@ const STAGE_LABELS = {
     done: '完成',
 };
 
+function itemLevelLabel(itemId) {
+    if (itemId >= 2001 && itemId <= 2003) return ['Mk.I', 'Mk.II', 'Mk.III'][itemId - 2001] + ' 带';
+    if (itemId === 2011) return '黄抓';
+    if (itemId === 2012) return '绿抓';
+    if (itemId === 2013) return '蓝抓';
+    if (itemId === 2014) return '白抓';
+    return `#${itemId}`;
+}
+
+function diffSummary(diff) {
+    const counts = new Map();
+    for (const entry of diff) {
+        const key = `${entry.kind}|${entry.from.itemId}|${entry.to.itemId}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return [...counts.entries()]
+        .map(([key, count]) => {
+            const [, from, to] = key.split('|').map(Number);
+            return {label: `${itemLevelLabel(from)} → ${itemLevelLabel(to)}`, count};
+        })
+        .sort((a, b) => b.count - a.count);
+}
+
 function LevelCheckbox({value, label, checked, onChange}) {
     return (
         <label className="d-inline-flex align-items-center gap-1 me-2 ssmall">
@@ -289,6 +312,12 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                                             </span>
                                         ))}
                                     </div>
+                                    {optimized.diff.length > 0 && (
+                                        <div className="text-muted">
+                                            明细：{diffSummary(optimized.diff).slice(0, 6)
+                                                .map((entry) => `${entry.label}×${entry.count}`).join('；')}
+                                        </div>
+                                    )}
                                     {optimized.warnings.length > 0 && (
                                         <div className="text-warning">跳过：{optimized.warnings.join('；')}</div>
                                     )}

@@ -190,6 +190,11 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                 {generated.stats.degraded > 0 && (
                                     <span className="text-warning">交叉连接降级 {generated.stats.degraded} 条</span>
                                 )}
+                                {generated.preflight && (
+                                    <span className="text-success">
+                                        原生预检：重叠 {generated.preflight.denseCandidates} / 碰撞 {generated.preflight.collisionConflicts}
+                                    </span>
+                                )}
                                 <button type="button" className="btn btn-sm btn-outline-primary ms-auto" onClick={handle_copy}>
                                     {copied ? '已复制 ✓' : '复制蓝图串'}
                                 </button>
