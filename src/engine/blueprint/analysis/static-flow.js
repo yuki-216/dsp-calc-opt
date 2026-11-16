@@ -772,6 +772,23 @@ function solveWithConservation(order, runs, events, effects, graph) {
         }
         if (!changed) break;
     }
+
+    // 带格流量不能超过该物品的系统可用量（内部产出 + 外部边界供料）。
+    // 转送目标带/外部头带在求解时可能按容量补料，这里钳住展示与优化用的带流量。
+    const availableByItem = new Map();
+    for (const [itemId, produced] of flow.produced) {
+        availableByItem.set(itemId, (availableByItem.get(itemId) || 0) + produced);
+    }
+    for (const [itemId, supplied] of flow.externalSupply) {
+        availableByItem.set(itemId, (availableByItem.get(itemId) || 0) + supplied);
+    }
+    for (const cell of flow.beltUsage) {
+        const available = availableByItem.get(cell.itemId) || 0;
+        if (cell.flow > available + 1e-9) {
+            cell.flow = available;
+            cell.utilization = cell.capacity > 0 ? available / cell.capacity : 0;
+        }
+    }
     return flow;
 }
 

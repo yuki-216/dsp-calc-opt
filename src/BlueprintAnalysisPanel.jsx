@@ -350,19 +350,8 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                         步骤：解码 → 建图/物品识别 → 喷涂/层叠 → 带链划分 → 端口事件/迭代 →
                                         机器执行率 → 产物汇总
                                     </div>
-                                    <div className="fw-bold mt-1">带链（按末端余流前 8）</div>
-                                    <div className="text-muted">
-                                        {runs.slice().sort((a, b) => b.tailFlow - a.tailFlow).slice(0, 8).map((run) => (
-                                            <span key={run.id} className="me-3">
-                                                run{run.id} {itemName(run.itemId)} {run.belts.length}格
-                                                （{run.head?.kind || '?'}，{run.hasProducer ? '生产者供料' : '边界/外部补料'}，
-                                                末端余流 {run.tailFlow.toFixed(1)}/min）
-                                            </span>
-                                        ))}
-                                    </div>
                                     <div className="text-muted mt-1">
-                                        末端余流是静态路径的残余流量，不等于最终产量；external 表示该带链头部按边界/转送容量补料。
-                                        最终系统产出见上方“理论产量/最终产物”。
+                                        带链末端余流不用于优化；优化只使用每个带格的流量/容量与分拣器利用率。
                                     </div>
                                     <div className="fw-bold mt-1">设备执行率（最低 10 台）</div>
                                     <div className="text-muted">
