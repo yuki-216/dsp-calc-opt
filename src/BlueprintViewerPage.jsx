@@ -39,6 +39,7 @@ const SLOW_PREVIEW_THRESHOLD = 10000;
 export default function BlueprintViewerPage({needs_list}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
+    const [showBeltIcons, set_showBeltIcons] = useState(true);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
 
@@ -69,10 +70,26 @@ export default function BlueprintViewerPage({needs_list}) {
                 }
                 return null;
             },
+            resolveItem: (itemId) => {
+                const item = itemById.get(itemId);
+                const iconKey = item?.IconName;
+                if (!iconKey) return null;
+                for (const name of chain) {
+                    const set = ATLAS_SETS[name];
+                    const entry = set.coords[iconKey];
+                    if (entry) return {url: set.url, entry, name: item.Name};
+                }
+                return null;
+            },
         };
     }, [game_info?.game_name]);
 
-    const iconsOption = useMemo(() => ({url: gameDataLookup.url, resolve: gameDataLookup.resolveIcon}), [gameDataLookup]);
+    const iconsOption = useMemo(() => ({
+        url: gameDataLookup.url,
+        resolve: gameDataLookup.resolveIcon,
+        resolveItem: gameDataLookup.resolveItem,
+        itemName: gameDataLookup.itemName,
+    }), [gameDataLookup]);
 
     const load_text = useCallback((text, sourceLabel) => {
         set_renderStats(null);
@@ -230,6 +247,7 @@ export default function BlueprintViewerPage({needs_list}) {
                         projection={projection}
                         icons={iconsOption}
                         iconsVisible={showIcons}
+                        beltIconsVisible={showBeltIcons}
                         issueMarkers={issueMarkers}
                         onError={handle_render_error}
                         onReady={set_renderStats}
@@ -252,6 +270,16 @@ export default function BlueprintViewerPage({needs_list}) {
                                 onChange={(e) => set_showIcons(e.target.checked)}
                             />
                             <span className="form-check-label">配方图标</span>
+                        </label>
+                        <label className="form-check form-check-inline mb-0" style={{color: '#cfd8e3', cursor: 'pointer'}}>
+                            <input
+                                type="checkbox"
+                                className="form-check-input"
+                                id="toggle-belt-item-icons"
+                                checked={showBeltIcons}
+                                onChange={(e) => set_showBeltIcons(e.target.checked)}
+                            />
+                            <span className="form-check-label">带物品图标</span>
                         </label>
                         <span className="d-inline-flex align-items-center gap-2">
                             <span style={{color: '#8fa3bf'}}>视角</span>

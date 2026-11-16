@@ -15,6 +15,7 @@ import {resolveModelKey, isProceduralModel, buildingKind} from './catalog.js';
 import {ModelLibrary} from './model-library.js';
 import {IconLayer} from './icon-layer.js';
 import {computeBeltNetwork, BELT_THICKNESS, BELT_WIDTH, BELT_FLOW_FREQUENCY} from './belt-network.js';
+import {resolvePreviewBeltItems} from './belt-items.js';
 
 // 打包内建筑模型的地址表（键 = 模型键；全部按需加载，未用到的文件不产生网络请求）
 const MODEL_URLS = {};
@@ -198,12 +199,27 @@ export class BlueprintPreview {
         this._issueTextures = new Map();
         this._issueMaterials = new Map();
         this._positionsById = null;
+        this._beltNodes = [];
+        this._beltMesh = null;
+        this._beltItemMap = new Map();
+        this._beltIconLayers = [];
+        this._beltIconsVisible = true;
+        this._beltTipEl = document.createElement('div');
+        this._beltTipEl.style.cssText = [
+            'position:absolute', 'display:none', 'z-index:8', 'pointer-events:none',
+            'padding:6px 9px', 'border-radius:6px', 'background:rgba(11,14,20,0.92)',
+            'border:1px solid rgba(63,79,102,0.7)', 'color:#e7eef8',
+            'font:12px/1.6 system-ui,sans-serif', 'white-space:nowrap',
+        ].join(';');
+        container.appendChild(this._beltTipEl);
+        this._beltTipTimer = null;
         // 按需渲染：只在内容变化时真正 render（相机拖拽期间受 30fps 节流）；
         // 传送带为静态渲染（箭头图案按链相位锚定、无时间项），相机静止即零渲染
         this._needsRender = true;
         this._lastRender = 0;
         this._pointers = new Map();
         this._pinchDist = null;
+        this._clickCandidate = null;
 
         this._buildEnvironment();
         this._bindEvents();
@@ -344,6 +360,9 @@ export class BlueprintPreview {
         canvas.addEventListener('pointerdown', (e) => {
             try { canvas.setPointerCapture(e.pointerId); } catch { /* 合成事件的 pointerId 未激活，忽略 */ }
             this._pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+            this._clickCandidate = e.button === 0 && this._pointers.size === 1
+                ? {x: e.clientX, y: e.clientY, time: performance.now(), moved: false}
+                : null;
             if (this._pointers.size === 1) {
                 this._dragGesture = this._resolveDragGesture(e);
             } else {
@@ -357,6 +376,10 @@ export class BlueprintPreview {
             const dx = e.clientX - prev.x;
             const dy = e.clientY - prev.y;
             this._pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+            if (this._clickCandidate &&
+                Math.hypot(e.clientX - this._clickCandidate.x, e.clientY - this._clickCandidate.y) > 4) {
+                this._clickCandidate.moved = true;
+            }
             if (this._pointers.size === 1 && this._dragGesture) {
                 // 手势语义按下时已锁定（_dragGesture），中途按键变化不切换动作
                 switch (this._dragGesture) {
@@ -382,13 +405,21 @@ export class BlueprintPreview {
             this._dragGesture = null;
         };
         canvas.addEventListener('pointerup', (e) => {
+            const click = this._clickCandidate;
+            this._clickCandidate = null;
             releasePointer(e);
             if (this._flatRotating) {
                 this._flatRotating = false;
                 this._snapFlatAzimuth();
             }
+            if (click && !click.moved && performance.now() - click.time < 600) {
+                this._handleBeltClick(e);
+            }
         });
-        canvas.addEventListener('pointercancel', releasePointer);
+        canvas.addEventListener('pointercancel', (e) => {
+            this._clickCandidate = null;
+            releasePointer(e);
+        });
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
             if (this.projection === 'flat') this._flatZoomAt(e, Math.exp(-e.deltaY * 0.0015));
@@ -633,7 +664,13 @@ export class BlueprintPreview {
      */
     async load(doc, {onProgress, icons} = {}) {
         this._doc = doc;
+        this._icons = icons;
         this._clearBuildingGroup();
+        this._disposeBeltIconLayers();
+        this._beltItemMap = resolvePreviewBeltItems(doc);
+        this._beltNodes = [];
+        this._beltMesh = null;
+        this._hideBeltTip();
         this.buildingGroup = new THREE.Group();
         this.scene.add(this.buildingGroup);
         if (!this._library) this._library = new ModelLibrary(this.renderer, MODEL_URLS, MASK_URLS);
@@ -745,6 +782,7 @@ export class BlueprintPreview {
                 this._iconLayers.push(layer);
             }
         }
+        await this._buildBeltItemIcons(icons);
         if (this.projection === 'flat') this._rebuildFlatEnvironment();
         this.setIssueMarkers(this._issueMarkers);
         this.resetView();
@@ -833,6 +871,7 @@ export class BlueprintPreview {
                 });
             }
         }
+        this._beltNodes = nodes;
         if (!nodes.length) return;
         const network = computeBeltNetwork(nodes, {flatUp: this.projection === 'flat'});
 
@@ -898,6 +937,7 @@ export class BlueprintPreview {
         mesh.userData.buildingKey = 'belt';
         this.buildingGroup.add(mesh);
         this.meshes.push(mesh);
+        this._beltMesh = mesh;
     }
 
     /**
@@ -1013,6 +1053,102 @@ export class BlueprintPreview {
         return texture;
     }
 
+    /** 传送带物品图标（每 4 格一个，避免密铺时图标过密） */
+    async _buildBeltItemIcons(icons) {
+        this._disposeBeltIconLayers();
+        if (!icons?.resolveItem || !this._beltNodes.length) return;
+        const byUrl = new Map();
+        for (let k = 0; k < this._beltNodes.length; k += 4) {
+            const node = this._beltNodes[k];
+            const itemId = this._beltItemMap.get(node.index);
+            if (!itemId) continue;
+            const icon = icons.resolveItem(itemId);
+            if (!icon?.entry) continue;
+            const position = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
+            const up = this.projection === 'flat' ? new THREE.Vector3(0, 0, 1) : position.clone().normalize();
+            const center = position.clone().addScaledVector(up, 0.85);
+            if (!byUrl.has(icon.url)) byUrl.set(icon.url, []);
+            byUrl.get(icon.url).push({
+                center: {x: center.x, y: center.y, z: center.z},
+                size: 1.0,
+                uv: [
+                    icon.entry.x / icon.entry.total_width,
+                    1 - (icon.entry.y + icon.entry.height) / icon.entry.total_height,
+                    (icon.entry.x + icon.entry.width) / icon.entry.total_width,
+                    1 - icon.entry.y / icon.entry.total_height,
+                ],
+            });
+        }
+        for (const [url, items] of byUrl) {
+            const layer = new IconLayer(this.scene, {url});
+            await layer.build(items);
+            layer.setVisible(this._beltIconsVisible);
+            this._beltIconLayers.push(layer);
+        }
+    }
+
+    setBeltIconsVisible(visible) {
+        this._beltIconsVisible = Boolean(visible);
+        for (const layer of this._beltIconLayers) layer.setVisible(this._beltIconsVisible);
+        this._needsRender = true;
+    }
+
+    _disposeBeltIconLayers() {
+        for (const layer of this._beltIconLayers) layer.dispose();
+        this._beltIconLayers = [];
+    }
+
+    _showBeltTip(clientX, clientY, node, itemId) {
+        const rect = this.container.getBoundingClientRect();
+        const name = itemId ? (this._icons?.itemName?.(itemId) || `#${itemId}`) : '未标记/未知';
+        const level = node.modelIndex === 35 ? 'Mk.I' : node.modelIndex === 36 ? 'Mk.II'
+            : node.modelIndex === 37 ? 'Mk.III' : '传送带';
+        this._beltTipEl.textContent = `传送带 #${node.index} · ${level} · 物品：${name}`;
+        this._beltTipEl.style.display = 'block';
+        const x = Math.max(8, Math.min(rect.width - 220, clientX - rect.left + 12));
+        const y = Math.max(8, Math.min(rect.height - 44, clientY - rect.top + 12));
+        this._beltTipEl.style.left = `${x}px`;
+        this._beltTipEl.style.top = `${y}px`;
+        clearTimeout(this._beltTipTimer);
+        this._beltTipTimer = setTimeout(() => this._hideBeltTip(), 4000);
+    }
+
+    _hideBeltTip() {
+        if (!this._beltTipEl) return;
+        this._beltTipEl.style.display = 'none';
+    }
+
+    _handleBeltClick(event) {
+        if (!this._beltMesh) {
+            this._hideBeltTip();
+            return;
+        }
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) {
+            this._hideBeltTip();
+            return;
+        }
+        if (!this._raycaster) this._raycaster = new THREE.Raycaster();
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        this._raycaster.setFromCamera(ndc, this.camera);
+        const hits = this._raycaster.intersectObject(this._beltMesh, false);
+        const hit = hits.find((entry) => Number.isInteger(entry.instanceId));
+        if (!hit) {
+            this._hideBeltTip();
+            return;
+        }
+        const node = this._beltNodes[hit.instanceId];
+        if (!node) {
+            this._hideBeltTip();
+            return;
+        }
+        this._showBeltTip(event.clientX, event.clientY, node, this._beltItemMap.get(node.index) || 0);
+    }
+
     /** 显示/隐藏建筑配方图标 */
     setIconsVisible(visible) {
         this._iconsVisible = visible;
@@ -1094,6 +1230,9 @@ export class BlueprintPreview {
             this._flatEnvGroup.clear();
         }
         this._iconLayers = [];
+        this._disposeBeltIconLayers();
+        this._beltTipEl?.remove();
+        clearTimeout(this._beltTipTimer);
         this._clearIssueMarkers();
         this._issueGroup?.removeFromParent();
         for (const texture of this._issueTextures.values()) texture.dispose();
