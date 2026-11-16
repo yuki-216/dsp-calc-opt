@@ -191,6 +191,13 @@ export class BlueprintPreview {
         this._view = {lat: 0.3, lon: 0.6, dist: 600, pitch: 90, heading: 0};
         this._iconLayers = [];
         this._iconsVisible = true;
+        this._issueGroup = new THREE.Group();
+        this._issueGroup.renderOrder = 20;
+        this.scene.add(this._issueGroup);
+        this._issueMarkers = [];
+        this._issueTextures = new Map();
+        this._issueMaterials = new Map();
+        this._positionsById = null;
         // 按需渲染：只在内容变化时真正 render（相机拖拽期间受 30fps 节流）；
         // 传送带为静态渲染（箭头图案按链相位锚定、无时间项），相机静止即零渲染
         this._needsRender = true;
@@ -644,6 +651,7 @@ export class BlueprintPreview {
         const sorterItems = [];
         const neededKeys = [];
         const positionsById = new Map();
+        this._positionsById = positionsById;
         for (let i = 0; i < doc.buildings.length; i++) {
             const b = doc.buildings[i];
             const placement = this._placementOf(b);
@@ -738,6 +746,7 @@ export class BlueprintPreview {
             }
         }
         if (this.projection === 'flat') this._rebuildFlatEnvironment();
+        this.setIssueMarkers(this._issueMarkers);
         this.resetView();
         return {buildingCount: doc.buildings.length, areaCount: doc.areas.length, warnings};
     }
@@ -938,6 +947,82 @@ export class BlueprintPreview {
         this._iconLayers = [];
     }
 
+    /**
+     * 分析结果覆盖标记：在对应建筑上方显示红/黄提示图标。
+     * @param {{index: number, severity: 'warning'|'hint'}[]} markers
+     */
+    setIssueMarkers(markers) {
+        this._issueMarkers = Array.isArray(markers) ? markers : [];
+        this._clearIssueMarkers();
+        if (!this._positionsById || this._issueMarkers.length === 0) {
+            this._needsRender = true;
+            return;
+        }
+        for (const marker of this._issueMarkers) {
+            const raw = this._positionsById.get(marker.index);
+            if (!raw) continue;
+            const position = new THREE.Vector3(raw.x, raw.y, raw.z);
+            const up = this.projection === 'flat'
+                ? new THREE.Vector3(0, 0, 1)
+                : position.clone().normalize();
+            const center = position.clone().addScaledVector(up, 5);
+            const severity = marker.severity === 'warning' ? 'warning' : 'hint';
+            const sprite = new THREE.Sprite(this._issueMaterial(severity));
+            sprite.position.copy(center);
+            sprite.scale.set(2.4, 2.4, 1);
+            sprite.renderOrder = 30;
+            this._issueGroup.add(sprite);
+        }
+        this._needsRender = true;
+    }
+
+    _clearIssueMarkers() {
+        if (!this._issueGroup) return;
+        for (const child of [...this._issueGroup.children]) {
+            this._issueGroup.remove(child);
+        }
+    }
+
+    _issueMaterial(severity) {
+        if (this._issueMaterials.has(severity)) return this._issueMaterials.get(severity);
+        const texture = this._issueTexture(severity);
+        const material = new THREE.SpriteMaterial({
+            map: texture,
+            transparent: true,
+            depthTest: false,
+            depthWrite: false,
+        });
+        this._issueMaterials.set(severity, material);
+        return material;
+    }
+
+    _issueTexture(severity) {
+        if (this._issueTextures.has(severity)) return this._issueTextures.get(severity);
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        const warning = severity === 'warning';
+        ctx.beginPath();
+        ctx.arc(32, 32, 26, 0, Math.PI * 2);
+        ctx.fillStyle = warning ? 'rgba(220, 53, 69, 0.95)' : 'rgba(255, 193, 7, 0.95)';
+        ctx.fill();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.fillStyle = warning ? '#ffffff' : '#212529';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 32, 35);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.minFilter = THREE.LinearFilter;
+        texture.generateMipmaps = false;
+        this._issueTextures.set(severity, texture);
+        return texture;
+    }
+
     /** 显示/隐藏建筑配方图标 */
     setIconsVisible(visible) {
         this._iconsVisible = visible;
@@ -1019,6 +1104,12 @@ export class BlueprintPreview {
             this._flatEnvGroup.clear();
         }
         this._iconLayers = [];
+        this._clearIssueMarkers();
+        this._issueGroup?.removeFromParent();
+        for (const texture of this._issueTextures.values()) texture.dispose();
+        for (const material of this._issueMaterials.values()) material.dispose();
+        this._issueTextures.clear();
+        this._issueMaterials.clear();
         this._library?.dispose();
         this._library = null;
         this.renderer.dispose();

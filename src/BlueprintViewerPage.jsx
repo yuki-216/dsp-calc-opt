@@ -44,6 +44,7 @@ export default function BlueprintViewerPage({needs_list}) {
 
     const [doc, set_doc] = useState(null);
     const [renderStats, set_renderStats] = useState(null);
+    const [analysisReport, set_analysis_report] = useState(null);
     const [error, set_error] = useState(null);
     const panelRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -132,6 +133,14 @@ export default function BlueprintViewerPage({needs_list}) {
             .slice(0, 8)
         : [];
 
+    const issueMarkers = useMemo(
+        () => (analysisReport?.power?.uncovered || []).map((entry) => ({
+            index: entry.index,
+            severity: entry.severity === 'warning' ? 'warning' : 'hint',
+        })),
+        [analysisReport],
+    );
+
     return (
         // flex:1 填满 #root 剩余视口（全局布局已是纵向 flex）：标题/输入/摘要固定，预览面板吸收剩余高度
         <div className="container-fluid px-4 py-3" style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
@@ -141,7 +150,7 @@ export default function BlueprintViewerPage({needs_list}) {
                 <span className="text-muted ssmall">粘贴蓝图串或导入 .txt / .dspbp 文件，在行星上预览布局（预览落位为建议纬带，仅原版 200 分段行星）</span>
             </div>
             <BlueprintGeneratorPanel needs_list={needs_list} onGenerated={handle_generated}/>
-            <BlueprintAnalysisPanel blueprint={doc?.rawText} onApplied={handle_generated}/>
+            <BlueprintAnalysisPanel blueprint={doc?.rawText} onApplied={handle_generated} onReport={set_analysis_report}/>
             <div className="d-flex gap-2 mb-2 align-items-start">
                 <textarea
                     className="form-control form-control-sm font-monospace"
@@ -202,6 +211,14 @@ export default function BlueprintViewerPage({needs_list}) {
                     {renderStats?.warnings?.length > 0 && (
                         <span className="text-warning">{renderStats.warnings.join('；')}</span>
                     )}
+                    {issueMarkers.length > 0 && (
+                        <span className="text-muted">
+                            预览标记：<span className="text-danger">红=确定未覆盖</span>
+                            {' / '}
+                            <span className="text-warning">黄=宽格距提示</span>
+                            （{issueMarkers.length} 处）
+                        </span>
+                    )}
                 </div>
             )}
             {doc && (
@@ -213,6 +230,7 @@ export default function BlueprintViewerPage({needs_list}) {
                         projection={projection}
                         icons={iconsOption}
                         iconsVisible={showIcons}
+                        issueMarkers={issueMarkers}
                         onError={handle_render_error}
                         onReady={set_renderStats}
                     />

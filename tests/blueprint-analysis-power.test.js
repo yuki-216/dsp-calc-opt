@@ -28,30 +28,45 @@ test('电塔覆盖与单电网', () => {
     assert.equal(power.uncovered.length, 0);
 });
 
-test('9 格≈11.31 m 超出 10.5 m 覆盖 → uncovered', () => {
+test('9 格≈11.31 m：宽格距未覆盖属提示，不是警告', () => {
     const power = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
         machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 9, y: 0}),
     ]));
-    assert.equal(power.ok, false);
-    assert.equal(power.uncovered.length, 1);
-    assert.equal(power.uncovered[0].index, 10);
+    assert.equal(power.uncoveredWarning.length, 0);
+    assert.equal(power.uncoveredHint.length, 1);
+    assert.equal(power.uncoveredHint[0].index, 10);
+    assert.equal(power.ok, true);
+    assert.equal(power.warnings.some((warning) => warning.code === 'AN_W_POWER_POSITION_APPROX'), false);
 });
 
-test('两塔 22.5 m 内单网，超过则多网（按单 Area 最宽纬向落位）', () => {
-    // fixture Area 落位后东西格距≈1.247 m：17.8 格≈22.2 m；18.2 格≈22.7 m
-    const close = analyzePower(graphOf([
+test('南北向 9 格≈11.31 m：窄格距仍未覆盖 → 警告', () => {
+    const power = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
-        powerPole(2, {x: 17.8, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 9}),
     ]));
-    assert.equal(close.networks, 1);
+    assert.equal(power.uncoveredWarning.length, 1);
+    assert.equal(power.ok, false);
+    assert.ok(power.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_UNCOVERED));
+});
 
-    const far = analyzePower(graphOf([
+test('电塔连接：东西向宽口径可提示，南北向确定断开才警告', () => {
+    const eastWest = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
         powerPole(2, {x: 18.2, y: 0}),
     ]));
-    assert.equal(far.networks, 2);
-    assert.equal(far.ok, false);
+    assert.equal(eastWest.networksNarrow, 1);
+    assert.equal(eastWest.networksWide, 2);
+    assert.equal(eastWest.ok, true);
+    assert.ok(eastWest.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_COVERAGE_HINT));
+
+    const northSouth = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0}),
+        powerPole(2, {x: 0, y: 18.2}),
+    ]));
+    assert.equal(northSouth.networksNarrow, 2);
+    assert.equal(northSouth.ok, false);
+    assert.ok(northSouth.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_MULTI_NETWORK));
 });
 
 test('电力覆盖忽略高度：z 很大仍按水平网格距离判定', () => {
@@ -79,10 +94,11 @@ test('单 Area 按最宽纬向落位：160 段带的东西格距大于 1.2566 m'
         powerPole(1, {x: 0, y: 0}),
         machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0}),
     ]));
-    assert.equal(outside.uncovered.length, 1);
-    assert.equal(outside.placement.mode, 'single-area-widest');
+    assert.equal(outside.uncoveredWarning.length, 0);
+    assert.equal(outside.uncoveredHint.length, 1);
+    assert.equal(outside.placement.mode, 'single-area-wide-narrow');
     assert.equal(outside.placement.areaSegments, 160);
-    assert.ok(outside.placement.eastWestMeters > 1.3);
+    assert.ok(outside.placement.eastWestMetersWide > 1.3);
     assert.ok(Math.abs(outside.placement.widestLatitude) > 0.4);
 });
 

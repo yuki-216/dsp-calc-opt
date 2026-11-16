@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, issueMarkers = []},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -25,9 +25,11 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     // 回调走 ref，避免父组件传内联函数导致实例反复重建
     const onErrorRef = useRef(onError);
     const onReadyRef = useRef(onReady);
+    const issueMarkersRef = useRef(issueMarkers);
     useEffect(() => {
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
+        issueMarkersRef.current = issueMarkers;
     });
 
     const [error, setError] = useState(null);
@@ -38,6 +40,10 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);
+
+    useEffect(() => {
+        previewRef.current?.setIssueMarkers(issueMarkers);
+    }, [issueMarkers, modelProgress]);
 
     useEffect(() => {
         if (!code) return undefined;
@@ -69,6 +75,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                     },
                 });
                 if (cancelled) return;
+                instance.setIssueMarkers(issueMarkersRef.current);
                 setModelProgress(null);
                 onReadyRef.current?.(result);
             } catch (err) {
@@ -90,6 +97,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
+        setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
     }));
 
     return (

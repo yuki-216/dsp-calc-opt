@@ -55,7 +55,7 @@ function LevelCheckbox({value, label, checked, onChange}) {
     );
 }
 
-export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
+export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport}) {
     const game_info = useContext(GameInfoContext);
     const [open, set_open] = useState(false);
     const [busy, set_busy] = useState(false);
@@ -75,6 +75,10 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
         set_error(null);
         set_stage(null);
     }, [blueprint]);
+
+    useEffect(() => {
+        onReport?.(report);
+    }, [report, onReport]);
 
     useEffect(() => () => clientRef.current?.cancel(), []);
 
@@ -168,8 +172,15 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
         };
     }
 
-    const products = report?.ok ? report.products.filter((product) => product.kind === 'final') : [];
+    const allProducts = report?.ok ? (report.products || []) : [];
+    const products = allProducts.filter((product) => product.kind === 'final');
     const bottlenecks = report?.ok ? (report.bottlenecks || []).slice(0, 5) : [];
+    const itemName = (itemId) => allProducts.find((product) => product.itemId === itemId)?.itemName || `#${itemId}`;
+    const warningList = (report?.warnings || []).filter((warning) => warning.severity !== 'hint');
+    const hintList = (report?.warnings || []).filter((warning) => warning.severity === 'hint');
+    const machineRates = report?.ok ? (report.diagnostics?.machineRates || []) : [];
+    const runs = report?.ok ? (report.diagnostics?.runs || []) : [];
+    const beltUsage = report?.ok ? (report.diagnostics?.beltUtilization || []) : [];
 
     return (
         <div className="border rounded mb-2" style={{background: 'var(--bs-body-tertiary-bg)'}}>
@@ -256,8 +267,11 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                             <div className="d-flex flex-wrap gap-3 ssmall mb-1">
                                 <span>{report.stats.buildings} 建筑 / {report.stats.belts} 带 / {report.stats.sorters} 分拣器 / {report.stats.machines} 机器</span>
                                 <span>喷涂：{report.spray.level ? `Mk.${report.spray.level}` : '无'}</span>
-                                <span className={report.power?.ok ? 'text-success' : 'text-warning'}>
-                                    供电：{report.power ? `${report.power.poles} 塔 / ${report.power.networks} 网 / 未覆盖 ${report.power.uncovered.length}` : '未检查'}
+                                <span className={report.power?.uncoveredWarning?.length > 0 ? 'text-danger' : 'text-success'}>
+                                    供电：{report.power
+                                        ? `${report.power.poles} 塔 / ${report.power.networks} 网 / 确定未覆盖 ${report.power.uncoveredWarning?.length ?? 0}` +
+                                          ` / 提示 ${report.power.uncoveredHint?.length ?? 0}`
+                                        : '未检查'}
                                     {report.power?.consumption?.inserters && ` / 分拣器≈${report.power.consumption.inserters.totalKw.toFixed(1)}kW`}
                                 </span>
                                 <span className={report.collision?.ok ? 'text-success' : 'text-warning'}>
@@ -267,13 +281,80 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                             </div>
                             <div className="ssmall">
                                 <span className="fw-bold">最终产物：</span>
-                                {products.length === 0 && <span className="text-muted">无</span>}
+                                {products.length === 0 && <span className="text-muted">无（见下方理论产量/中间产物）</span>}
                                 {products.map((product) => (
                                     <span key={product.itemId} className="me-3">
                                         {product.itemName} {product.rate.toFixed(2)}/min
                                     </span>
                                 ))}
                             </div>
+                            <details className="ssmall mt-1" open={allProducts.length > 0 && products.length === 0}>
+                                <summary className="text-muted">
+                                    理论产量 {allProducts.length} 项（设备产出，未扣中间消耗）
+                                </summary>
+                                <div className="table-responsive" style={{maxHeight: 180, overflow: 'auto'}}>
+                                    <table className="table table-sm table-borderless mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th>物品</th>
+                                                <th>类型</th>
+                                                <th className="text-end">产量/min</th>
+                                                <th className="text-end">已消耗/min</th>
+                                                <th className="text-end">地面/塔仓剩余</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {allProducts.map((product) => (
+                                                <tr key={product.itemId}>
+                                                    <td>{product.itemName}</td>
+                                                    <td>{product.kind === 'final' ? '最终' : '中间'}</td>
+                                                    <td className="text-end">{product.evidence?.produced?.toFixed(2)}</td>
+                                                    <td className="text-end">{product.evidence?.consumed?.toFixed(2)}</td>
+                                                    <td className="text-end">
+                                                        {((product.evidence?.groundExit || 0) + (product.evidence?.surplus || 0)).toFixed(2)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </details>
+                            <details className="ssmall mt-1">
+                                <summary className="text-muted">
+                                    带流分析过程：{runs.length} 条带链 / {machineRates.length} 台设备 / {beltUsage.length} 个带格
+                                </summary>
+                                <div className="mt-1">
+                                    <div className="text-muted">
+                                        步骤：解码 → 建图/物品识别 → 喷涂/层叠 → 带链划分 → 端口事件/迭代 →
+                                        机器执行率 → 产物汇总
+                                    </div>
+                                    <div className="fw-bold mt-1">带链（按末端流量前 8）</div>
+                                    <div className="text-muted">
+                                        {runs.slice().sort((a, b) => b.tailFlow - a.tailFlow).slice(0, 8).map((run) => (
+                                            <span key={run.id} className="me-3">
+                                                run{run.id} {itemName(run.itemId)} {run.belts.length}格
+                                                （{run.head?.kind || '?'}，末端 {run.tailFlow.toFixed(1)}/min）
+                                            </span>
+                                        ))}
+                                    </div>
+                                    <div className="fw-bold mt-1">设备执行率（最低 10 台）</div>
+                                    <div className="text-muted">
+                                        {machineRates.slice().sort((a, b) => a.rate - b.rate).slice(0, 10).map((machine) => (
+                                            <span key={machine.index} className="me-3">
+                                                #{machine.index} 配方{machine.recipeId} {Math.round(machine.rate * 100)}%
+                                            </span>
+                                        ))}
+                                    </div>
+                                    <div className="fw-bold mt-1">带利用率（最高 8 格）</div>
+                                    <div className="text-muted">
+                                        {beltUsage.slice().sort((a, b) => b.utilization - a.utilization).slice(0, 8).map((cell) => (
+                                            <span key={cell.index} className="me-3">
+                                                #{cell.index} {itemName(cell.itemId)} {Math.round(cell.utilization * 100)}%
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                            </details>
                             {bottlenecks.length > 0 && (
                                 <div className="ssmall text-muted mt-1">
                                     <span className="fw-bold">瓶颈：</span>
@@ -290,12 +371,21 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                                     ))}
                                 </div>
                             )}
-                            {(report.warnings || []).length > 0 && (
+                            {(warningList.length > 0 || hintList.length > 0) && (
                                 <details className="ssmall mt-1">
-                                    <summary className="text-muted">警告 {report.warnings.length} 条</summary>
+                                    <summary className="text-muted">
+                                        警告 {warningList.length} 条 / 提示 {hintList.length} 条
+                                    </summary>
                                     <ul className="mb-0 ps-3">
-                                        {report.warnings.slice(0, 12).map((warning, index) => (
-                                            <li key={`${warning.code}-${index}`}>{warning.code}: {warning.message}</li>
+                                        {warningList.slice(0, 12).map((warning, index) => (
+                                            <li key={`${warning.code}-${index}`} className="text-danger">
+                                                {warning.code}: {warning.message}
+                                            </li>
+                                        ))}
+                                        {hintList.slice(0, 12).map((warning, index) => (
+                                            <li key={`${warning.code}-hint-${index}`} className="text-warning">
+                                                {warning.code}: {warning.message}
+                                            </li>
                                         ))}
                                     </ul>
                                 </details>
