@@ -39,6 +39,7 @@ const SLOW_PREVIEW_THRESHOLD = 10000;
 export default function BlueprintViewerPage({needs_list}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
+    const [showGrid, set_showGrid] = useState(true);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
     const [editing_input, set_editing_input] = useState(false);
@@ -267,6 +268,7 @@ export default function BlueprintViewerPage({needs_list}) {
                         projection={projection}
                         icons={iconsOption}
                         iconsVisible={showIcons}
+                        gridVisible={showGrid}
                         beltItems={analysisReport?.diagnostics?.beltItems || []}
                         issueMarkers={issueMarkers}
                         onError={handle_render_error}
@@ -294,6 +296,20 @@ export default function BlueprintViewerPage({needs_list}) {
                                 style={{margin: 0, width: 14, height: 14}}
                             />
                             <span>配方图标</span>
+                        </label>
+                        <label
+                            className="d-inline-flex align-items-center gap-1 mb-0"
+                            style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}
+                        >
+                            <input
+                                type="checkbox"
+                                className="form-check-input"
+                                id="toggle-sphere-grid"
+                                checked={showGrid}
+                                onChange={(e) => set_showGrid(e.target.checked)}
+                                style={{margin: 0, width: 14, height: 14}}
+                            />
+                            <span>格点</span>
                         </label>
                         <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
                             <span style={{color: '#8fa3bf'}}>视角</span>

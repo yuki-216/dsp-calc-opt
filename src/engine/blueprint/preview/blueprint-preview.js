@@ -9,7 +9,10 @@
  */
 
 import * as THREE from 'three';
-import {computeAreaOrigins, buildingWorldTransform, flatAreaRowCol, flatPosition, FLAT_GRID_SPACING} from './surface-mapping.js';
+import {
+    computeAreaOrigins, buildingWorldTransform, flatAreaRowCol, flatPosition, FLAT_GRID_SPACING,
+    nativeBands, LATITUDE_STEP,
+} from './surface-mapping.js';
 import {MODEL_APPEARANCE, FALLBACK_APPEARANCE} from './building-appearance.js';
 import {resolveModelKey, isProceduralModel, buildingKind} from './catalog.js';
 import {ModelLibrary} from './model-library.js';
@@ -218,6 +221,8 @@ export class BlueprintPreview {
         this._pinchDist = null;
         this._clickCandidate = null;
 
+        this._gridVisible = true;
+        this._gridGroup = null;
         this._buildEnvironment();
         this._bindEvents();
         this._updateCamera();
@@ -289,6 +294,73 @@ export class BlueprintPreview {
                 this.scene.add(line);
             }
         }
+        this._buildSphereGrid();
+    }
+
+    /** 球面真实格点：按原生 1000 纬行 + 各纬带经度分段画经纬网。 */
+    _buildSphereGrid() {
+        const radius = PLANET_RADIUS + 0.24;
+        const minor = [];
+        const major = [];
+        const point = (lat, lon) => {
+            const cos = Math.cos(lat);
+            return [
+                radius * cos * Math.sin(lon),
+                radius * Math.sin(lat),
+                radius * cos * Math.cos(lon),
+            ];
+        };
+        const push = (a, b, isMajor) => {
+            (isMajor ? major : minor).push(...a, ...b);
+        };
+        // 纬线：每 1 格一条；每 5 格加亮。
+        for (let row = -250; row <= 250; row += 1) {
+            const lat = row * LATITUDE_STEP;
+            const isMajor = Math.abs(row) % 5 === 0;
+            let previous = point(lat, 0);
+            for (let i = 1; i <= 96; i += 1) {
+                const current = point(lat, (i / 96) * Math.PI * 2);
+                push(previous, current, isMajor);
+                previous = current;
+            }
+        }
+        // 经线：每个原生纬带按该带经度分段数画，跨纬带不连成假经线。
+        for (const band of nativeBands()) {
+            const columns = band.seg * 5;
+            const lowLat = band.low * LATITUDE_STEP;
+            const highLat = band.high * LATITUDE_STEP;
+            const steps = Math.max(2, Math.ceil(band.height / 8));
+            for (let col = 0; col < columns; col += 1) {
+                const lon = (col / columns) * Math.PI * 2;
+                const isMajor = col % 5 === 0;
+                let previous = point(lowLat, lon);
+                for (let i = 1; i <= steps; i += 1) {
+                    const current = point(lowLat + (highLat - lowLat) * (i / steps), lon);
+                    push(previous, current, isMajor);
+                    previous = current;
+                }
+            }
+        }
+        this._gridGroup = new THREE.Group();
+        this._gridGroup.renderOrder = 1;
+        const addLines = (positions, color, opacity) => {
+            if (!positions.length) return;
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            this._gridGroup.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+                color, transparent: true, opacity, depthWrite: false,
+            })));
+        };
+        addLines(minor, 0x314a66, 0.13);
+        addLines(major, 0x5b82aa, 0.32);
+        this._gridGroup.visible = this._gridVisible;
+        this.scene.add(this._gridGroup);
+    }
+
+    setGridVisible(visible) {
+        this._gridVisible = Boolean(visible);
+        if (this._gridGroup) this._gridGroup.visible = this._gridVisible;
+        this._needsRender = true;
     }
 
     /**
@@ -1184,6 +1256,12 @@ export class BlueprintPreview {
             }
             this._flatEnvGroup.clear();
         }
+        this._gridGroup?.removeFromParent();
+        this._gridGroup?.traverse((child) => {
+            child.geometry?.dispose();
+            child.material?.dispose();
+        });
+        this._gridGroup = null;
         this._iconLayers = [];
         this._beltTipEl?.remove();
         clearTimeout(this._beltTipTimer);

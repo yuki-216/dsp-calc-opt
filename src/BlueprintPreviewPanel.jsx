@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, beltItems = [], issueMarkers = []},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, gridVisible = true, beltItems = [], issueMarkers = []},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -42,6 +42,10 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);
+
+    useEffect(() => {
+        previewRef.current?.setGridVisible(gridVisible);
+    }, [gridVisible, modelProgress]);
 
     useEffect(() => {
         previewRef.current?.setBeltItemMap(beltItems);
@@ -104,6 +108,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
+        setGridVisible: (v) => previewRef.current?.setGridVisible(v),
         setBeltItemMap: (items) => previewRef.current?.setBeltItemMap(items),
         setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
     }));
