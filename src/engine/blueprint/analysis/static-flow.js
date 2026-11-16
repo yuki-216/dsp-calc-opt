@@ -125,6 +125,8 @@ function buildRuns(graph, beltItems) {
             externalKind: null,
             hasProducer: false,
             mergePredecessorRuns: [],
+            transferHeadEdges: [],
+            transferOut: new Map(),
         };
         let cursor = start;
         while (cursor) {
@@ -151,7 +153,11 @@ function buildRuns(graph, beltItems) {
     }
 
     const runIdOfBelt = new Map();
-    runs.forEach((run) => run.cells.forEach((belt) => runIdOfBelt.set(belt.index, run.id)));
+    const runPositionOfBelt = new Map();
+    runs.forEach((run) => run.cells.forEach((belt, cellIndex) => {
+        runIdOfBelt.set(belt.index, run.id);
+        runPositionOfBelt.set(belt.index, {runId: run.id, cellIndex});
+    }));
     for (const run of runs) {
         if (run.head.kind === 'merge') {
             run.mergePredecessorRuns = [...new Set(run.head.upstreamBelts.map((index) => runIdOfBelt.get(index)))];
@@ -176,6 +182,19 @@ function buildRuns(graph, beltItems) {
         const target = runIdOfBelt.get(ins.to.index);
         if (source !== undefined && target !== undefined && source !== target) {
             transferEdges.push([source, target]);
+            const targetPos = runPositionOfBelt.get(ins.to.index);
+            if (targetPos?.cellIndex === 0) {
+                runs[target].transferHeadEdges.push({
+                    sourceRunId: source,
+                    capacity: ins.capacityPerMinute,
+                    inserterIndex: ins.index,
+                });
+            }
+        }
+    }
+    for (const run of runs) {
+        if (run.transferHeadEdges.length > 0) {
+            run.head = {kind: 'transfer', edges: run.transferHeadEdges};
         }
     }
     let changed = true;
@@ -226,6 +245,7 @@ function topoOrder(runs) {
         if (state[run.id] === 2) return;
         state[run.id] = 1;
         for (const predecessor of run.mergePredecessorRuns) visit(runs[predecessor]);
+        for (const edge of run.transferHeadEdges || []) visit(runs[edge.sourceRunId]);
         state[run.id] = 2;
         order.push(run);
     };
@@ -579,22 +599,29 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
         const toBelt = ins.to.kind === 'belt' ? graph.belts.get(ins.to.index) : null;
         const itemFromBelt = (belt) => (belt ? beltItems.get(belt.index) || 0 : 0);
         if (fromBelt && toBelt) {
-            // 带↔带分拣器：从源带搬到目标带；目标端按分拣器容量补料。
-            // 最终产物汇总会把被放大的地面出口钳到净产出，避免重复计量。
+            // 带↔带分拣器：目标带若以该带为首格，走 transfer 头流量；
+            // 否则退回目标端补料事件（非首格转送）。
             const itemId = ins.filterId || itemFromBelt(fromBelt);
+            const targetPos = runOfBelt.get(toBelt.index);
+            const targetRun = targetPos ? runs[targetPos.runId] : null;
+            const headTransfer = targetPos?.cellIndex === 0 && targetRun?.transferHeadEdges.some(
+                (edge) => edge.inserterIndex === ins.index);
             push(removals, fromBelt, {
                 kind: 'sink-transfer',
                 itemId,
                 capacity: ins.capacityPerMinute,
                 inserterIndexes: [ins.index],
+                transferTargetRunId: headTransfer ? targetPos.runId : undefined,
             });
-            push(insertions, toBelt, {
-                kind: 'external-source',
-                sourceKind: 'transfer',
-                itemId,
-                capacity: ins.capacityPerMinute,
-                inserterIndexes: [ins.index],
-            });
+            if (!headTransfer) {
+                push(insertions, toBelt, {
+                    kind: 'external-source',
+                    sourceKind: 'transfer',
+                    itemId,
+                    capacity: ins.capacityPerMinute,
+                    inserterIndexes: [ins.index],
+                });
+            }
         } else if (fromBelt && (ins.to.kind === 'station' || ins.to.kind === 'storage')) {
             push(removals, fromBelt, {
                 kind: ins.to.kind === 'station' ? 'sink-station' : 'sink-storage',
@@ -889,6 +916,7 @@ function runPass(order, runs, events, effects, graph) {
         sorterLimited: new Map(),
         inserterUsage: new Map(),
     };
+    for (const run of runs) run.transferOut = new Map();
     const addTo = (map, itemId, amount) => {
         if (!(amount > 0)) return;
         map.set(itemId, (map.get(itemId) || 0) + amount);
@@ -993,7 +1021,7 @@ function runPass(order, runs, events, effects, graph) {
                         noteSorterLimit(pass, event, take);
                     }
                 } else {
-                    const take = Math.min(event.capacity, flow);
+                    const take = Math.min(event.capacity, flow, event.takeCap ?? Infinity);
                     if (take > 0) {
                         flow -= take;
                         if (event.kind === 'sink-station') addTo(pass.stationIn, event.itemId, take);
@@ -1004,6 +1032,9 @@ function runPass(order, runs, events, effects, graph) {
                     }
                     if (take + 1e-9 < Math.min(event.capacity, flowBefore)) {
                         noteSorterLimit(pass, event, take);
+                    }
+                    if (event.kind === 'sink-transfer') {
+                        run.transferOut.set(event.inserterIndexes[0], take);
                     }
                 }
             }
@@ -1125,9 +1156,20 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
     let consumerCount = 0;
     for (const cell of events.removals[run.id]) {
         for (const event of cell) {
-            if (event.kind !== 'machine-input') continue;
-            const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
-            totalDemand += Math.min(remaining, event.capacity);
+            if (event.kind === 'machine-input') {
+                const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
+                totalDemand += Math.min(remaining, event.capacity);
+            } else if (event.kind === 'sink-transfer') {
+                const targetDemand = event.transferTargetRunId !== undefined
+                    ? demands.get(event.transferTargetRunId)
+                    : null;
+                totalDemand += Number.isFinite(targetDemand) ? targetDemand : event.capacity;
+            } else if (event.kind === 'sink-station' ||
+                event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
+                totalDemand += event.capacity;
+            } else {
+                continue;
+            }
             consumerCount += 1;
         }
     }
@@ -1152,9 +1194,22 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
     const share = Math.min(1, budget / totalDemand);
     for (const cell of events.removals[run.id]) {
         for (const event of cell) {
-            if (event.kind !== 'machine-input') continue;
-            const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
-            event.takeCap = Math.min(remaining, event.capacity) * share;
+            let weight = 0;
+            if (event.kind === 'machine-input') {
+                const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
+                weight = Math.min(remaining, event.capacity);
+            } else if (event.kind === 'sink-transfer') {
+                const targetDemand = event.transferTargetRunId !== undefined
+                    ? demands.get(event.transferTargetRunId)
+                    : null;
+                weight = Number.isFinite(targetDemand) ? targetDemand : event.capacity;
+            } else if (event.kind === 'sink-station' ||
+                event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
+                weight = event.capacity;
+            } else {
+                continue;
+            }
+            event.takeCap = weight * share;
         }
     }
 }
@@ -1285,6 +1340,17 @@ function computeRunDemands(order, runs, events, effects) {
         return value;
     };
 
+    const transferSuccessors = new Map();
+    const transferIncomingCapacity = new Map();
+    for (const run of runs) {
+        for (const edge of run.transferHeadEdges || []) {
+            if (!transferSuccessors.has(edge.sourceRunId)) transferSuccessors.set(edge.sourceRunId, []);
+            transferSuccessors.get(edge.sourceRunId).push({targetRunId: run.id, capacity: edge.capacity});
+            transferIncomingCapacity.set(run.id,
+                (transferIncomingCapacity.get(run.id) || 0) + edge.capacity);
+        }
+    }
+
     const effective = new Map();
     const reverseOrder = [...order].reverse();
     for (const run of reverseOrder) {
@@ -1300,6 +1366,16 @@ function computeRunDemands(order, runs, events, effects) {
                 const total = weights.reduce((sum, weight) => sum + weight, 0);
                 const index = predecessorIds.indexOf(run.id);
                 if (total > 0) demand += successorDemand * (weights[index] / total);
+            }
+        }
+        for (const edge of transferSuccessors.get(run.id) || []) {
+            const targetDemand = effective.get(edge.targetRunId);
+            if (targetDemand === undefined) continue;
+            const totalCapacity = transferIncomingCapacity.get(edge.targetRunId) || 0;
+            if (targetDemand === Infinity) {
+                demand = Infinity;
+            } else if (targetDemand > 0 && totalCapacity > 0) {
+                demand += targetDemand * (edge.capacity / totalCapacity);
             }
         }
         effective.set(run.id, demand);
@@ -1319,6 +1395,19 @@ function headFlow(run, runs, firstState, demands) {
         return run.mergePredecessorRuns.reduce((sum, id) => sum + (runs[id]?.tailFlow || 0), 0);
     }
     if (head.kind === 'machine') return 0;
+    if (head.kind === 'transfer') {
+        let available = 0;
+        for (const edge of head.edges) {
+            const source = runs[edge.sourceRunId];
+            available += Math.min(edge.capacity, source?.transferOut?.get(edge.inserterIndex) || 0);
+        }
+        const demand = demands.get(run.id) || 0;
+        if (demand !== Infinity && demand <= 0 && run.hasProducer) {
+            const tail = run.cells[run.cells.length - 1];
+            if (!tail?.downstream) return available;
+        }
+        return demand === Infinity ? available : Math.min(available, demand);
+    }
 
     let available;
     if (head.kind === 'station' || head.kind === 'storage') {
