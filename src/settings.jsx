@@ -142,7 +142,7 @@ export function Settings() {
         {/* 行4:增产剂自由等级 珍稀实用性修正 限制加速模式(全局,样式同增产剂自喷涂) */}
         <div className="d-flex flex-wrap align-items-center gap-3">
             <label className="d-flex align-items-center gap-1 text-nowrap"
-                   title="自动优化时，生产增产剂 Mk.I/II/III 的配方可自由选择各级增产剂（≤最高等级），不受可选增产剂限制（各级增产剂本就在产线上，无混用顾虑）">
+                   title="自动优化时，生产增产剂 Mk.I/II/III 的配方可自由选择各级增产剂（≤最高等级），不受优化增产等级限制（各级增产剂本就在产线上，无混用顾虑）">
                 <input type="checkbox" checked={!!settings.proliferate_flexible_levels}
                        onChange={e => set_settings(prev => ({...prev, proliferate_flexible_levels: e.target.checked}))}/>
                 增产剂自由等级
@@ -428,17 +428,21 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
     const is_mobile = compact_mode === "mobile";
     const mob_icon = is_mobile ? 22 : undefined;
 
-    // 增产剂等级多选
+    // 优化增产等级：单选
     const settings = useContext(SettingsContext);
-    const allowed_levels = settings.proliferate_allowed_levels || [3];
-    const toggle_level = (level) => {
-        const new_levels = allowed_levels.includes(level)
-            ? allowed_levels.filter(l => l !== level)
-            : [...allowed_levels, level].sort();
-        // 至少保留一个等级
-        if (new_levels.length === 0) return;
-        set_settings({ proliferate_allowed_levels: new_levels });
+    const configured_levels = settings.proliferate_allowed_levels;
+    const allowed_levels = configured_levels || [3];
+    const selected_level = allowed_levels[0] ?? 3;
+    const select_level = (level) => {
+        if (level === selected_level) return;
+        set_settings({ proliferate_allowed_levels: [level] });
     };
+    // 兼容旧配置/导入的多选值：收敛到最高等级，保证优化器只看到一个等级。
+    useEffect(() => {
+        if (configured_levels && configured_levels.length > 1) {
+            set_settings({ proliferate_allowed_levels: [Math.max(...configured_levels)] });
+        }
+    }, [configured_levels, set_settings]);
 
     return <>
         <div className="mt-3 d-inline-flex flex-wrap column-gap-3 row-gap-2 align-items-center batch-setting-container">
@@ -467,18 +471,18 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                     {isOptimizing ? `优化中 ${optimProgress.current}/${optimProgress.total}` : '自动优化'}
                 </span>
             </button>
-            <small className="fw-bold">可选增产剂</small>
+            <small className="fw-bold">优化增产等级</small>
             <div className="d-flex" style={{gap: '2px'}}>
                 {[1, 2, 3].map(level => {
                     const pro_data = game_data.proliferator_data[level];
                     // 数据源无此等级增产剂(如创世之书无 Mk.I/Mk.II)时不显示按钮
                     if (!pro_data?.增产剂) return null;
-                    const is_selected = allowed_levels.includes(level);
+                    const is_selected = selected_level === level;
                     return <div key={level}
                                 className={`py-1 px-1 d-flex align-items-center cursor-pointer small border rounded
                                     ${is_selected ? 'bg-selected' : 'bg-unselected'}`}
-                                onClick={() => toggle_level(level)}
-                                title={`${pro_data.增产剂} ${is_selected ? '(已选)' : '(未选)'}`}
+                                onClick={() => select_level(level)}
+                                title={`${pro_data.增产剂} ${is_selected ? '(当前优化等级)' : '(设为优化等级)'}`}
                     >
                         <ItemIcon item={pro_data.增产剂} size={mob_icon || 32}/>
                     </div>;

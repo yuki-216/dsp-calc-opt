@@ -311,7 +311,7 @@ function getAvailableChoices(recipe, settings = {}, gameData = null) {
   const canLens = (proliferator & 4) && !noAccelerate;
 
   for (let level = 1; level <= maxLevel; level++) {
-    // 默认仅允许可选增产剂选中的等级；仅生产增产剂的配方在开启自由等级后允许 1..最高等级
+    // 默认仅允许优化增产等级选中的等级；仅生产增产剂的配方在开启自由等级后允许 1..最高等级
     if (!(flexibleLevels && producesProliferator) && !allowedLevels.includes(level)) continue;
 
     if (canAccelerate) {

@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = {
     proliferate_itself: true,
     proliferate_no_accelerate: false,
     proliferate_allowed_levels: [3],  // 默认仅允许 Mk.III；1=MK1, 2=MK2, 3=MK3
-    proliferate_flexible_levels: false,  // 自动优化时是否允许各级增产剂自由选择(≤最高等级)，不受可选增产剂限制
+    proliferate_flexible_levels: false,  // 自动优化时是否允许各级增产剂自由选择(≤最高等级)，不受优化增产等级限制
     pro_layout: 'level', // 「无」选项位置: 'level'=增产剂列(当前), 'mode'=增产模式列(原布局)
     rare_ore_practicality: true,  // 珍稀矿实用性修正（刺笋结晶/金伯利矿石/分形硅石按可替代普通矿折算稀缺度）
     exclude_miner_power: false,  // 不计挖矿电力（原矿采集设备耗电不计入总电力）
@@ -125,6 +125,12 @@ export function ContextProvider({children}) {
         // 速率单位固定按分钟(is_time_unit_minute 变常量):删除设置控件后仍强制 true,
         // 防止用户旧存档中的 is_time_unit_minute:false 经 auto_settings 合并复活。
         merged.is_time_unit_minute = true;
+        // 优化增产等级已改为单选：旧存档/导入的多选值收敛到最高等级。
+        if (!Array.isArray(merged.proliferate_allowed_levels) || merged.proliferate_allowed_levels.length === 0) {
+            merged.proliferate_allowed_levels = [3];
+        } else if (merged.proliferate_allowed_levels.length > 1) {
+            merged.proliferate_allowed_levels = [Math.max(...merged.proliferate_allowed_levels)];
+        }
         return merged;
     });
     const [compact_mode, set_compact_mode] = useState(() => get_compact_mode(window.innerWidth));
@@ -273,7 +279,7 @@ export function ContextProvider({children}) {
             const filtered = (prev.proliferate_allowed_levels || [3]).filter(l => validLevels.includes(l));
             return {
                 ...prev,
-                proliferate_allowed_levels: filtered.length ? filtered : [Math.max(...validLevels, 3)],
+                proliferate_allowed_levels: [filtered.length ? Math.max(...filtered) : Math.max(...validLevels, 3)],
                 ore_quantities: {},
                 mineralize_list: [],
             };

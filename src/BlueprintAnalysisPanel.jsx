@@ -2,6 +2,7 @@ import {useContext, useEffect, useRef, useState} from 'react';
 import {FaChartBar} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
+import {ItemIcon} from './ui_components';
 
 /**
  * 蓝图分析/带级优化面板（阶段 D）。
@@ -41,17 +42,36 @@ function diffSummary(diff) {
         .sort((a, b) => b.count - a.count);
 }
 
-function LevelCheckbox({value, label, checked, onChange}) {
+const BELT_LEVEL_ITEMS = [
+    {level: 1, item: '传送带', label: 'Mk.I'},
+    {level: 2, item: '高速传送带', label: 'Mk.II'},
+    {level: 3, item: '极速传送带', label: 'Mk.III'},
+];
+const INSERTER_LEVEL_ITEMS = [
+    {level: 1, item: '分拣器', label: '黄'},
+    {level: 2, item: '高速分拣器', label: '绿'},
+    {level: 3, item: '极速分拣器', label: '蓝'},
+    {level: 4, item: '集装分拣器', label: '白'},
+];
+
+function LevelTiles({items, selected, onToggle}) {
     return (
-        <label className="d-inline-flex align-items-center gap-1 me-2 ssmall">
-            <input
-                type="checkbox"
-                className="form-check-input"
-                checked={checked}
-                onChange={() => onChange(value)}
-            />
-            {label}
-        </label>
+        <div className="d-flex" style={{gap: '2px'}}>
+            {items.map(({level, item, label}) => {
+                const isSelected = selected.includes(level);
+                return (
+                    <div
+                        key={level}
+                        className={`py-1 px-1 d-flex align-items-center cursor-pointer small border rounded
+                            ${isSelected ? 'bg-selected' : 'bg-unselected'}`}
+                        onClick={() => onToggle(level)}
+                        title={`${item} ${label}（${isSelected ? '允许' : '不允许'}）`}
+                    >
+                        <ItemIcon item={item} size={30} tooltip={false}/>
+                    </div>
+                );
+            })}
+        </div>
     );
 }
 
@@ -208,21 +228,9 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                             分析
                         </button>
                         <span className="text-muted ssmall">允许带级</span>
-                        <LevelCheckbox value={1} label="Mk.I" checked={beltLevels.includes(1)}
-                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
-                        <LevelCheckbox value={2} label="Mk.II" checked={beltLevels.includes(2)}
-                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
-                        <LevelCheckbox value={3} label="Mk.III" checked={beltLevels.includes(3)}
-                            onChange={(value) => toggleLevel(set_beltLevels, value)}/>
-                        <span className="text-muted ssmall ms-2">分拣器</span>
-                        <LevelCheckbox value={1} label="黄" checked={inserterLevels.includes(1)}
-                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
-                        <LevelCheckbox value={2} label="绿" checked={inserterLevels.includes(2)}
-                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
-                        <LevelCheckbox value={3} label="蓝" checked={inserterLevels.includes(3)}
-                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
-                        <LevelCheckbox value={4} label="白" checked={inserterLevels.includes(4)}
-                            onChange={(value) => toggleLevel(set_inserterLevels, value)}/>
+                        <LevelTiles items={BELT_LEVEL_ITEMS} selected={beltLevels} onToggle={(level) => toggleLevel(set_beltLevels, level)}/>
+                        <span className="text-muted ssmall ms-2">允许分拣器</span>
+                        <LevelTiles items={INSERTER_LEVEL_ITEMS} selected={inserterLevels} onToggle={(level) => toggleLevel(set_inserterLevels, level)}/>
                         <label className="d-inline-flex align-items-center gap-1 ssmall ms-2">
                             安全线
                             <input
