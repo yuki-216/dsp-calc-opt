@@ -34,7 +34,7 @@ function graphEntry(recipeIdx, {outputs, inputs, mainItem}) {
     return [String(recipeIdx), {recipeId: String(recipeIdx), outputs, inputs, mainItem, proliferatorInfo: {level: 0, mode: 0}}];
 }
 
-test('buildMachineRows:混排拆行——c=10.24 制造台 Mk.I compact → 9×Mk.I + 1×Mk.II 两行,占流比 0.9/0.1', () => {
+test('buildMachineRows:混排同行——c=10.24 制造台 Mk.I compact → 1 行 9×Mk.I + 1×Mk.II，总流 20/min', () => {
     const result = makeEngineResult({
         buildingDetails: {齿轮: {factoryName: '制造台 Mk.I', 设备数量: 10.24, 执行次数: 20, 额定功率: 0.54}},
         graphRecipes: new Map([graphEntry(0, {outputs: {齿轮: 1}, inputs: {铁块: 1, 电力: 0.27}, mainItem: '齿轮'})]),
@@ -45,24 +45,46 @@ test('buildMachineRows:混排拆行——c=10.24 制造台 Mk.I compact → 9×M
         settings: {factory_optimize_mode: 'compact'},
         rawRecipes: RAW_RECIPES,
     });
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 1);
     assert.deepEqual(warnings, []);
     assert.deepEqual(excluded, []);
-    const [r0, r1] = rows;
-    assert.equal(r0.machineItemId, 2303);
-    assert.equal(r0.count, 9);
-    assert.equal(r1.machineItemId, 2304);
-    assert.equal(r1.count, 1);
-    // 净流 = 单次净量 × 执行次数 × 占流比：齿轮 1×20×0.9=18 / 1×20×0.1=2
-    assert.ok(Math.abs(r0.outputs['齿轮'] - 18) < 1e-9);
-    assert.ok(Math.abs(r1.outputs['齿轮'] - 2) < 1e-9);
-    assert.ok(Math.abs(r0.inputs['铁块'] - 18) < 1e-9);
+    const [row] = rows;
+    assert.equal(row.count, 10);
+    assert.equal(row.machineItemId, 2303); // 近端是低等级
+    assert.equal(row.machineSpecs.filter(spec => spec.itemId === 2303).length, 9);
+    assert.equal(row.machineSpecs.filter(spec => spec.itemId === 2304).length, 1);
+    // 低等级在前（同一带上的上游），高等级在后（最远端）
+    assert.deepEqual(row.machineSpecs.map(spec => spec.levelIndex), [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert.ok(Math.abs(row.installedCapacity - 11) < 1e-9); // 9×1 + 1×2
+    assert.ok(Math.abs(row.actualUnits - 10.24) < 1e-9);
+    // 净流 = 单次净量 × 实际执行量；同一行合计仍是 20/min
+    assert.ok(Math.abs(row.outputs['齿轮'] - 20) < 1e-9);
+    assert.ok(Math.abs(row.inputs['铁块'] - 20) < 1e-9);
     // 电力进输入（flow-graph 转电网）
-    assert.ok(r0.inputs['电力'] > 0);
+    assert.ok(row.inputs['电力'] > 0);
     // 游戏 ID 映射：recipe_data[0] ↔ raw.recipes[0].ID=5
-    assert.equal(r0.gameRecipeId, 5);
-    assert.equal(r0.productionIndex, 0);
-    assert.equal(r1.productionIndex, 0); // 同一产线共用 productionIndex
+    assert.equal(row.gameRecipeId, 5);
+    assert.equal(row.productionIndex, 0);
+});
+
+test('buildMachineRows:按档位拆行时每块仍是混排，产能按占比分摊', () => {
+    const result = makeEngineResult({
+        buildingDetails: {齿轮: {factoryName: '制造台 Mk.I', 设备数量: 10.24, 执行次数: 20, 额定功率: 0.54}},
+        graphRecipes: new Map([graphEntry(0, {outputs: {齿轮: 1}, inputs: {铁块: 1}, mainItem: '齿轮'})]),
+    });
+    const {rows} = buildMachineRows(result, {
+        gameData: makeGameData(),
+        schemeData: {scheme_for_recipe: [{'建筑': 0}]},
+        settings: {factory_optimize_mode: 'compact'},
+        rawRecipes: RAW_RECIPES,
+        maxRowSpan: 13, // 制造台 3 格 + 间距 4 → 每行 3 台
+    });
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every(row => row.count <= 3));
+    assert.ok(rows.every(row => row.machineSpecs.length === row.count));
+    const totalOut = rows.reduce((sum, row) => sum + row.outputs['齿轮'], 0);
+    assert.ok(Math.abs(totalOut - 20) < 1e-9);
+    assert.ok(rows.every(row => Math.abs(row.actualUnits / row.installedCapacity - 10.24 / 11) < 1e-9));
 });
 
 test('buildMachineRows:mix 为 null(单等级设备)→ 单行 ceil', () => {

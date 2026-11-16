@@ -6,8 +6,10 @@
  *    电力缺口由 flow-graph 转为电网外部源）；
  *  - 排除不入图：挖矿机/原油萃取站/分馏塔/轨道采集器/抽水站/射线接收站/研究站——
  *    量化照常，生成时剔除并告警；其产物缺口/过剩由 flow-graph 转为带端 stub；
- *  - 整数化对齐 factory-integer-optimizer：mix 有值按 (配方, 设备等级) 拆行，
- *    无值直接 ceil；行占流比例 = count / 该产线总台数（混排后产能由优化器保证 ≥ 需求）。
+ *  - 整数化对齐 factory-integer-optimizer：mix 有值时把不同等级设备放进同一条机器行
+ *    （同一条带上的混合产线），无值直接 ceil；
+ *  - 行的实际执行量按“基础等级设备当量”计量：整数化多装的产能只让最远端设备欠载，
+ *    上游设备保持满负荷；设备等级顺序由 row-layout 按原料入口方向再调换。
  */
 
 import {optimizeFactoryMix, isOptimizableFactoryGroup} from '../../../factory-integer-optimizer.js';
@@ -86,7 +88,7 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             continue;
         }
 
-        // 整数化：mix 拆 (配方,等级) 多行；null → 单行 ceil
+        // 整数化：mix 保留为同一条带上的混合设备；null → 单等级 ceil
         const levels = gameData.factory_data?.[String(facilityIdx)] || [];
         const direction = settings?.factory_optimize_mode;
         const mixResult = isOptimizableFactoryGroup(levels)
@@ -94,15 +96,55 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             : null;
         const totalExact = detail.设备数量;
         const execCount = detail.执行次数;
+        const baseMultiplier = levels[baseIndex]?.['倍率'] || 1;
+        const capacityOf = (levelIndex) =>
+            (levels[levelIndex]?.['倍率'] || 1) / baseMultiplier;
 
-        /** 单行净流（件/min）：单次执行净量 × 执行次数 × 行占流比 */
-        const makeRow = (levelIndex, count, flowScale) => {
+        const specs = [];
+        if (mixResult && mixResult.mix.length > 0) {
+            for (const {levelIndex, count} of mixResult.mix) {
+                for (let i = 0; i < count; i += 1) {
+                    specs.push({
+                        levelIndex,
+                        capacity: capacityOf(levelIndex),
+                        itemId: levelItemIds[levelIndex] ?? levelItemIds[baseIndex],
+                    });
+                }
+            }
+        } else {
+            const count = Math.ceil(totalExact);
+            for (let i = 0; i < count; i += 1) {
+                specs.push({
+                    levelIndex: baseIndex,
+                    capacity: 1,
+                    itemId: levelItemIds[baseIndex],
+                });
+            }
+        }
+        // 默认低等级在近端（西/来源侧）、高等级在远端；布局阶段可按入口方向再次调换。
+        specs.sort((a, b) => a.capacity - b.capacity || a.levelIndex - b.levelIndex);
+
+        const installedCapacity = specs.reduce((sum, spec) => sum + spec.capacity, 0);
+        if (installedCapacity + 1e-9 < totalExact) {
+            warnings.push(`${itemKey}:整数化设备产能 ${installedCapacity.toFixed(2)} 低于需求 ${totalExact.toFixed(2)}，可能欠产`);
+        }
+        const capacityRatio = installedCapacity > 0
+            ? Math.min(1, totalExact / installedCapacity)
+            : 0;
+        // 单次执行设备数缺省时退回引擎的执行次数/设备数量口径（测试桩常用）。
+        const singleExec = Number(detail.单次执行设备数);
+        const execPerUnit = singleExec > 0
+            ? 1 / singleExec
+            : (totalExact > 0 ? execCount / totalExact : 0);
+
+        /** 一块机器行的净流（件/min）：单次执行净量 × 该块实际执行量 */
+        const makeRow = (chunk, units, capacity) => {
             const net = {};
             for (const [item, qty] of Object.entries(graphNode.outputs)) {
-                net[item] = (net[item] || 0) + qty * execCount * flowScale;
+                net[item] = (net[item] || 0) + qty * units * execPerUnit;
             }
             for (const [item, qty] of Object.entries(graphNode.inputs)) {
-                net[item] = (net[item] || 0) - qty * execCount * flowScale;
+                net[item] = (net[item] || 0) - qty * units * execPerUnit;
             }
             const outputs = {};
             const inputs = {};
@@ -116,10 +158,13 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
                 gameRecipeId: gameIdOf[recipeIdx],
                 mainItem: itemKey,
                 kind,
-                machineItemId: levelItemIds[levelIndex] ?? levelItemIds[baseIndex],
-                levelIndex,
-                count,
-                exactCount: totalExact * flowScale,
+                machineItemId: chunk[0].itemId,
+                levelIndex: chunk[0].levelIndex,
+                machineSpecs: chunk,
+                installedCapacity: capacity,
+                actualUnits: units,
+                count: chunk.length,
+                exactCount: units,
                 outputs,
                 inputs,
                 proliferatorInfo: graphNode.proliferatorInfo || {level: 0, mode: 0},
@@ -127,28 +172,18 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             });
         };
 
-        /** 按档位 C 拆行：maxCount 台/行，台数均衡分摊（行占流比 = 台数/产线总台数） */
-        const makeRowsChunked = (levelIndex, count, total) => {
-            const size = MACHINE_SIZE[kind];
-            const maxCount = Number.isFinite(maxRowSpan)
-                ? Math.max(1, Math.floor((maxRowSpan - size.along) / rowSpacing(kind)) + 1)
-                : count;
-            const lines = Math.ceil(count / maxCount);
-            const balanced = Math.ceil(count / lines);
-            let left = count;
-            while (left > 0) {
-                const n = Math.min(left, balanced);
-                makeRow(levelIndex, n, n / total);
-                left -= n;
-            }
-        };
-
-        if (mixResult && mixResult.mix.length > 0) {
-            for (const {levelIndex, count} of mixResult.mix) {
-                makeRowsChunked(levelIndex, count, mixResult.total);
-            }
-        } else {
-            makeRowsChunked(baseIndex, Math.ceil(totalExact), Math.ceil(totalExact));
+        // 按档位 C 拆行；每块按产能占比分摊实际执行量（各块利用率一致，
+        // 块内再由 row-layout 按入口方向把欠载集中到最远端一台）。
+        const size = MACHINE_SIZE[kind];
+        const maxCount = Number.isFinite(maxRowSpan)
+            ? Math.max(1, Math.floor((maxRowSpan - size.along) / rowSpacing(kind)) + 1)
+            : specs.length;
+        const lines = Math.ceil(specs.length / maxCount);
+        const balanced = Math.ceil(specs.length / lines);
+        for (let offset = 0; offset < specs.length; offset += balanced) {
+            const chunk = specs.slice(offset, offset + balanced);
+            const chunkCapacity = chunk.reduce((sum, spec) => sum + spec.capacity, 0);
+            makeRow(chunk, chunkCapacity * capacityRatio, chunkCapacity);
         }
         productionIndex += 1;
     }

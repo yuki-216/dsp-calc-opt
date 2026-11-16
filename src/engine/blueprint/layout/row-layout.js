@@ -29,7 +29,7 @@
 import {
     MACHINE_SIZE, ROW_GEOMETRY, rowSpacing,
     beltCapacityPerMinute, BELT_ITEM_ID,
-    inserterCapacityPerMinute, INSERTER_ITEM_ID, MAX_ARMS_PER_PORT,
+    planInserterArms, INSERTER_ITEM_ID, MAX_ARMS_PER_PORT,
     POWER_POLE_ITEM_ID, POWER_POLE_SPACING,
     BELT_DIR, beltYaw, DEFAULT_SLOTS,
 } from './geometry.js';
@@ -43,6 +43,85 @@ function beltLevelForRate(rate) {
         if (rate <= beltCapacityPerMinute(lv) + 1e-9) return lv;
     }
     return null;
+}
+
+/**
+ * 生成后的设备等级调换：把高等级设备放到“限制原料入口”的最远端。
+ *
+ * specs 为一条机器行上的设备规格（levelIndex/capacity/itemId）。返回新顺序，不修改入参。
+ * westRatio / eastRatio 是从西/东端进入的原料最小供应率（null=该方向没有原料入口）。
+ *  - 单侧供应不足：最高等级换到该侧最远端（西侧入口 → 东端；东侧入口 → 西端）；
+ *  - 双侧都不足且供应率相等：两端各放一台最高等级（两台高等级设备）；
+ *  - 双侧都不足但不等：只调换供应率较低一侧的远端。
+ * 一个方向只调换一台：即使双排/对称布置，分拣器端口在带上有前后顺序，最远端唯一。
+ */
+export function arrangeMachineLevels(specs, {westRatio = null, eastRatio = null} = {}) {
+    if (specs.length <= 1) return specs.slice();
+    const sorted = specs.slice().sort((a, b) => a.capacity - b.capacity || a.levelIndex - b.levelIndex);
+    const sides = [];
+    if (Number.isFinite(westRatio)) sides.push({side: 'west', ratio: westRatio});
+    if (Number.isFinite(eastRatio)) sides.push({side: 'east', ratio: eastRatio});
+    const starved = sides.filter((entry) => entry.ratio < 1 - 1e-9);
+    if (starved.length === 0) return sorted;
+
+    const highAt = new Set();
+    if (starved.length === 1) {
+        highAt.add(starved[0].side === 'west' ? 'east' : 'west');
+    } else {
+        const [a, b] = starved;
+        if (Math.abs(a.ratio - b.ratio) <= 1e-6) {
+            highAt.add('west');
+            highAt.add('east');
+        } else {
+            const lower = a.ratio < b.ratio ? a : b;
+            highAt.add(lower.side === 'west' ? 'east' : 'west');
+        }
+    }
+
+    if (highAt.has('west') && highAt.has('east')) {
+        if (sorted.length === 2) return [sorted[1], sorted[0]];
+        const middle = sorted.slice(0, sorted.length - 2);
+        return [sorted[sorted.length - 1], ...middle, sorted[sorted.length - 2]];
+    }
+    if (highAt.has('west')) {
+        return [sorted[sorted.length - 1], ...sorted.slice(0, sorted.length - 1)];
+    }
+    // 仅东端欠载：升序本身已经把最高等级放在东端。
+    return sorted;
+}
+
+/**
+ * 把一块机器行的实际执行量（基础等级设备当量）分到各台设备。
+ * 从来源端开始依次跑满，剩余量只让最远端一台欠载；返回归一化权重（和=1）。
+ */
+export function allocateMachineUnits(specs, actualUnits, sourceSide = 'west') {
+    const capacities = specs.map((spec) => spec.capacity);
+    const totalCapacity = capacities.reduce((sum, value) => sum + value, 0);
+    const target = Math.max(0, Math.min(actualUnits, totalCapacity));
+    const units = new Array(specs.length).fill(0);
+    const order = specs.map((_, index) => index);
+    if (sourceSide === 'east') order.reverse();
+    let remaining = target;
+    for (const index of order) {
+        if (remaining <= 1e-9) break;
+        const take = Math.min(capacities[index], remaining);
+        units[index] = take;
+        remaining -= take;
+    }
+    const sum = units.reduce((acc, value) => acc + value, 0);
+    return sum > 0 ? units.map((value) => value / sum) : units;
+}
+
+/** 行内设备规格：生成器行自带混合等级；测试/旧数据退回同等级单台。 */
+function machineSpecsOf(row) {
+    if (Array.isArray(row.machineSpecs) && row.machineSpecs.length === row.count) {
+        return row.machineSpecs;
+    }
+    return Array.from({length: row.count}, () => ({
+        levelIndex: row.levelIndex ?? 0,
+        capacity: 1,
+        itemId: row.machineItemId,
+    }));
 }
 
 /**
@@ -133,6 +212,44 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     }
 
     const maxX = Math.max(...rowPlans.map(p => p.rowSpan));
+
+    // ---- 2b. 混合等级调换 + 每台设备实际占流权重 ----
+    // 原料入口默认在每行西侧；每个输入道可带 entrySide/supplyRatio（未来双端进料）。
+    // 同一方向取所有输入道的最小供应率，决定哪一端的最远设备会欠载。
+    const rowMachinePlans = new Map();
+    for (const r of flow.rowOrder) {
+        const row = rows[r];
+        const plan = rowPlans[r];
+        const specs = machineSpecsOf(row);
+        const installed = Number.isFinite(row.installedCapacity)
+            ? row.installedCapacity
+            : specs.reduce((sum, spec) => sum + spec.capacity, 0);
+        const actualUnits = Number.isFinite(row.actualUnits) ? row.actualUnits : row.count;
+        const baseRatio = installed > 0 ? Math.min(1, actualUnits / installed) : 1;
+
+        const sideRatios = new Map();
+        for (const lane of plan.inLanes) {
+            const side = lane.entrySide || row.entrySide || 'west';
+            const ratio = Number.isFinite(lane.supplyRatio) ? lane.supplyRatio : baseRatio;
+            sideRatios.set(side, Math.min(sideRatios.get(side) ?? 1, ratio));
+        }
+        const arranged = arrangeMachineLevels(specs, {
+            westRatio: sideRatios.has('west') ? sideRatios.get('west') : null,
+            eastRatio: sideRatios.has('east') ? sideRatios.get('east') : null,
+        });
+
+        // 哪一端欠载就从哪一端开始喂满：欠载端的最远一台拿到残余流量。
+        let sourceSide = row.entrySide || 'west';
+        if (sideRatios.has('west') && sideRatios.has('east')) {
+            sourceSide = sideRatios.get('west') <= sideRatios.get('east') ? 'west' : 'east';
+        } else if (sideRatios.has('east')) {
+            sourceSide = 'east';
+        }
+        rowMachinePlans.set(r, {
+            specs: arranged,
+            weights: allocateMachineUnits(arranged, actualUnits, sourceSide),
+        });
+    }
 
     // ---- 3. 走廊列分配 ----
     // 西列：消费行自下而上；行内列号随 k 递增（k=0 道最靠西）→ 道起点覆盖本行以西全部
@@ -251,6 +368,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     for (const r of rowOrderByY) {
         const plan = rowPlans[r];
         const row = rows[r];
+        const machinePlan = rowMachinePlans.get(r);
         for (let i = 0; i < plan.count; i += 1) {
             const mx = 1 + i * plan.spacing;
             for (let ox = -Math.floor(plan.size.along / 2); ox <= Math.floor(plan.size.along / 2); ox += 1) {
@@ -260,7 +378,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             }
             buildings.push({
                 type: 'machine',
-                itemId: row.machineItemId,
+                itemId: machinePlan.specs[i].itemId ?? row.machineItemId,
                 x: mx, y: plan.mY, z: 0,
                 yaw: plan.geo.yaw,
                 recipeId: row.gameRecipeId,
@@ -320,25 +438,34 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
         const row = rows[r];
         const slots = plan.geo.slots;
         const multiOutput = Object.keys(row.outputs).length > 1;
+        const machinePlan = rowMachinePlans.get(r);
         const inArmsUsed = new Map();  // machine i → 已用南端口数（跨流边累计）
         for (const lane of plan.inLanes) {
+            const sourceEast = (lane.entrySide || row.entrySide) === 'east';
             for (let i = 0; i < plan.count; i += 1) {
                 const mx = 1 + i * plan.spacing;
-                const share = lane.rate / plan.count;
-                const cap = inserterCapacityPerMinute(inserterLv, lane.dist);
-                const arms = Math.max(1, Math.ceil(share / cap - 1e-9));
-                const used = inArmsUsed.get(i) || 0;
-                if (used + arms > MAX_ARMS_PER_PORT) {
+                const share = lane.rate * (machinePlan.weights[i] ?? 1 / plan.count);
+                const armLevels = planInserterArms(share, lane.dist, inserterLv);
+                if (armLevels === null) {
                     return ERROR('GEN_E_ARMS',
-                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 进料需 ${used + arms} 臂超过 3 臂上限，请提高分拣器等级`);
+                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 进料单端口需超过 3 臂，请提高分拣器等级`);
+                }
+                const used = inArmsUsed.get(i) || 0;
+                if (used + armLevels.length > MAX_ARMS_PER_PORT) {
+                    return ERROR('GEN_E_ARMS',
+                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 进料需 ${used + armLevels.length} 臂超过 3 臂上限，请提高分拣器等级`);
                 }
                 const headY = plan.mY - plan.halfAcross; // 机器南缘格
-                for (let a = 0; a < arms; a += 1) {
-                    const px = mx - Math.floor(plan.size.along / 2) + used + a;
+                const edgeX = sourceEast
+                    ? mx + Math.floor(plan.size.along / 2)
+                    : mx - Math.floor(plan.size.along / 2);
+                const step = sourceEast ? -1 : 1;
+                for (let a = 0; a < armLevels.length; a += 1) {
+                    const px = edgeX + step * (used + a);
                     const beltCell = beltAt.get(`${px},${lane.y}`);
                     buildings.push({
                         type: 'inserter',
-                        itemId: INSERTER_ITEM_ID[inserterLv],
+                        itemId: INSERTER_ITEM_ID[armLevels[a]],
                         x: px, y: lane.y, z: 0,          // 基座 = 带格
                         x2: px, y2: headY,               // 头 = 机器南缘格
                         yaw: 0, yaw2: 0,
@@ -351,28 +478,31 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                     });
                     stats.inserters += 1;
                 }
-                inArmsUsed.set(i, used + arms);
+                inArmsUsed.set(i, used + armLevels.length);
             }
         }
         const outArmsUsed = new Map();
         for (const lane of plan.outLanes) {
             for (let i = 0; i < plan.count; i += 1) {
                 const mx = 1 + i * plan.spacing;
-                const share = lane.rate / plan.count;
-                const cap = inserterCapacityPerMinute(inserterLv, lane.dist);
-                const arms = Math.max(1, Math.ceil(share / cap - 1e-9));
-                const used = outArmsUsed.get(i) || 0;
-                if (used + arms > MAX_ARMS_PER_PORT) {
+                const share = lane.rate * (machinePlan.weights[i] ?? 1 / plan.count);
+                const armLevels = planInserterArms(share, lane.dist, inserterLv);
+                if (armLevels === null) {
                     return ERROR('GEN_E_ARMS',
-                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 出料需 ${used + arms} 臂超过 3 臂上限，请提高分拣器等级`);
+                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 出料单端口需超过 3 臂，请提高分拣器等级`);
+                }
+                const used = outArmsUsed.get(i) || 0;
+                if (used + armLevels.length > MAX_ARMS_PER_PORT) {
+                    return ERROR('GEN_E_ARMS',
+                        `${row.mainItem}:机器 ${i + 1} 的 ${lane.item} 出料需 ${used + armLevels.length} 臂超过 3 臂上限，请提高分拣器等级`);
                 }
                 const headY = plan.mY + plan.halfAcross; // 机器北缘格
-                for (let a = 0; a < arms; a += 1) {
+                for (let a = 0; a < armLevels.length; a += 1) {
                     const px = mx - Math.floor(plan.size.along / 2) + used + a;
                     const beltCell = beltAt.get(`${px},${lane.y}`);
                     buildings.push({
                         type: 'inserter',
-                        itemId: INSERTER_ITEM_ID[inserterLv],
+                        itemId: INSERTER_ITEM_ID[armLevels[a]],
                         x: px, y: lane.y, z: 0,
                         x2: px, y2: headY,
                         yaw: 0, yaw2: 0,
@@ -385,7 +515,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                     });
                     stats.inserters += 1;
                 }
-                outArmsUsed.set(i, used + arms);
+                outArmsUsed.set(i, used + armLevels.length);
             }
         }
     }

@@ -152,7 +152,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="form-label mb-0 text-muted">分拣器</label>
+                                    <label className="form-label mb-0 text-muted">分拣器上限</label>
                                     <select
                                         className="form-select form-select-sm"
                                         value={inserterLv}
@@ -176,7 +176,8 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                             </div>
                             <div className="text-muted ssmall mt-1">
                                 目标：{needsEntries.map(([id, count]) => `${id}×${count}`).join('、')}
-                                ；发电/燃料强制不含（需自备电网），喷涂网络与采矿设施不入图（v2）。
+                                ；分拣器在所选上限内从低到高选型（先升级再增臂）；发电/燃料强制不含（需自备电网），
+                                喷涂网络与采矿设施不入图（v2）。
                             </div>
                         </>
                     )}

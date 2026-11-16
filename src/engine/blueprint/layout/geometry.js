@@ -116,6 +116,35 @@ export const INSERTER_ITEM_ID = [null, 2011, 2012, 2013, 2014];
 /** 单台机器单端口最大并联臂数（受机器槽位数限制） */
 export const MAX_ARMS_PER_PORT = 3;
 
+/**
+ * 单台机器某端口的并联分拣器选型。
+ *
+ * 规则（低等级优先，先升级再增臂）：
+ *  - 先尝试用“一个”分拣器覆盖需求，等级从 1 到 maxLevel 依次升级；
+ *  - 单个最高级仍不足时，才增加一臂；新增臂同样从低到高为剩余运力选型；
+ *  - 最多 MAX_ARMS_PER_PORT 臂，仍不足返回 null。
+ * 返回按等级升序排列（低等级放在传送带来源方向一侧）。
+ */
+export function planInserterArms(rate, distance, maxLevel) {
+    if (!(rate > 1e-9)) return [];
+    const capacityOf = (level) => inserterCapacityPerMinute(level, distance);
+    const levels = [];
+    let remaining = rate;
+    while (remaining > 1e-9) {
+        if (levels.length >= MAX_ARMS_PER_PORT) return null;
+        let chosen = maxLevel;
+        for (let level = 1; level <= maxLevel; level += 1) {
+            if (capacityOf(level) + 1e-9 >= remaining) {
+                chosen = level;
+                break;
+            }
+        }
+        levels.push(chosen);
+        remaining -= capacityOf(chosen);
+    }
+    return levels.sort((a, b) => a - b);
+}
+
 // ---- 供电 ----
 export const POWER_POLE_ITEM_ID = 2201;       // 电力感应塔
 export const POWER_POLE_RADIUS = 10;          // 供电半径（格，v1 保守值）

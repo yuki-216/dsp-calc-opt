@@ -6,6 +6,7 @@ import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {analyzeBlueprint, createAnalysisContext} from '../src/engine/blueprint/analysis/analyze.js';
 import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
+import {ITEM_MODEL_INDEX} from '../src/engine/blueprint/preview/catalog.js';
 
 const server = await getViteServer();
 const {get_game_data} = await server.ssrLoadModule('/src/game_data.js');
@@ -88,6 +89,36 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
         '生成器不应再写速率/信号代号');
 });
 
+test('集成：混排等级同带——齿轮 9.5/min 生成 Mk.I+Mk.II 同行，高等级在远端且分析闭合', async () => {
+    const result = await generateBlueprint({
+        gameData: get_game_data('Vanilla'),
+        schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
+        settings: {},
+        needs: [{id: '齿轮', count: 9.5}],
+        sprayCosts: null,
+        rawData,
+        tier: 1,
+        beltLv: 1,
+        inserterLv: 4,
+    });
+    assert.equal(result.ok, true, result.message);
+
+    const doc = decodeBlueprint(result.blueprint, true);
+    const gearMachines = doc.buildings
+        .filter((building) => building.itemId === 2303 || building.itemId === 2304)
+        .sort((a, b) => a.localOffset.x - b.localOffset.x);
+    assert.deepEqual(gearMachines.map((building) => building.itemId),
+        [2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2304, 2304]);
+    assert.ok(gearMachines.every((building) => building.localOffset.y === gearMachines[0].localOffset.y),
+        '混排设备应在同一条机器行（同一条带）上');
+
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.equal(report.warnings.some((warning) => warning.code.startsWith('AN_E_')), false);
+    assert.equal(report.collision.ok, true, '混排行静态/带/分拣器预检应无冲突');
+    assert.equal(report.power.ok, true, '混排行电塔应覆盖全部消费者并单网');
+});
+
 test('集成：M2 蓝图不减产降级并严格回写', async () => {
     const result = await generateBlueprint({
         gameData: get_game_data('Vanilla'),
@@ -102,6 +133,15 @@ test('集成：M2 蓝图不减产降级并严格回写', async () => {
     });
     assert.equal(result.ok, true, result.message);
     const doc = decodeBlueprint(result.blueprint, true);
+    // 生成器现在按“低等级优先”选分拣器；本用例要验证降级器本身，
+    // 先把全部分拣器人为升到集装级，再让 optimizeBlueprint 降回来。
+    // 带级保持生成值（升带会改变原料带满速供给，从而改变理论产量）。
+    for (const building of doc.buildings) {
+        if (building.itemId >= 2011 && building.itemId <= 2014) {
+            building.itemId = 2014;
+            building.modelIndex = ITEM_MODEL_INDEX[2014] ?? building.modelIndex;
+        }
+    }
     const optimized = optimizeBlueprint(doc, ctx, {maxRounds: 1});
     assert.equal(optimized.ok, true, optimized.message);
     assert.equal(optimized.verified, true);

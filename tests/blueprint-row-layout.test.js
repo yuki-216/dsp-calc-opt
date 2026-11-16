@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {layoutRows} from '../src/engine/blueprint/layout/row-layout.js';
+import {layoutRows, arrangeMachineLevels, allocateMachineUnits} from '../src/engine/blueprint/layout/row-layout.js';
 import {buildFlowGraph} from '../src/engine/blueprint/layout/flow-graph.js';
-import {BELT_ITEM_ID} from '../src/engine/blueprint/layout/geometry.js';
+import {BELT_ITEM_ID, planInserterArms} from '../src/engine/blueprint/layout/geometry.js';
 
 function row(idx, {outputs = {}, inputs = {}, count = 3, kind = 2, machineItemId = 2303, mainItem = '齿轮'}) {
     return {productionIndex: idx, outputs, inputs, count, kind, machineItemId, mainItem, gameRecipeId: 1};
@@ -125,4 +125,77 @@ test('交叉连接降级:出口列与轨道深度冲突的边拆为双 stub,其�
     const stubBelts = r.buildings.filter(b => b.type === 'belt' && b.stub && b.stub.item === 'A');
     assert.equal(stubBelts.length, 2);
     assert.ok(stubBelts.every(b => b.stub.rate === 10));
+});
+
+test('分拣器选型:先升级后增臂，返回的低等级排在前', () => {
+    assert.deepEqual(planInserterArms(60, 1, 4), [1]);       // Mk.I 90/min 已够
+    assert.deepEqual(planInserterArms(200, 1, 4), [3]);      // 单臂升到 Mk.III 360/min
+    assert.deepEqual(planInserterArms(1000, 1, 4), [2, 4]);  // Mk.IV 900 + Mk.II 180 → 低等级在前
+    assert.deepEqual(planInserterArms(200, 1, 1), [1, 1, 1]); // 最高只有 Mk.I → 三臂
+    assert.equal(planInserterArms(500, 1, 1), null);          // 三臂也不够
+    assert.deepEqual(planInserterArms(0, 1, 4), []);
+});
+
+test('混排调换:单侧供应不足→最高等级到远端；双侧相等→两端各一台；双侧不等→只动低供应侧', () => {
+    const low = {levelIndex: 0, capacity: 1, itemId: 2303};
+    const high = {levelIndex: 1, capacity: 2, itemId: 2304};
+    const specs = [low, low, high, high];
+
+    // 西侧进料不足：最远端在东端
+    assert.deepEqual(arrangeMachineLevels(specs, {westRatio: 0.9}).map(s => s.itemId),
+        [2303, 2303, 2304, 2304]);
+    // 东侧进料不足：最远端在西端
+    assert.deepEqual(arrangeMachineLevels(specs, {eastRatio: 0.9}).map(s => s.itemId),
+        [2304, 2303, 2303, 2304]);
+    // 两侧相等：两台高等级分到两端
+    assert.deepEqual(arrangeMachineLevels(specs, {westRatio: 0.9, eastRatio: 0.9}).map(s => s.itemId),
+        [2304, 2303, 2303, 2304]);
+    // 西侧供应率更低：只把高等级换到东端（升序已满足）
+    assert.deepEqual(arrangeMachineLevels(specs, {westRatio: 0.8, eastRatio: 0.9}).map(s => s.itemId),
+        [2303, 2303, 2304, 2304]);
+    // 东侧供应率更低：高等级换到西端
+    assert.deepEqual(arrangeMachineLevels(specs, {westRatio: 0.9, eastRatio: 0.8}).map(s => s.itemId),
+        [2304, 2303, 2303, 2304]);
+    // 供应充足不调换
+    assert.deepEqual(arrangeMachineLevels(specs, {westRatio: 1, eastRatio: 1}).map(s => s.itemId),
+        [2303, 2303, 2304, 2304]);
+});
+
+test('混排占流:从来源端依次跑满，只有最远端一台欠载', () => {
+    const specs = [
+        {levelIndex: 0, capacity: 1, itemId: 2303},
+        {levelIndex: 0, capacity: 1, itemId: 2303},
+        {levelIndex: 1, capacity: 2, itemId: 2304},
+    ];
+    const west = allocateMachineUnits(specs, 3.2, 'west');
+    assert.ok(Math.abs(west[0] - 1 / 3.2) < 1e-9);
+    assert.ok(Math.abs(west[1] - 1 / 3.2) < 1e-9);
+    assert.ok(Math.abs(west[2] - 1.2 / 3.2) < 1e-9);
+    const east = allocateMachineUnits(specs, 3.2, 'east');
+    assert.ok(Math.abs(east[0] - 0.2 / 3.2) < 1e-9);
+    assert.ok(Math.abs(east[1] - 1 / 3.2) < 1e-9);
+    assert.ok(Math.abs(east[2] - 2 / 3.2) < 1e-9);
+});
+
+test('混排行机器按调换后的等级生成；东侧进料时最高等级落在西端', () => {
+    const specs = [
+        {levelIndex: 0, capacity: 1, itemId: 2303},
+        {levelIndex: 0, capacity: 1, itemId: 2303},
+        {levelIndex: 0, capacity: 1, itemId: 2303},
+        {levelIndex: 1, capacity: 2, itemId: 2304},
+    ];
+    // v1 实际仍从西侧铺带；这里用 entrySide='east' 只验证“供应方向→等级调换”的接线。
+    const mixed = {
+        ...row(0, {outputs: {齿轮: 120}, inputs: {铁块: 120}, count: 4}),
+        machineSpecs: specs,
+        installedCapacity: 5,
+        actualUnits: 4.5,
+        entrySide: 'east',
+    };
+    const flow = buildFlowGraph([mixed]);
+    const r = layoutRows([mixed], flow, OPTS);
+    assert.equal(r.ok, true, r.message);
+    const machines = r.buildings.filter(b => b.type === 'machine');
+    assert.deepEqual(machines.map(b => b.itemId), [2304, 2303, 2303, 2303]);
+    assert.equal(r.buildings.filter(b => b.type === 'inserter').length, 8);
 });
