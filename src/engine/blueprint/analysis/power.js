@@ -19,14 +19,15 @@ export const POWER_CONNECT_DISTANCE = 22.5;
  * 分拣器功耗（kW，用户核对值）：
  *  - Mk.I/II/III 工作 18/36/72，待机 9；
  *  - 白抓 2014 工作 144，待机 9。
- * 白抓满科技速度来自堆叠 + 同时取货/卸货，按用户近似口径：工作时间 ×5/3 计算。
+ * 白抓功耗容量口径（用户近似）：设备端白抓达不到堆叠科技提升，按 360×5/3=600/min
+ * 作为耗电计算的额定容量；只有带↔带白抓才使用 4×带速（Mk.III 为 7200）。
  * 原生 `PowerConsumerComponent.SetRequiredEnergy(bool)`：工作时取 work，待机取 idle；
  * 平均功率 = idle + (work - idle) × 工作占比。
  */
 export const INSERTER_IDLE_KW = 9;
 export const INSERTER_WORK_KW = {2011: 18, 2012: 36, 2013: 72, 2014: 144};
-/** 白抓工作时间近似系数（用户口径，设备端白抓场景） */
-export const WHITE_INSERTER_WORK_TIME_FACTOR = 5 / 3;
+/** 设备端白抓耗电计算用的近似容量（360×5/3） */
+export const WHITE_INSERTER_DEVICE_CAPACITY = 600;
 const EPSILON = 1e-6;
 
 const CONSUMER_LABELS = {
@@ -161,7 +162,7 @@ export function analyzePower(graph, options = {}) {
 export function estimateInserterPower(graph, utilization = [], options = {}) {
     const workKw = options.workKw || INSERTER_WORK_KW;
     const idleKw = Number(options.idleKw) > 0 ? Number(options.idleKw) : INSERTER_IDLE_KW;
-    const dutyByIndex = new Map(utilization.map((entry) => [entry.index, entry.utilization]));
+    const usageByIndex = new Map(utilization.map((entry) => [entry.index, entry]));
     const byLevel = new Map();
     let totalKw = 0;
     let idleKwTotal = 0;
@@ -170,9 +171,16 @@ export function estimateInserterPower(graph, utilization = [], options = {}) {
         if (inserter.invalid) continue;
         const work = Number(workKw[inserter.itemId]);
         if (!(work > 0)) continue;
-        let duty = Math.max(0, Math.min(1, Number(dutyByIndex.get(inserter.index)) || 0));
+        const usage = usageByIndex.get(inserter.index);
+        let duty;
         if (inserter.itemId === 2014) {
-            duty = Math.min(1, duty * WHITE_INSERTER_WORK_TIME_FACTOR);
+            const beltBelt = inserter.from?.kind === 'belt' && inserter.to?.kind === 'belt';
+            const capacity = beltBelt
+                ? (Number(usage?.capacity) > 0 ? usage.capacity : 7200)
+                : WHITE_INSERTER_DEVICE_CAPACITY;
+            duty = capacity > 0 ? Math.min(1, (Number(usage?.flow) || 0) / capacity) : 0;
+        } else {
+            duty = Math.max(0, Math.min(1, Number(usage?.utilization) || 0));
         }
         const average = idleKw + (work - idleKw) * duty;
         totalKw += average;
@@ -214,13 +222,13 @@ export function estimateInserterPower(graph, utilization = [], options = {}) {
                 workKw: entry.workKw,
                 averageKw: round2(entry.averageKw),
                 totalKw: round2(entry.totalKw),
-                workTimeFactor: entry.itemId === 2014 ? round3(WHITE_INSERTER_WORK_TIME_FACTOR) : 1,
+                capacityBasis: entry.itemId === 2014 ? 'device 600 / belt-belt 4x' : 'rated',
             })),
             assumptions: {
                 idleKw,
                 workKw,
                 dutySource: 'static-flow utilization',
-                whiteInserter: '2014 工作功率144kW；工作时间按5/3近似（设备端白抓）',
+                whiteInserter: '2014 工作功率144kW；耗电容量：设备端 600/min（360×5/3），带↔带 4×带速',
             },
             unverified: [],
         },

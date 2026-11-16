@@ -84,13 +84,13 @@ test('无电塔但有消费者 → 全部未覆盖并给出警告', () => {
     assert.ok(power.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_UNCOVERED));
 });
 
-test('分拣器平均功耗：待机+工作占比，白抓工作时间×5/3', () => {
+test('分拣器平均功耗：待机+工作占比，白抓设备端容量600', () => {
     const graph = {
         inserters: new Map([
             [1, {index: 1, itemId: 2011, invalid: false}],
             [2, {index: 2, itemId: 2011, invalid: false}],
             [3, {index: 3, itemId: 2012, invalid: false}],
-            [4, {index: 4, itemId: 2014, invalid: false}],
+            [4, {index: 4, itemId: 2014, invalid: false, from: {kind: 'machine'}, to: {kind: 'belt'}}],
         ]),
     };
     const {inserters} = estimateInserterPower(graph, [
@@ -110,21 +110,42 @@ test('分拣器平均功耗：待机+工作占比，白抓工作时间×5/3', ()
     assert.equal(inserters.unverified.length, 0);
     const white = inserters.byLevel.find((entry) => entry.itemId === 2014);
     assert.equal(white.workKw, 144);
-    assert.equal(white.workTimeFactor, 1.667);
+    assert.equal(white.capacityBasis, 'device 600 / belt-belt 4x');
 });
 
-test('白抓工作时间按 5/3 计算并封顶：duty 0.3 → 0.5', () => {
-    const graph = {inserters: new Map([[1, {index: 1, itemId: 2014, invalid: false}]])};
-    const {inserters} = estimateInserterPower(graph, [{index: 1, utilization: 0.3}]);
-    // duty = min(1, 0.3 * 5/3) = 0.5 → 9 + (144-9)*0.5 = 76.5 kW
+test('白抓设备端耗电容量按600/min：flow 300 → 0.5', () => {
+    const graph = {
+        inserters: new Map([[1, {
+            index: 1, itemId: 2014, invalid: false,
+            from: {kind: 'machine'}, to: {kind: 'belt'},
+        }]]),
+    };
+    const {inserters} = estimateInserterPower(graph, [{index: 1, flow: 300, capacity: 7200}]);
+    // 设备端忽略 7200 容量，duty=300/600=0.5 → 9+(144-9)*0.5=76.5
     assert.equal(inserters.totalKw, 76.5);
     assert.equal(inserters.byLevel[0].averageDuty, 0.5);
 });
 
-test('白抓 duty 超过 3/5 时按满载 144 kW', () => {
-    const graph = {inserters: new Map([[1, {index: 1, itemId: 2014, invalid: false}]])};
-    const {inserters} = estimateInserterPower(graph, [{index: 1, utilization: 0.8}]);
-    // 0.8*5/3 > 1 → 封顶 144 kW
+test('白抓带↔带用4×带速容量：Mk.III flow 3600 → 0.5', () => {
+    const graph = {
+        inserters: new Map([[1, {
+            index: 1, itemId: 2014, invalid: false,
+            from: {kind: 'belt', index: 10}, to: {kind: 'belt', index: 11},
+        }]]),
+    };
+    const {inserters} = estimateInserterPower(graph, [{index: 1, flow: 3600, capacity: 7200}]);
+    assert.equal(inserters.totalKw, 76.5);
+    assert.equal(inserters.byLevel[0].averageDuty, 0.5);
+});
+
+test('白抓设备端 flow 超过600按满载144kW', () => {
+    const graph = {
+        inserters: new Map([[1, {
+            index: 1, itemId: 2014, invalid: false,
+            from: {kind: 'machine'}, to: {kind: 'belt'},
+        }]]),
+    };
+    const {inserters} = estimateInserterPower(graph, [{index: 1, flow: 900, capacity: 7200}]);
     assert.equal(inserters.totalKw, 144);
 });
 
