@@ -2,10 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {buildAnalysisGraph} from '../src/engine/blueprint/analysis/graph.js';
-import {
-    analyzePower, estimateInserterPower,
-    POWER_COVER_RADIUS, POWER_CONNECT_DISTANCE,
-} from '../src/engine/blueprint/analysis/power.js';
+import {analyzePower, estimateInserterPower} from '../src/engine/blueprint/analysis/power.js';
 import {ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
@@ -31,29 +28,38 @@ test('电塔覆盖与单电网', () => {
     assert.equal(power.uncovered.length, 0);
 });
 
-test('超出 10.5 m 覆盖 → uncovered', () => {
+test('9 格≈11.31 m 超出 10.5 m 覆盖 → uncovered', () => {
     const power = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
-        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: POWER_COVER_RADIUS + 0.5, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 9, y: 0}),
     ]));
     assert.equal(power.ok, false);
     assert.equal(power.uncovered.length, 1);
     assert.equal(power.uncovered[0].index, 10);
 });
 
-test('两塔 22.5 m 内单网，超过则多网', () => {
+test('两塔 22.5 m 内单网，超过则多网（按网格 1.2566 m 折算）', () => {
+    // 17.8 格≈22.37 m <22.5；18.0 格≈22.62 m >22.5
     const close = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
-        powerPole(2, {x: POWER_CONNECT_DISTANCE - 0.1, y: 0}),
+        powerPole(2, {x: 17.8, y: 0}),
     ]));
     assert.equal(close.networks, 1);
 
     const far = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
-        powerPole(2, {x: POWER_CONNECT_DISTANCE + 0.1, y: 0}),
+        powerPole(2, {x: 18, y: 0}),
     ]));
     assert.equal(far.networks, 2);
     assert.equal(far.ok, false);
+});
+
+test('电力覆盖忽略高度：z 很大仍按水平网格距离判定', () => {
+    const power = analyzePower(graphOf([
+        powerPole(1, {x: 0, y: 0, z: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0, z: 100}),
+    ]));
+    assert.equal(power.uncovered.length, 0, '原生把节点/消费者归一化到同一球面，高度不参与');
 });
 
 test('消费者类型：机器/分拣器/物流塔/喷涂机/监测器', () => {

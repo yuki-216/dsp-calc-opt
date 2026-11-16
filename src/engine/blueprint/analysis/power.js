@@ -2,14 +2,21 @@
  * 供电校验（实施计划 B1）：2201 电力感应塔覆盖 + 蓝图内单电网。
  *
  * 口径：
- *  - 覆盖：消费者“接电位置”到最近电塔距离 ≤ 10.5 m；
- *  - 电网：电塔两两距离 ≤ 22.5 m 连边，并查集，要求蓝图内单连通分量；
+ *  - 覆盖：消费者“接电位置”到最近电塔的球面弦长 ≤ 10.5 m；
+ *  - 电网：电塔两两弦长 ≤ 22.5 m 连边，并查集，要求蓝图内单连通分量；
  *  - 不检查发电量、燃料或外部供电能力；
+ *  - 蓝图 localOffset_x/y 是经纬网格，1 格≈1.256637 m（不是米）；z 是 1.333333 m
+ *    高度单位。原生 PowerSystem 会把节点/消费者按自身 alt 归一化到同一球面，因此
+ *    高度 z 不参与覆盖/连接距离；
  *  - 已反编译核对 PowerSystem.NewConsumerComponent：接电点 = 实体位置（堆叠建筑沿
- *    连接槽 13/15 上溯到顶层）。普通建筑用 localOffset 准确；堆叠建筑尚未建模。
+ *    连接槽 13/15 上溯到顶层）。堆叠建筑顶层的水平位置与底层相同，仍用建造原点近似。
  */
 
 import {ANALYSIS_WARNING} from './rules.js';
+import {
+    BLUEPRINT_GRID_METERS, POWER_SURFACE_RADIUS,
+    blueprintPointToMeters, planarToSurfaceChord,
+} from './coordinates.js';
 
 export const POWER_NODE_ITEM_ID = 2201;
 export const POWER_COVER_RADIUS = 10.5;
@@ -55,14 +62,21 @@ export function analyzePower(graph, options = {}) {
     const poles = [];
     for (const building of graph.buildings) {
         if (building.itemId === POWER_NODE_ITEM_ID) {
-            poles.push({index: building.index, position: building.localOffset});
+            poles.push({
+                index: building.index,
+                position: blueprintPointToMeters(building.localOffset, {includeHeight: false}),
+            });
         }
     }
     poles.sort((a, b) => a.index - b.index);
 
     const consumers = [];
     const addConsumer = (kind, index, position) => {
-        consumers.push({kind, index, position});
+        consumers.push({
+            kind,
+            index,
+            position: blueprintPointToMeters(position, {includeHeight: false}),
+        });
     };
     for (const machine of graph.machines.values()) {
         addConsumer('machine', machine.index, machine.record.localOffset);
@@ -113,10 +127,17 @@ export function analyzePower(graph, options = {}) {
         });
     } else if (uncovered.length > 0) {
         const first = uncovered[0];
+        const byKind = uncovered.reduce((acc, entry) => {
+            const label = CONSUMER_LABELS[entry.kind] || entry.kind;
+            acc[label] = (acc[label] || 0) + 1;
+            return acc;
+        }, {});
+        const summary = Object.entries(byKind).map(([label, count]) => `${label} ${count}`).join('、');
         warnings.push({
             code: ANALYSIS_WARNING.POWER_UNCOVERED,
-            message: `${uncovered.length} 个用电建筑不在 2201 覆盖内（首个：${CONSUMER_LABELS[first.kind] || first.kind} ` +
-                `${first.index}，最近电塔 ${first.nearestPoleDistance === null ? '无' : first.nearestPoleDistance.toFixed(2) + ' m'}）`,
+            message: `${uncovered.length} 个用电建筑不在 2201 覆盖内（${summary}；首个：` +
+                `${CONSUMER_LABELS[first.kind] || first.kind} ${first.index}，最近电塔 ` +
+                `${first.nearestPoleDistance === null ? '无' : first.nearestPoleDistance.toFixed(2) + ' m'}）`,
         });
     }
     if (networks > 1) {
@@ -128,7 +149,8 @@ export function analyzePower(graph, options = {}) {
     if (poles.length > 0 || consumers.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_POSITION_APPROX,
-            message: '供电位置按建造原点计算，未含 PowerDesc 接电点偏移；结论为离线近似',
+            message: `供电按蓝图网格 1 格=${BLUEPRINT_GRID_METERS.toFixed(3)} m 折算；高度已按原生归一化忽略，` +
+                '接电点按建造原点近似，结论为离线近似',
         });
     }
 
@@ -141,7 +163,9 @@ export function analyzePower(graph, options = {}) {
         counts,
         uncovered,
         networks,
-        positionSource: 'building-origin',
+        positionSource: 'blueprint-grid-to-surface-chord',
+        gridMeters: BLUEPRINT_GRID_METERS,
+        surfaceRadius: POWER_SURFACE_RADIUS,
         consumption,
         warnings,
     };
@@ -279,8 +303,9 @@ function countNetworks(poles, connectDistance) {
 }
 
 function distance(a, b) {
+    // 两个 position 已换算成米且 z=0；先得切平面距离，再换成原生 PowerSystem 的球面弦长。
     const dx = a.x - b.x;
     const dy = a.y - b.y;
     const dz = a.z - b.z;
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return planarToSurfaceChord(Math.sqrt(dx * dx + dy * dy + dz * dz));
 }

@@ -215,3 +215,20 @@ test('中间产物带标记代号不参与流量，仍由生产者供料', () =>
     assert.ok(plate);
     assert.ok(Math.abs(plate.rate - 60) < 1e-6, `实际 ${plate.rate}`);
 });
+
+test('并带需求超过容量：实际流量封顶，报告需求/溢出而不是 >100% 负载', () => {
+    const report = analyzeBlueprint(makeDoc([
+        belt(1, {x: 0, y: 0, output: 3, itemId: 2003, parameters: [IRON_ORE, 0]}),
+        belt(2, {x: 0, y: 2, output: 3, itemId: 2003, parameters: [IRON_ORE, 0]}),
+        belt(3, {x: 5, y: 1, output: 50, itemId: 2003}),
+        station(50, {x: 10, y: 1, slots: [{itemId: IRON_ORE, role: 2}]}),
+    ]), ctx);
+    assert.equal(report.ok, true, report.message);
+    const entry = report.bottlenecks.find((item) => item.type === 'belt' && item.index === 3);
+    assert.ok(entry, JSON.stringify(report.bottlenecks));
+    assert.equal(entry.flow, 1800);
+    assert.equal(entry.utilization, 1);
+    assert.equal(entry.requestedFlow, 3600);
+    assert.ok(Math.abs(entry.demandUtilization - 2) < 1e-9);
+    assert.equal(entry.overflow, 1800);
+});

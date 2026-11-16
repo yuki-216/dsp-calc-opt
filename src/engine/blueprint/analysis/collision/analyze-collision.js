@@ -2,6 +2,8 @@
  * 蓝图内部碰撞预检（实施计划 B2）：静态 OBB + 带节点/胶囊 + 带段距离 + 分拣器跨度。
  *
  * 覆盖口径（与源项目一致，离线近似，不是 Unity Physics）：
+ *  - 坐标：蓝图 localOffset_x/y 是经纬网格（1 格≈1.256637 m），z 单位=1.333333 m；
+ *    建造盒 pos/ext 是米，先换算再算，否则高纬/大蓝图会产生大量假碰撞；
  *  - 静态建筑：原型 buildColliders 的 15 轴 SAT，8 m 空间哈希宽相位；
  *  - 带节点：半径 0.23 m 球心抬高 0.2 m；两侧都有带邻居时再检查缩短胶囊；
  *  - 带 vs 建筑：节点球与缩短胶囊同时侵入建筑盒才报冲突；带与建筑 3 跳内连接、
@@ -14,6 +16,7 @@
  */
 
 import {ANALYSIS_WARNING} from '../rules.js';
+import {blueprintPointToMeters, blueprintPointToMetersArray} from '../coordinates.js';
 import {getDefaultColliderCatalog} from './catalog.js';
 import {colliderToLocalBox, poseToLocal, rotateYaw, unityToBlueprint, LOCAL_UP} from './frame.js';
 import {
@@ -74,6 +77,7 @@ export function analyzeCollision(graph, options = {}) {
         mode,
         catalogVersion: catalog.version,
         buildId: catalog.buildId,
+        coordinateSource: 'blueprint-grid-1.256637m-height-1.333333m',
         checked: {
             staticBuildings: staticObjects.buildings,
             staticBoxes: staticObjects.boxes.length,
@@ -87,6 +91,7 @@ export function analyzeCollision(graph, options = {}) {
         notes: mode === 'native'
             ? [
                 'native 模式：对照 BuildTool_BlueprintPaste.CheckBuildConditions',
+                '坐标：蓝图 x/y 经纬网格×1.256637 m，z×1.333333 m；建造盒 pos/ext 为米',
                 '带：0.23m 节点球（抬高0.2m）对建筑建造盒；同一蓝图内带与带不互撞',
                 '建筑：buildColliders OBB；分拣器：只与分拣器互撞（动态拉伸盒）',
                 '未覆盖：Unity Physics 其它层、地形、既有世界实体、覆盖替换、科技限制',
@@ -206,7 +211,7 @@ function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
             }
             if (isLinkedBeltBuilding(belt, entry.owner, graph)) continue;
             if (entry.building.itemId === 2313 &&
-                sprayerAllowsBelt(entry.building, [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z], belt, graph, catalog)) {
+                sprayerAllowsBelt(entry.building, blueprintPointToMetersArray(belt.localOffset), belt, graph, catalog)) {
                 continue;
             }
             const key = `${belt.index}|${entry.owner}`;
@@ -226,7 +231,7 @@ function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
 }
 
 function beltProbe(belt, graph) {
-    const point = [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z];
+    const point = blueprintPointToMetersArray(belt.localOffset);
     const up = LOCAL_UP;
     const center = [
         point[0] + up[0] * 0.2,
@@ -239,8 +244,8 @@ function beltProbe(belt, graph) {
     let first = center;
     let second = center;
     if (through) {
-        const pPrev = [prev.localOffset.x, prev.localOffset.y, prev.localOffset.z];
-        const pNext = [next.localOffset.x, next.localOffset.y, next.localOffset.z];
+        const pPrev = blueprintPointToMetersArray(prev.localOffset);
+        const pNext = blueprintPointToMetersArray(next.localOffset);
         const a = [
             point[0] + (pPrev[0] - point[0]) * 0.65,
             point[1] + (pPrev[1] - point[1]) * 0.65,
@@ -332,7 +337,8 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
     let direction = null;
     if (terminal) {
         const other = prev || next;
-        direction = normalize([other.localOffset.x - point[0], other.localOffset.y - point[1], other.localOffset.z - point[2]]);
+        const otherPoint = blueprintPointToMetersArray(other.localOffset);
+        direction = normalize([otherPoint[0] - point[0], otherPoint[1] - point[1], otherPoint[2] - point[2]]);
     }
 
     for (let i = 0; i < geometry.addonAreaColPoses.length; i += 1) {
@@ -370,15 +376,16 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
 function checkBeltCrossings(graph, conservative, mode) {
     const spans = [];
     for (const belt of [...graph.belts.values()].sort((a, b) => a.index - b.index)) {
-        const point = [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z];
+        const point = blueprintPointToMetersArray(belt.localOffset);
         const up = LOCAL_UP;
         const first = [point[0] + up[0] * 0.2, point[1] + up[1] * 0.2, point[2] + up[2] * 0.2];
         const next = belt.nextBeltIndex !== null ? graph.belts.get(belt.nextBeltIndex) : null;
-        const second = next
+        const nextPoint = next ? blueprintPointToMetersArray(next.localOffset) : null;
+        const second = nextPoint
             ? [
-                next.localOffset.x + up[0] * 0.2,
-                next.localOffset.y + up[1] * 0.2,
-                next.localOffset.z + up[2] * 0.2,
+                nextPoint[0] + up[0] * 0.2,
+                nextPoint[1] + up[1] * 0.2,
+                nextPoint[2] + up[2] * 0.2,
             ]
             : first;
         spans.push({indices: [belt.index, next ? next.index : belt.index], ends: [first, second]});
@@ -426,8 +433,8 @@ function checkBeltCrossings(graph, conservative, mode) {
 function checkInserterGeometry(graph, conflicts) {
     for (const inserter of [...graph.inserters.values()].sort((a, b) => a.index - b.index)) {
         if (inserter.invalid) continue;
-        const p1 = inserter.record.localOffset;
-        const p2 = inserter.record.localOffset2;
+        const p1 = blueprintPointToMeters(inserter.record.localOffset);
+        const p2 = blueprintPointToMeters(inserter.record.localOffset2);
         const length = Math.sqrt(
             (p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2 + (p1.z - p2.z) ** 2,
         );
@@ -503,8 +510,8 @@ function checkInserterPairs(graph, catalog, conflicts) {
 }
 
 function inserterDynamicBox(inserter, base) {
-    const p1 = inserter.record.localOffset;
-    const p2 = inserter.record.localOffset2;
+    const p1 = blueprintPointToMeters(inserter.record.localOffset);
+    const p2 = blueprintPointToMeters(inserter.record.localOffset2);
     const start = [p1.x, p1.y, p1.z];
     const end = [p2.x, p2.y, p2.z];
     const delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];

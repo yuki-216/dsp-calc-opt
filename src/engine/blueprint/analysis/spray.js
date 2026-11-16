@@ -13,6 +13,7 @@ import {
 } from './rules.js';
 import {getDefaultColliderCatalog} from './collision/catalog.js';
 import {poseToLocal} from './collision/frame.js';
+import {blueprintPointToMetersArray} from './coordinates.js';
 
 /** 喷涂机/集装机与带格的贴合容差（米）：游戏记录里约 0.001 m */
 const ATTACH_EPSILON = 0.02;
@@ -174,7 +175,7 @@ function nativeSprayerBelts(sprayer, graph, catalog) {
         let best = null;
         let bestCenter = Infinity;
         for (const belt of belts) {
-            const point = [belt.localOffset.x, belt.localOffset.y, belt.localOffset.z];
+            const point = blueprintPointToMetersArray(belt.localOffset);
             const centerDistance = (point[0] - logical[0]) ** 2 + (point[1] - logical[1]) ** 2 +
                 (point[2] - logical[2]) ** 2;
             if (centerDistance >= 1 || centerDistance >= bestCenter) continue;

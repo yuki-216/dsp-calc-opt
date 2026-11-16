@@ -280,6 +280,12 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                                     {bottlenecks.map((entry) => (
                                         <span key={`${entry.type}-${entry.index}`} className="me-3">
                                             {entry.type} #{entry.index} {Math.round(entry.utilization * 100)}%
+                                            {entry.overflow > 0 && (
+                                                <span className="text-warning">
+                                                    （上游需求 {Math.round(entry.demandUtilization * 100)}%，
+                                                    超 {Math.round(entry.overflow)}/min）
+                                                </span>
+                                            )}
                                         </span>
                                     ))}
                                 </div>

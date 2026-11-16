@@ -15,6 +15,7 @@
  */
 
 import {ANALYSIS_WARNING} from './rules.js';
+import {blueprintPointToMeters} from './coordinates.js';
 
 const MERGE_CELL_SIZE = 0.200001234567891;
 const MERGE_DISTANCE_SQUARED = 0.25;
@@ -41,7 +42,7 @@ function bucketKey(point, pass, areaIndex) {
 
 /** 带节点平滑位置（原生 float32 运算近似） */
 function beltMergePoint(belt, graph) {
-    const position = belt.record.localOffset;
+    const position = blueprintPointToMeters(belt.record.localOffset);
     const input = belt.upstreamBelts.length > 0 ? graph.belts.get(belt.upstreamBelts[0]) : null;
     const output = belt.nextBeltIndex !== null ? graph.belts.get(belt.nextBeltIndex) : null;
     if (!input || !output) return position;
@@ -49,17 +50,19 @@ function beltMergePoint(belt, graph) {
         Math.fround(0.7) * Math.fround(center) +
         Math.fround(0.15) * Math.fround(Math.fround(left) + Math.fround(right)),
     );
+    const inputPoint = blueprintPointToMeters(input.record.localOffset);
+    const outputPoint = blueprintPointToMeters(output.record.localOffset);
     return {
-        x: smooth(position.x, input.record.localOffset.x, output.record.localOffset.x),
-        y: smooth(position.y, input.record.localOffset.y, output.record.localOffset.y),
-        z: smooth(position.z, input.record.localOffset.z, output.record.localOffset.z),
+        x: smooth(position.x, inputPoint.x, outputPoint.x),
+        y: smooth(position.y, inputPoint.y, outputPoint.y),
+        z: smooth(position.z, inputPoint.z, outputPoint.z),
     };
 }
 
 /** 分拣器节点位置：lpos*(71/81) + lpos2*1.4234567 */
 function inserterMergePoint(record) {
-    const a = record.localOffset;
-    const b = record.localOffset2;
+    const a = blueprintPointToMeters(record.localOffset);
+    const b = blueprintPointToMeters(record.localOffset2);
     return {
         x: a.x * (71 / 81) + b.x * 1.4234567,
         y: a.y * (71 / 81) + b.y * 1.4234567,
@@ -94,7 +97,7 @@ export function findDenseMergeCandidates(graph) {
         } else if (graph.inserters.has(record.index)) {
             point = inserterMergePoint(record);
         } else {
-            point = record.localOffset;
+            point = blueprintPointToMeters(record.localOffset);
         }
         // PrefabDesc 等价键：优先 modelIndex（prefab），缺失时退回 itemId
         const descKey = record.modelIndex > 0 ? `m${record.modelIndex}` : `i${record.itemId}`;

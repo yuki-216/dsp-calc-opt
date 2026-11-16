@@ -878,7 +878,7 @@ function runPass(order, runs, events, effects, graph) {
                     itemId: run.itemId,
                     flow,
                     capacity,
-                    reason: '并带超容量',
+                    reason: '上游需求超过带容量',
                 });
                 flow = capacity;
             }
@@ -1262,12 +1262,12 @@ function computeMachineRate(machine, effect, received, inserted) {
 }
 
 function collectBottlenecks(pass, runs) {
-    const bottlenecks = [];
+    const beltEntries = new Map();
     runs.forEach((run, runId) => {
         let best = null;
         pass.cellLoads[runId].forEach((cell, cellIndex) => {
             if (!(cell.capacity > 0) || cell.load <= 0) return;
-            const utilization = cell.load / cell.capacity;
+            const utilization = Math.min(1, cell.load / cell.capacity);
             if (!best || utilization > best.utilization) {
                 best = {
                     type: 'belt',
@@ -1279,22 +1279,32 @@ function collectBottlenecks(pass, runs) {
                 };
             }
         });
-        if (best && best.utilization >= UTILIZATION_REPORT_THRESHOLD) bottlenecks.push(best);
-    });
-    for (const capped of pass.beltCapped) {
-        const utilization = capped.capacity > 0 ? capped.flow / capped.capacity : 1;
-        if (utilization > 1 + 1e-9) {
-            bottlenecks.push({
-                type: 'belt',
-                index: capped.beltIndex,
-                itemId: capped.itemId,
-                flow: capped.flow,
-                capacity: capped.capacity,
-                utilization,
-                reason: capped.reason,
-            });
+        if (best && best.utilization >= UTILIZATION_REPORT_THRESHOLD) {
+            beltEntries.set(best.index, best);
         }
+    });
+    // 原生/游戏里实际运走的是容量；上游需求超过容量时单独记录 demandFlow，
+    // 不要把 utilization 写成 >100%，否则 UI 会误读为“带负载 195%”。
+    for (const capped of pass.beltCapped) {
+        if (!(capped.capacity > 0) || capped.flow <= capped.capacity + 1e-9) continue;
+        const existing = beltEntries.get(capped.beltIndex);
+        const entry = existing || {
+            type: 'belt',
+            index: capped.beltIndex,
+            itemId: capped.itemId,
+            flow: capped.capacity,
+            capacity: capped.capacity,
+            utilization: 1,
+        };
+        entry.flow = Math.min(entry.flow, capped.capacity);
+        entry.utilization = entry.capacity > 0 ? Math.min(1, entry.flow / entry.capacity) : 1;
+        entry.requestedFlow = capped.flow;
+        entry.demandUtilization = capped.flow / capped.capacity;
+        entry.overflow = capped.flow - capped.capacity;
+        entry.reason = `${capped.reason}（实际被钳到运力）`;
+        beltEntries.set(capped.beltIndex, entry);
     }
+    const bottlenecks = [...beltEntries.values()];
     pass.sorterLimited.forEach((value, index) => {
         if (value.capacity > 0 && value.flow / value.capacity >= UTILIZATION_REPORT_THRESHOLD) {
             bottlenecks.push({
@@ -1303,13 +1313,20 @@ function collectBottlenecks(pass, runs) {
                 itemId: 0,
                 flow: value.flow,
                 capacity: value.capacity,
-                utilization: value.flow / value.capacity,
+                utilization: Math.min(1, value.flow / value.capacity),
             });
         }
     });
     return bottlenecks
-        .sort((a, b) => b.utilization - a.utilization)
+        .sort(compareBottlenecks)
         .slice(0, BOTTLENECK_LIMIT);
+}
+
+/** 超载带按“需求利用率”优先，其余按实际利用率。 */
+function compareBottlenecks(a, b) {
+    const av = a.demandUtilization ?? a.utilization;
+    const bv = b.demandUtilization ?? b.utilization;
+    return bv - av;
 }
 
 /**
@@ -1340,7 +1357,7 @@ function mergePortBottlenecks(bottlenecks, events) {
             }
         }
     }
-    bottlenecks.sort((a, b) => b.utilization - a.utilization);
+    bottlenecks.sort(compareBottlenecks);
     return bottlenecks.slice(0, BOTTLENECK_LIMIT);
 }
 
@@ -1358,6 +1375,6 @@ function addMachineFlowBottlenecks(flow, graph, effects) {
             utilization: machine.rate,
         });
     }
-    flow.bottlenecks.sort((a, b) => b.utilization - a.utilization);
+    flow.bottlenecks.sort(compareBottlenecks);
     flow.bottlenecks.splice(BOTTLENECK_LIMIT);
 }

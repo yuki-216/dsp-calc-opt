@@ -8,8 +8,11 @@
  *
  * 该映射保持盒体形状；Unity 局部系与蓝图局部系手性不同，但建造盒关于中心对称，
  * 反射一个轴不改变点集，因此 SAT/距离计算仍成立。
- * 不直接复用预览 surface-mapping 的球面姿态：这里只在区域切平面内做离线几何近似。
+ * 蓝图 localOffset 是网格坐标（1 格≈1.256637 m，z 单位=1.333333 m），
+ * 建造盒 pos/ext 是米；这里统一先把建筑原点换算成米，再做区域切平面近似。
  */
+
+import {blueprintPointToMeters} from '../coordinates.js';
 
 const DEG2RAD = Math.PI / 180;
 
@@ -86,7 +89,7 @@ export function colliderToLocalBox(building, collider) {
     if (!Number.isFinite(qNorm) || Math.abs(qNorm - 1) > 1e-4) return null;
 
     const yaw = Number(building.yaw) || 0;
-    const origin = building.localOffset || {x: 0, y: 0, z: 0};
+    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0});
     const localPosition = rotateYaw(unityToBlueprint(pos), yaw);
     const center = [
         origin.x + localPosition[0],
@@ -119,7 +122,7 @@ export function colliderToLocalBox(building, collider) {
  */
 export function poseToLocal(building, pose) {
     const yaw = Number(building.yaw) || 0;
-    const origin = building.localOffset || {x: 0, y: 0, z: 0};
+    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0});
     const offset = rotateYaw(unityToBlueprint([pose.position[0], pose.position[1], pose.position[2]]), yaw);
     const center = [origin.x + offset[0], origin.y + offset[1], origin.z + offset[2]];
     const axes = [

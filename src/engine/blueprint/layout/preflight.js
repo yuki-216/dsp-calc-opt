@@ -12,6 +12,7 @@
  */
 
 import {createAnalysisContext} from '../analysis/analyze.js';
+import {blueprintPointToMeters} from '../analysis/coordinates.js';
 import {buildAnalysisGraph} from '../analysis/graph.js';
 import {findDenseMergeCandidates} from '../analysis/dense-candidates.js';
 import {analyzeCollision} from '../analysis/collision/analyze-collision.js';
@@ -121,9 +122,11 @@ function checkBeltSpans(graph) {
         if (outIndex < 0) continue;
         const out = byIndex.get(outIndex);
         if (!out) continue;
-        const dx = out.localOffset.x - belt.localOffset.x;
-        const dy = out.localOffset.y - belt.localOffset.y;
-        const dz = out.localOffset.z - belt.localOffset.z;
+        const a = blueprintPointToMeters(belt.localOffset);
+        const b = blueprintPointToMeters(out.localOffset);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
         const distanceSquared = dx * dx + dy * dy + dz * dz;
         if (out.itemId >= 2001 && out.itemId <= 2003) {
             if (distanceSquared > 5.3 + 1e-6) {
@@ -169,8 +172,8 @@ function checkInserterSlots(graph, catalog) {
             const slot = model?.geometry?.slotPoses?.[check.slot];
             if (!slot) continue;
             const pose = poseToLocal(target, slot);
-            const p1 = inserter.record.localOffset;
-            const p2 = inserter.record.localOffset2;
+            const p1 = blueprintPointToMeters(inserter.record.localOffset);
+            const p2 = blueprintPointToMeters(inserter.record.localOffset2);
             const d1 = Math.hypot(p1.x - pose.center[0], p1.y - pose.center[1], p1.z - pose.center[2]);
             const d2 = Math.hypot(p2.x - pose.center[0], p2.y - pose.center[1], p2.z - pose.center[2]);
             const endpoint = d1 <= d2 ? p1 : p2;

@@ -113,6 +113,25 @@ test('分拣器跨度超出范围 → 冲突', () => {
     assert.ok(result.conflicts.some((entry) => entry.rule === 'inserter-span-length'));
 });
 
+test('1.5 格外的电塔不误报：网格→米后实际不重叠', () => {
+    // 1.5 格≈1.885 m；熔炉半宽 1.45 + 电塔半宽 0.3 = 1.75 m
+    const result = analyzeCollision(graphOf([
+        machine(1, {itemId: 2302, recipeId: IRON_RECIPE, x: 10, y: 10}),
+        powerPole(2, {x: 11.5, y: 10}),
+    ]), {catalog});
+    assert.equal(result.ok, true);
+    assert.equal(result.conflicts.length, 0);
+});
+
+test('1.3 格外的电塔仍判相交：换算后确实重叠', () => {
+    const result = analyzeCollision(graphOf([
+        machine(1, {itemId: 2302, recipeId: IRON_RECIPE, x: 10, y: 10}),
+        powerPole(2, {x: 11.3, y: 10}),
+    ]), {catalog});
+    assert.equal(result.ok, false);
+    assert.ok(result.conflicts.some((entry) => entry.type === 'static'));
+});
+
 test('电塔自身参与静态碰撞', () => {
     const result = analyzeCollision(graphOf([
         powerPole(1, {x: 5, y: 5}),

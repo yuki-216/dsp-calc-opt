@@ -70,6 +70,28 @@ UIBeltWindow.cs               带的物品/信号图标 UI
 
 **含义**：连接是蓝图记录声明的，不是按坐标自动生成的；只有分拣器缺端点时才自动匹配。带记录只有 `outputObj` 权威，`inputObj` 很多是 -1。
 
+
+### 3.1 蓝图坐标不是米（本次修正）
+
+蓝图记录的 `localOffset_x/y` 是**经纬网格数**，`localOffset_z` 是高度单位，均不是米：
+
+- `BlueprintUtils.cs:1106-1111` 写入：
+  `localOffset_x = (longitudeRad - areaAnchor.x) / longitudeRadPerGrid`，
+  `localOffset_y = (latitudeRad - areaAnchor.y) / latitudeRadPerGrid`，
+  `localOffset_z = (|pos| - realRadius - 0.2) / 1.3333333`。
+- 粘贴时 `BlueprintUtils.cs:1966`：
+  `lpos = dir * (localOffset_z * 1.3333333 + 0.2 + realRadius)`，
+  `dir = GetDir(anchorLng + x*longitudeRadPerGrid, anchorLat + y*latitudeRadPerGrid)`。
+- `latitudeRadPerGrid = 2π/(segment*5)`，`segment = (int)(planet.radius/4 + 0.1)*4`
+  （`PlanetAuxData.cs:30`）；Vanilla `radius=200`，因此一格物理边长
+  `200*2π/(200*5) = 2π/5 = 1.256637 m`。高纬 `longitudeSegmentCount` 随 `cos(lat)` 下降，
+  经度角格变大，但乘 `cos(lat)` 后东西向物理格距仍约 1.256637 m。
+- 建造盒 `buildColliders.pos/ext` 是**米**。把网格坐标直接当米用，会让 1 格只算 1 m，
+  高纬/大蓝图里建筑被摆得比实际近约 20%，这正是本次样本 3561 条假静态碰撞的来源。
+
+**结论**：碰撞/带节点/分拣器动态盒必须先把 `(x,y,z)` 换算成
+`(x*1.256637, y*1.256637, z*1.333333)`；蓝图不保存绝对粘贴经纬度，分析只能做区域切平面近似。
+
 ---
 
 ## 4. 重叠节点预处理 `ArrangeOverlapBP`
@@ -85,6 +107,9 @@ UIBeltWindow.cs               带的物品/信号图标 UI
   `p = 0.7*lpos + 0.15*(input.lpos + output.lpos)`（仅当 input/output 都存在）。
 - 分拣器：`p = lpos*(71/81) + lpos2*1.4234567`（`:897`）。
 - 其他建筑：`p = lpos`。
+
+这里的 `lpos` 已是行星世界坐标（米），所以桶步长 0.2 m、带平滑距离 0.5 m 都是物理米。
+分析器必须先按 3.1 换算本地网格坐标，不能直接用 `localOffset`。
 
 ### 4.3 合并规则
 
@@ -141,6 +166,8 @@ UIBeltWindow.cs               带的物品/信号图标 UI
 ### 5.4 建造盒与碰撞
 
 `desc.hasBuildCollider` 为真时，对 `desc.buildColliders` 逐个检查。
+所有 `colliderData.pos/ext`、`lpos`、`lpos2` 都是**米**；蓝图解码后的 `localOffset` 是网格数，
+必须先按 3.1 换算（`coordinates.js`）。
 
 **分拣器动态盒**（`:2140` 附近）：
 
@@ -235,7 +262,14 @@ q = quaternion * q;
 - `OnNodeAdded`：电塔节点位置归一化到球面，覆盖/连接用平方距离比较：
   - 消费者到节点距离² ≤ `coverRadius²`；
   - 节点间距离² ≤ max(`connectDistance²`) 连边，并查集/网络。
-- 因此本项目用建筑 `localOffset` 作为接电点，对普通建筑是准确的；堆叠建筑会偏低。`power.js` 的 `positionSource: building-origin` 已在报告标注。
+- 关键：`OnNodeAdded` / `OnConsumerAdded` 先按各自 `alt` 把位置归一化到同一球面：
+  `node = pos / (alt/(R+0.2))`、`plug = plugPos / (plugAlt/(R+0.2))`，
+  然后才比较 `coverRadius²` / `connectDistance²`。因此**建筑高度 z 不参与覆盖/连接距离**。
+- 归一化后的点是半径 `R+0.2` 的球面点，原生比较的是三维**弦长**；不是网格数，也不是简单平面弧长。
+- 蓝图 `localOffset_x/y` 是经纬网格（一格≈1.256637 m），不能直接当米；`power.js` 现在按
+  `x/y×1.256637` 折算、忽略 z，并把切平面距离换成球面弦长（`coordinates.js`）。
+- 能恢复的只有相对网格；蓝图不保存绝对粘贴经纬度，所以这是区域切平面近似。绝对纬度高时，
+  网格物理边长仍约 1.256637 m，但蓝图整体在球面上的朝向/曲率无法完全恢复。
 
 ---
 
@@ -312,9 +346,11 @@ q = quaternion * q;
 - `collision/analyze-collision.js`：
   - 默认 `native`：带 0.23 m 球（抬高 0.2 m）对建筑盒；同蓝图带带距离只提示、按 `dotsCursor` 未验证；
     分拣器只与分拣器动态盒互撞；
+  - 坐标先按网格×1.256637 m、z×1.333333 m 换算；样本中 3561 条假碰撞修正后为 0；
   - 保留 `source-conservative`：节点球+胶囊、0.46 m 带段规则，仅作源项目近似对照；
   - 建筑 OBB/8 m 空间哈希/SAT 与原生 OverlapBox 的数值语义对齐（相切不算交叠）。
-- `power.js`：2201 覆盖 10.5/连接 22.5；接电点用建筑原点（普通建筑正确，堆叠建筑未覆盖）。
+- `power.js`：2201 覆盖 10.5/连接 22.5；位置按网格 1.256637 m 折算，原生归一化使高度不参与，
+  再按球面弦长比较；接电点用建筑原点（堆叠建筑顶层水平位置与底层相同，近似成立）。
 - `spray.js`：已按原生 addon 0/1 几何匹配货物带与高处供料带；无供料带仍判无效。
 - 分拣器槽位修正/自动匹配、集装机 Pile/Split 方向、堆叠建筑接电点尚未实现，报告已标注未验证。
 

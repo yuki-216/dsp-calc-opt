@@ -109,8 +109,9 @@ test('原生贴带：addon0=货物带，addon1=高处供料带', () => {
         belt(1, {x: 10, y: 10, z: 0, output: 2, yaw: 0}),
         belt(2, {x: 10, y: 11, z: 0, yaw: 0}),
         // 供料带：Unity addon1 逻辑中心 (0,1.3333,-1.25) → 蓝图 (10, 8.75, 1.3333)，方向东西
-        belt(3, {x: 10, y: 8.75, z: 1.3333, output: 4, yaw: 90, parameters: [1142, 0]}),
-        belt(4, {x: 11, y: 8.75, z: 1.3333, yaw: 90}),
+        // 网格坐标：addon1 的 1.25 m 偏移≈1 格，1.3333 m 高度≈1 个 z 单位
+        belt(3, {x: 10, y: 9, z: 1, output: 4, yaw: 90, parameters: [1142, 0]}),
+        belt(4, {x: 11, y: 9, z: 1, yaw: 90}),
         sprayer(5, {x: 10, y: 10, z: 0}),
     ]);
     assert.equal(graph.sprayers.get(5).cargoBelt, 1);
