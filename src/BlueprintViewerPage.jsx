@@ -42,6 +42,7 @@ export default function BlueprintViewerPage({needs_list}) {
     const [showBeltIcons, set_showBeltIcons] = useState(true);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
+    const [editing_input, set_editing_input] = useState(false);
 
     const [doc, set_doc] = useState(null);
     const [renderStats, set_renderStats] = useState(null);
@@ -101,7 +102,8 @@ export default function BlueprintViewerPage({needs_list}) {
         }
         try {
             const decoded = decodeBlueprint(trimmed, true);
-            set_input(trimmed.length > 400 ? `${trimmed.slice(0, 400)}…` : trimmed);
+            set_input(trimmed);
+            set_editing_input(false);
             set_doc({...decoded, rawText: trimmed});
             set_error(null);
         } catch (err) {
@@ -168,15 +170,34 @@ export default function BlueprintViewerPage({needs_list}) {
             </div>
             <BlueprintGeneratorPanel needs_list={needs_list} onGenerated={handle_generated}/>
             <BlueprintAnalysisPanel blueprint={doc?.rawText} onApplied={handle_generated} onReport={set_analysis_report}/>
-            <div className="d-flex gap-2 mb-2 align-items-start">
-                <textarea
-                    className="form-control form-control-sm font-monospace"
-                    style={{minHeight: 64, resize: 'vertical', fontSize: 11}}
-                    placeholder="粘贴 BLUEPRINT:... 蓝图串"
-                    value={input}
-                    onChange={(e) => set_input(e.target.value)}
-                />
-                <div className="d-flex flex-column gap-1">
+            <div className="d-flex gap-2 mb-2 align-items-stretch" style={{position: 'relative'}}>
+                <div style={{position: 'relative', flex: 1, minWidth: 0, height: 44}}>
+                    <textarea
+                        className="form-control form-control-sm font-monospace"
+                        style={{
+                            width: '100%',
+                            height: editing_input ? 220 : 44,
+                            minHeight: editing_input ? 220 : 44,
+                            resize: editing_input ? 'vertical' : 'none',
+                            fontSize: 11,
+                            position: editing_input ? 'absolute' : 'relative',
+                            top: 0,
+                            left: 0,
+                            zIndex: editing_input ? 20 : 'auto',
+                            boxShadow: editing_input ? '0 8px 24px rgba(0,0,0,0.35)' : 'none',
+                        }}
+                        placeholder="粘贴 BLUEPRINT:... 蓝图串（点击展开完整文本）"
+                        title={editing_input ? '失焦收起' : '点击展开完整蓝图串'}
+                        value={editing_input ? input : (input.length > 400 ? `${input.slice(0, 400)}…` : input)}
+                        onFocus={() => set_editing_input(true)}
+                        onBlur={() => set_editing_input(false)}
+                        onChange={(e) => {
+                            set_input(e.target.value);
+                            set_editing_input(true);
+                        }}
+                    />
+                </div>
+                <div className="d-flex gap-1" style={{flex: '0 0 auto'}}>
                     <button
                         type="button"
                         className="btn btn-sm btn-primary text-nowrap"
