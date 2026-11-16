@@ -41,8 +41,8 @@ function bucketKey(point, pass, areaIndex) {
 }
 
 /** 带节点平滑位置（原生 float32 运算近似） */
-function beltMergePoint(belt, graph) {
-    const position = blueprintPointToMeters(belt.record.localOffset);
+function beltMergePoint(belt, graph, ew = {}) {
+    const position = blueprintPointToMeters(belt.record.localOffset, ew);
     const input = belt.upstreamBelts.length > 0 ? graph.belts.get(belt.upstreamBelts[0]) : null;
     const output = belt.nextBeltIndex !== null ? graph.belts.get(belt.nextBeltIndex) : null;
     if (!input || !output) return position;
@@ -50,8 +50,8 @@ function beltMergePoint(belt, graph) {
         Math.fround(0.7) * Math.fround(center) +
         Math.fround(0.15) * Math.fround(Math.fround(left) + Math.fround(right)),
     );
-    const inputPoint = blueprintPointToMeters(input.record.localOffset);
-    const outputPoint = blueprintPointToMeters(output.record.localOffset);
+    const inputPoint = blueprintPointToMeters(input.record.localOffset, ew);
+    const outputPoint = blueprintPointToMeters(output.record.localOffset, ew);
     return {
         x: smooth(position.x, inputPoint.x, outputPoint.x),
         y: smooth(position.y, inputPoint.y, outputPoint.y),
@@ -60,9 +60,9 @@ function beltMergePoint(belt, graph) {
 }
 
 /** 分拣器节点位置：lpos*(71/81) + lpos2*1.4234567 */
-function inserterMergePoint(record) {
-    const a = blueprintPointToMeters(record.localOffset);
-    const b = blueprintPointToMeters(record.localOffset2);
+function inserterMergePoint(record, ew = {}) {
+    const a = blueprintPointToMeters(record.localOffset, ew);
+    const b = blueprintPointToMeters(record.localOffset2, ew);
     return {
         x: a.x * (71 / 81) + b.x * 1.4234567,
         y: a.y * (71 / 81) + b.y * 1.4234567,
@@ -74,7 +74,11 @@ function inserterMergePoint(record) {
  * @param {Object} graph
  * @returns {{candidates: Array, unverifiedBelts: Array}}
  */
-export function findDenseMergeCandidates(graph) {
+export function findDenseMergeCandidates(graph, options = {}) {
+    // 东西向格距覆盖（按粘贴基准纬度）；缺省固定 1.256637 m 口径
+    const ew = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+        ? {eastWestMeters: options.eastWestMeters}
+        : {};
     const candidates = [];
     const unverifiedBelts = [];
     const buckets = [new Map(), new Map()];
@@ -86,7 +90,7 @@ export function findDenseMergeCandidates(graph) {
         let isBelt = false;
         if (belt) {
             isBelt = true;
-            point = beltMergePoint(belt, graph);
+            point = beltMergePoint(belt, graph, ew);
             if (record.modelIndex !== record.itemId - 1966) {
                 unverifiedBelts.push({
                     index: record.index,
@@ -95,9 +99,9 @@ export function findDenseMergeCandidates(graph) {
                 });
             }
         } else if (graph.inserters.has(record.index)) {
-            point = inserterMergePoint(record);
+            point = inserterMergePoint(record, ew);
         } else {
-            point = blueprintPointToMeters(record.localOffset);
+            point = blueprintPointToMeters(record.localOffset, ew);
         }
         // PrefabDesc 等价键：优先 modelIndex（prefab），缺失时退回 itemId
         const descKey = record.modelIndex > 0 ? `m${record.modelIndex}` : `i${record.itemId}`;
@@ -126,7 +130,7 @@ export function findDenseMergeCandidates(graph) {
                 const previousBelt = graph.belts.get(previous.index);
                 if (!previousBelt) continue;
                 const a = point;
-                const c = beltMergePoint(previousBelt, graph);
+                const c = beltMergePoint(previousBelt, graph, ew);
                 const distanceSquared = (a.x - c.x) ** 2 + (a.y - c.y) ** 2 + (a.z - c.z) ** 2;
                 if (distanceSquared < MERGE_DISTANCE_SQUARED) {
                     candidates.push({

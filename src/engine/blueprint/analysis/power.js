@@ -64,11 +64,26 @@ export function analyzePower(graph, options = {}) {
 
     // v1：单 Area 用该 areaSegments 纬带的“最宽/最窄”东西格距做两个口径，
     // 不要求用户输入粘贴基准。宽格距只覆盖不了的给提示；窄格距仍覆盖不了的给警告。
+    // 指定 options.eastWestMeters（生成器“按推荐基准生成”）时改用单一口径：
+    // 按该基准纬度的东西格距直接判定，不再做宽/窄双口径。
     const areas = graph.areas || [];
     let placement;
     let eastWestMetersWide = BLUEPRINT_GRID_METERS;
     let eastWestMetersNarrow = BLUEPRINT_GRID_METERS;
-    if (areas.length === 1) {
+    const anchorEastWest = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+        ? options.eastWestMeters
+        : null;
+    if (anchorEastWest) {
+        eastWestMetersWide = anchorEastWest;
+        eastWestMetersNarrow = anchorEastWest;
+        placement = {
+            mode: 'anchor-east-west',
+            eastWestMetersWide,
+            eastWestMetersNarrow,
+            northSouthMeters: BLUEPRINT_GRID_METERS,
+            warnings: [],
+        };
+    } else if (areas.length === 1) {
         const area = areas[0];
         const band = widestBandForSegments(area.areaSegments);
         if (band) {
@@ -195,10 +210,13 @@ export function analyzePower(graph, options = {}) {
         networksNarrow: narrow.networks,
         positionSource: placement.mode,
         placement,
-        assumption: placement.mode === 'single-area-wide-narrow'
-            ? `按单 Area 宽/窄格距双口径：东西宽 ${eastWestMetersWide.toFixed(3)} m、窄 ${eastWestMetersNarrow.toFixed(3)} m；` +
+        assumption: placement.mode === 'anchor-east-west'
+            ? `按推荐基准纬度的东西格距 ${eastWestMetersWide.toFixed(3)} m 单口径（生成器按基准生成）；` +
                 `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
-            : `按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度归一化忽略`,
+            : placement.mode === 'single-area-wide-narrow'
+                ? `按单 Area 宽/窄格距双口径：东西宽 ${eastWestMetersWide.toFixed(3)} m、窄 ${eastWestMetersNarrow.toFixed(3)} m；` +
+                    `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
+                : `按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度归一化忽略`,
         gridMeters: BLUEPRINT_GRID_METERS,
         surfaceRadius: POWER_SURFACE_RADIUS,
         consumption,

@@ -28,13 +28,18 @@ export const POWER_SURFACE_RADIUS = 200.2;
 /**
  * 蓝图局部点 → 物理米。
  * @param {{x?: number, y?: number, z?: number}} point
- * @param {{includeHeight?: boolean}} [options] false 时 z 置 0（电力覆盖用）
+ * @param {{includeHeight?: boolean, eastWestMeters?: number}} [options]
+ *   eastWestMeters：东西向格距覆盖（按粘贴基准纬度的 cos(lat) 格距）；
+ *   缺省固定 1.256637 m（南北向始终固定）。
  * @returns {{x: number, y: number, z: number}}
  */
 export function blueprintPointToMeters(point, options = {}) {
     const includeHeight = options.includeHeight !== false;
+    const eastWest = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+        ? options.eastWestMeters
+        : BLUEPRINT_GRID_METERS;
     return {
-        x: (Number(point?.x) || 0) * BLUEPRINT_GRID_METERS,
+        x: (Number(point?.x) || 0) * eastWest,
         y: (Number(point?.y) || 0) * BLUEPRINT_GRID_METERS,
         z: includeHeight ? (Number(point?.z) || 0) * BLUEPRINT_HEIGHT_METERS : 0,
     };
@@ -43,7 +48,7 @@ export function blueprintPointToMeters(point, options = {}) {
 /**
  * 蓝图局部点 → 物理米数组。
  * @param {{x?: number, y?: number, z?: number}} point
- * @param {{includeHeight?: boolean}} [options]
+ * @param {{includeHeight?: boolean, eastWestMeters?: number}} [options]
  * @returns {[number, number, number]}
  */
 export function blueprintPointToMetersArray(point, options = {}) {

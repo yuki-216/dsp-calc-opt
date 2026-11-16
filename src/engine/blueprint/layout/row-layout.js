@@ -33,6 +33,8 @@ import {
 } from './geometry.js';
 import {arrangeMachineLevels, allocateMachineUnits} from './machine-levels.js';
 import {selectDensityPlan} from './density/index.js';
+import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
+import {getDefaultColliderCatalog} from '../analysis/collision/catalog.js';
 
 export {arrangeMachineLevels, allocateMachineUnits};
 
@@ -95,7 +97,10 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     });
 
     // ---- 2. 行内几何规划（单排基础 → 尝试密度模块）----
+    const densityCatalog = getDefaultColliderCatalog();
     const rowPlans = [];
+    let pitchCompressedRows = 0;
+    let pitchMinSpacing = Number.POSITIVE_INFINITY;
     let cursorY = 0;
     for (const r of flow.rowOrder) {
         const row = rows[r];
@@ -155,8 +160,13 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             double: null,
         };
 
-        // 密度模块：满足双排条件就把行计划替换为上下两排；否则保持单排。
-        const densityPlan = selectDensityPlan(row, plan, {specs, actualUnits, density});
+        // 密度模块：满足双排条件就把行计划替换为上下两排；否则按模块开关压缩单排节距。
+        const densityPlan = selectDensityPlan(row, plan, {
+            specs, actualUnits, density,
+            catalog: densityCatalog,
+            getItemId: (r) => r.machineItemId,
+            getModelIndex: (r) => ITEM_MODEL_INDEX[r.machineItemId] ?? 0,
+        });
         if (densityPlan) {
             plan.double = densityPlan;
             plan.rowSpan = densityPlan.rowSpan;
@@ -166,6 +176,9 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             plan.yMax = densityPlan.yMax;
             plan.inLanes = densityPlan.inputs;
             plan.outLanes = densityPlan.outputs;
+        } else if (plan.pitchCompressed) {
+            pitchCompressedRows += 1;
+            pitchMinSpacing = Math.min(pitchMinSpacing, plan.spacing);
         }
         rowPlans[r] = plan;
         cursorY = plan.yMax + 2; // 行间 1 格空隙（最终电力布杆/走廊空间）
@@ -316,7 +329,11 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
         machines: 0, belts: 0, inserters: 0, poles: 0, links: 0,
         degraded: stubbedEdges.size, stubs: [],
         doubleRows: 0, singleRows: 0, pairedMachines: 0, inserterEscalations: 0,
+        pitchCompressedRows, pitchMinSpacing: Number.isFinite(pitchMinSpacing) ? pitchMinSpacing : null,
     };
+    // 任一行被小数节距压缩后，带道锚点出现分数坐标 → 全局改用分数车道生成器
+    // （整数布局保持原 polyCells 逐格路径，产物字节不变）。
+    const fractionalLanes = pitchCompressedRows > 0;
 
     /** 单臂自动突破提示：同一产线同一物料只提示一次。 */
     const noteInserterEscalation = (row, item, arm) => {
@@ -333,7 +350,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
 
     /** 轴对齐折线 → 逐格带链；每条路径起点写物品标记（分析器据此确定带物品） */
     function layBeltPath(points, level, stub, marker = null) {
-        const cells = polyCells(points);
+        const cells = fractionalLanes ? polyCellsFractional(points) : polyCells(points);
         pathInfo.set(beltPathSeq, {points, level, marker});
         const markerItemId = marker ? (itemIdByName.get(marker.item) || 0) : 0;
         cells.forEach((c, i) => {
@@ -370,6 +387,26 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     }
 
     const machineKeyOf = (r, side, i) => side ? `m:${r}:${side}:${i}` : `m:${r}:${i}`;
+
+    /**
+     * 单排行某条车道上、分拣器带端锚点（每台机器一个，分数 x）。
+     * px 与 5c 的 inserter 端点公式完全一致（mx - floor(along/2) + k）。
+     */
+    const laneArmAnchors = (plan, lane) => {
+        const xs = [];
+        for (let i = 0; i < plan.count; i += 1) {
+            xs.push(1 + i * plan.spacing - Math.floor(plan.size.along / 2) + lane.k);
+        }
+        return xs;
+    };
+
+    /** 把锚点 x 升序插进同一 y 的水平段（仅分数车道时调用） */
+    const horizontalWithAnchors = (x0, x1, y, anchors) => {
+        const xs = [...anchors, x0, x1]
+            .filter((x) => x >= Math.min(x0, x1) - 1e-9 && x <= Math.max(x0, x1) + 1e-9)
+            .sort((a, b) => a - b);
+        return xs.map((x) => ({x, y}));
+    };
 
     // 5a. 机器
     for (const r of rowOrderByY) {
@@ -441,21 +478,25 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                 }
                 const entry = westCol.get(laneKey(cr, 'in', lane.edgeIdx));
                 const trackY = -1 - trackIdxOf.get(laneKey(cr, 'in', lane.edgeIdx));
+                const producerRun = fractionalLanes
+                    ? horizontalWithAnchors(plan.outputStartX, exit, lane.y, laneArmAnchors(plan, lane))
+                    : [{x: plan.outputStartX, y: lane.y}, {x: exit, y: lane.y}];
+                const consumerRun = fractionalLanes
+                    ? horizontalWithAnchors(entry, cPlan.laneEnd, cLane.y, laneArmAnchors(cPlan, cLane))
+                    : [{x: entry, y: cLane.y}, {x: cPlan.laneEnd, y: cLane.y}];
                 layBeltPath([
-                    {x: plan.outputStartX, y: lane.y},
-                    {x: exit, y: lane.y},
+                    ...producerRun,
                     {x: exit, y: trackY},
                     {x: entry, y: trackY},
-                    {x: entry, y: cLane.y},
-                    {x: cPlan.laneEnd, y: cLane.y},
+                    ...consumerRun,
                 ], lane.level, null, {item: lane.item});
                 stats.links += 1;
             } else {
                 // leftover stub：道东行出块即止（带头 = 首格）
-                layBeltPath([
-                    {x: plan.outputStartX, y: lane.y},
-                    {x: exit, y: lane.y},
-                ], lane.level, {item: lane.item, rate: lane.rate, side: 'out'}, {item: lane.item});
+                const outRun = fractionalLanes
+                    ? horizontalWithAnchors(plan.outputStartX, exit, lane.y, laneArmAnchors(plan, lane))
+                    : [{x: plan.outputStartX, y: lane.y}, {x: exit, y: lane.y}];
+                layBeltPath(outRun, lane.level, {item: lane.item, rate: lane.rate, side: 'out'}, {item: lane.item});
                 stats.stubs.push({kind: 'out', item: lane.item, rate: lane.rate});
             }
         }
@@ -481,9 +522,12 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                         throw new Error(`内部双排 link 输入缺少走廊列：${row.mainItem}:${lane.item}`);
                     }
                     const trackY = -1 - trackIdx;
+                    const producerRun = fractionalLanes
+                        ? horizontalWithAnchors(producerPlan.outputStartX, exit, producerLane.y,
+                            laneArmAnchors(producerPlan, producerLane))
+                        : [{x: producerPlan.outputStartX, y: producerLane.y}, {x: exit, y: producerLane.y}];
                     layBeltPath([
-                        {x: producerPlan.outputStartX, y: producerLane.y},
-                        {x: exit, y: producerLane.y},
+                        ...producerRun,
                         {x: exit, y: trackY},
                         {x: feedCol, y: trackY},
                         {x: feedCol, y: lane.lowerY},
@@ -503,10 +547,10 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             if (lane.mode !== 'source') continue;
             const entry = westCol.get(laneKey(r, 'in', lane.edgeIdx));
             // source stub：带头 = 道西端第一格
-            layBeltPath([
-                {x: entry, y: lane.y},
-                {x: plan.laneEnd, y: lane.y},
-            ], lane.level, {item: lane.item, rate: lane.rate, side: 'in'}, {item: lane.item});
+            const inRun = fractionalLanes
+                ? [{x: entry, y: lane.y}, ...horizontalWithAnchors(entry, plan.laneEnd, lane.y, laneArmAnchors(plan, lane)).filter((p) => p.x > entry + 1e-9)]
+                : [{x: entry, y: lane.y}, {x: plan.laneEnd, y: lane.y}];
+            layBeltPath(inRun, lane.level, {item: lane.item, rate: lane.rate, side: 'in'}, {item: lane.item});
             stats.stubs.push({kind: 'in', item: lane.item, rate: lane.rate});
         }
     }
@@ -696,5 +740,44 @@ function polyCells(points) {
         for (let s = 0; s < steps; s += 1) cells.push({x: a.x + dx * s, y: a.y + dy * s});
     }
     cells.push({...points[points.length - 1]});
+    return cells;
+}
+
+/**
+ * 轴对齐折线 → 带格坐标（允许分数坐标；小数节距车道用）。
+ * 与 polyCells 的差异：
+ *  - 段内按 maxStep 格均匀下采样。原生带段限制是相邻带节点距离平方 ≤ 5.3 m²
+ *    （≈2.30 m ≈ 1.83 格），取 1.75 格留余量；段端点（含分拣器锚点）必保留；
+ *  - 相邻格距 < minStep（0.3 格 ≈ 0.38 m）时丢弃后者，避免撞 0.2 m 合并桶。
+ */
+function polyCellsFractional(points, {maxStep = 1.75, minStep = 0.3} = {}) {
+    const cells = [];
+    const push = (x, y) => {
+        const previous = cells[cells.length - 1];
+        if (previous) {
+            const gap = Math.abs(x - previous.x) + Math.abs(y - previous.y);
+            if (gap < minStep) return;
+        }
+        cells.push({x, y});
+    };
+    for (let i = 0; i < points.length - 1; i += 1) {
+        const a = points[i];
+        const b = points[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        if (Math.abs(dx) > 1e-9 && Math.abs(dy) > 1e-9) throw new Error('折线必须轴对齐');
+        const length = Math.abs(dx) + Math.abs(dy);
+        const steps = Math.max(1, Math.ceil(length / maxStep - 1e-9));
+        for (let s = 0; s < steps; s += 1) {
+            push(a.x + dx * (s / steps), a.y + dy * (s / steps));
+        }
+    }
+    const last = points[points.length - 1];
+    if (last) {
+        const previous = cells[cells.length - 1];
+        if (!previous || Math.abs(last.x - previous.x) + Math.abs(last.y - previous.y) >= 1e-9) {
+            cells.push({x: last.x, y: last.y});
+        }
+    }
     return cells;
 }

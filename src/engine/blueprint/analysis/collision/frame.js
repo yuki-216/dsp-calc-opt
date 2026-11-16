@@ -77,7 +77,7 @@ function norm(a) {
  * @param {{pos: number[], ext: number[], q: number[]}} collider
  * @returns {{center: Vec3, half: Vec3, axes: [Vec3, Vec3, Vec3]}|null} 几何非法返回 null
  */
-export function colliderToLocalBox(building, collider) {
+export function colliderToLocalBox(building, collider, options = {}) {
     if (!building || !collider || !Array.isArray(collider.pos) || !Array.isArray(collider.ext)) return null;
     const pos = [collider.pos[0] || 0, collider.pos[1] || 0, collider.pos[2] || 0];
     const ext = collider.ext.map(Number);
@@ -89,7 +89,7 @@ export function colliderToLocalBox(building, collider) {
     if (!Number.isFinite(qNorm) || Math.abs(qNorm - 1) > 1e-4) return null;
 
     const yaw = Number(building.yaw) || 0;
-    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0});
+    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0}, options);
     const localPosition = rotateYaw(unityToBlueprint(pos), yaw);
     const center = [
         origin.x + localPosition[0],
@@ -120,9 +120,9 @@ export function colliderToLocalBox(building, collider) {
  * @param {{position: number[], rotation: number[]}} pose
  * @returns {{center: Vec3, axes: [Vec3, Vec3, Vec3]}}
  */
-export function poseToLocal(building, pose) {
+export function poseToLocal(building, pose, options = {}) {
     const yaw = Number(building.yaw) || 0;
-    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0});
+    const origin = blueprintPointToMeters(building.localOffset || {x: 0, y: 0, z: 0}, options);
     const offset = rotateYaw(unityToBlueprint([pose.position[0], pose.position[1], pose.position[2]]), yaw);
     const center = [origin.x + offset[0], origin.y + offset[1], origin.z + offset[2]];
     const axes = [

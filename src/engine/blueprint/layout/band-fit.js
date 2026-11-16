@@ -83,3 +83,14 @@ export function findBandPlacement(tier, widthRows, L) {
 export function latitudeDegreesOfRow(latGrid) {
     return latGrid * (LATITUDE_STEP * 180) / Math.PI;
 }
+
+/**
+ * 指定纬行的东西向物理格距（米）：`R·cos(lat)·2π/(seg·5)`。
+ * “按推荐基准生成”模块用块中心行（而非整档最靠赤道行）计算碰撞/电力口径。
+ * @param {{seg:number}} band
+ * @param {number} row 纬行号（可正可负）
+ * @returns {number}
+ */
+export function eastWestMetersAtRow(band, row) {
+    return 200 * Math.cos(row * LATITUDE_STEP) * (2 * Math.PI / (band.seg * 5));
+}

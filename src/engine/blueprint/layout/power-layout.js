@@ -127,11 +127,16 @@ function selectionCoversAll(selection, targets) {
  * 在 placed 上追加最小数量 2201；可能扩张/平移整个块。
  * 扩张/平移后不重新纬带贴合（电杆碰撞体积小，对块尺寸影响可忽略），
  * 调用方沿用电力阶段前的贴合结果。
+ * @param {{band: object, eastWestMeters?: number}} args
+ *   eastWestMeters：显式东西格距覆盖（anchorBasis 模块按推荐基准纬度传入）；
+ *   缺省按整个档位最保守（最靠赤道纬行）计算。
  * @returns {{ok:true, placed, stats}|{ok:false, code, message}}
  */
-export function placeGeneratedPower(placed, {band, maxExpand = 8} = {}) {
-    const eastWestMeters = conservativeEastWestMeters(band);
-    const targets = collectConsumers(placed, eastWestMeters);
+export function placeGeneratedPower(placed, {band, eastWestMeters, maxExpand = 8} = {}) {
+    const spacing = Number.isFinite(eastWestMeters) && eastWestMeters > 0
+        ? eastWestMeters
+        : conservativeEastWestMeters(band);
+    const targets = collectConsumers(placed, spacing);
     const blocked = buildBlockedCells(placed);
     let selection = null;
     let lastTrial = null;
@@ -147,7 +152,7 @@ export function placeGeneratedPower(placed, {band, maxExpand = 8} = {}) {
             targets,
             blocked,
             bounds,
-            eastWestMeters,
+            eastWestMeters: spacing,
             coverRadius: POWER_COVER_RADIUS,
             connectDistance: POWER_CONNECT_DISTANCE,
             existingPoles: [],

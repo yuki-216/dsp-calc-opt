@@ -23,12 +23,17 @@ import {analyzePower} from '../analysis/power.js';
 /**
  * @param {Object} doc encodeBlueprint 前的 Document
  * @param {Object} rawData data/<源>.json
- * @param {{catalog?: Object, checkPower?: boolean}} [options]
+ * @param {{catalog?: Object, checkPower?: boolean, eastWestMeters?: number}} [options]
+ *   eastWestMeters：按推荐基准纬度的东西格距（“按推荐基准生成”模块）；
+ *   缺省固定 1.256637 m（整档保守口径）。
  * @returns {{ok: true, stats: Object, warnings: Array} | {ok: false, code: string, message: string, details: Object}}
  */
 export function nativePreflight(doc, rawData, options = {}) {
     const ctx = createAnalysisContext(rawData);
     const catalog = options.catalog || getDefaultColliderCatalog();
+    const ewOptions = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+        ? {eastWestMeters: options.eastWestMeters}
+        : {};
     let graph;
     try {
         graph = buildAnalysisGraph(doc, ctx);
@@ -41,7 +46,7 @@ export function nativePreflight(doc, rawData, options = {}) {
         };
     }
 
-    const dense = findDenseMergeCandidates(graph);
+    const dense = findDenseMergeCandidates(graph, ewOptions);
     if (dense.candidates.length > 0) {
         const first = dense.candidates[0];
         return {
@@ -52,7 +57,7 @@ export function nativePreflight(doc, rawData, options = {}) {
         };
     }
 
-    const collision = analyzeCollision(graph, {catalog, mode: 'native'});
+    const collision = analyzeCollision(graph, {catalog, mode: 'native', ...ewOptions});
     if (!collision.ok) {
         const first = collision.conflicts[0];
         return {
@@ -63,12 +68,12 @@ export function nativePreflight(doc, rawData, options = {}) {
         };
     }
 
-    const beltViolation = checkBeltSpans(graph);
+    const beltViolation = checkBeltSpans(graph, ewOptions);
     if (beltViolation) {
         return {ok: false, code: 'GEN_E_BELT_SPAN', message: beltViolation.message, details: beltViolation};
     }
 
-    const inserterViolation = checkInserterSlots(graph, catalog);
+    const inserterViolation = checkInserterSlots(graph, catalog, ewOptions);
     if (inserterViolation) {
         return {
             ok: false,
@@ -79,7 +84,7 @@ export function nativePreflight(doc, rawData, options = {}) {
     }
 
     if (options.checkPower !== false) {
-        const power = analyzePower(graph);
+        const power = analyzePower(graph, ewOptions);
         if (!power.ok) {
             return {
                 ok: false,
@@ -115,15 +120,15 @@ export function nativePreflight(doc, rawData, options = {}) {
  * @param {Object} graph
  * @returns {{message: string, belt: number, target: number, distanceSquared: number}|null}
  */
-function checkBeltSpans(graph) {
+function checkBeltSpans(graph, ewOptions = {}) {
     const byIndex = graph.byIndex;
     for (const belt of graph.belts.values()) {
         const outIndex = belt.record.outputObjIdx;
         if (outIndex < 0) continue;
         const out = byIndex.get(outIndex);
         if (!out) continue;
-        const a = blueprintPointToMeters(belt.localOffset);
-        const b = blueprintPointToMeters(out.localOffset);
+        const a = blueprintPointToMeters(belt.localOffset, ewOptions);
+        const b = blueprintPointToMeters(out.localOffset, ewOptions);
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dz = b.z - a.z;
@@ -155,7 +160,7 @@ function checkBeltSpans(graph) {
  * @param {Object} catalog
  * @returns {{message: string, inserter: number, target: number, slot: number, correction: number, lateral: number}|null}
  */
-function checkInserterSlots(graph, catalog) {
+function checkInserterSlots(graph, catalog, ewOptions = {}) {
     for (const inserter of graph.inserters.values()) {
         if (inserter.invalid) continue;
         const checks = [];
@@ -171,9 +176,9 @@ function checkInserterSlots(graph, catalog) {
             const model = catalog.resolve(target.itemId, target.modelIndex);
             const slot = model?.geometry?.slotPoses?.[check.slot];
             if (!slot) continue;
-            const pose = poseToLocal(target, slot);
-            const p1 = blueprintPointToMeters(inserter.record.localOffset);
-            const p2 = blueprintPointToMeters(inserter.record.localOffset2);
+            const pose = poseToLocal(target, slot, ewOptions);
+            const p1 = blueprintPointToMeters(inserter.record.localOffset, ewOptions);
+            const p2 = blueprintPointToMeters(inserter.record.localOffset2, ewOptions);
             const d1 = Math.hypot(p1.x - pose.center[0], p1.y - pose.center[1], p1.z - pose.center[2]);
             const d2 = Math.hypot(p2.x - pose.center[0], p2.y - pose.center[1], p2.z - pose.center[2]);
             const endpoint = d1 <= d2 ? p1 : p2;

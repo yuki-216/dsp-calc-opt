@@ -39,6 +39,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
     const [error, set_error] = useState(null);
     const [generated, set_generated] = useState(null); // {blueprint, stats, pasteHint, warnings, excluded, name}
     const [copied, set_copied] = useState(false);
+    const [densityModules, set_densityModules] = useState({fractionalPitch: false, anchorBasis: false});
     const clientRef = useRef(null);
     const fingerprintRef = useRef(null);
 
@@ -68,6 +69,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             tier,
             beltLv,
             inserterLv,
+            density: {...densityModules},
         };
         fingerprintRef.current = blueprintPlanFingerprint(payload);
         try {
@@ -105,6 +107,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             setTier: set_tier,
             setBeltLv: set_beltLv,
             setInserterLv: set_inserterLv,
+            set_densityModules,
         };
     }
 
@@ -173,6 +176,26 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                     {busy ? '生成中…' : '生成蓝图'}
                                 </button>
                                 {busy && stage && <span className="text-muted">{stage}</span>}
+                            </div>
+                            <div className="d-flex flex-wrap gap-3 align-items-center ssmall mt-1">
+                                <span className="text-muted">密铺模块（默认关，预检失败自动回退）</span>
+                                {[
+                                    ['fractionalPitch', '小数节距（压缩机器行间距）'],
+                                    ['anchorBasis', '按推荐基准生成（电力/碰撞按粘贴纬度）'],
+                                ].map(([key, label]) => (
+                                    <label key={key} className="form-check form-check-inline mb-0">
+                                        <input
+                                            className="form-check-input"
+                                            type="checkbox"
+                                            checked={densityModules[key]}
+                                            onChange={() => set_densityModules((previous) => ({
+                                                ...previous,
+                                                [key]: !previous[key],
+                                            }))}
+                                        />
+                                        <span className="form-check-label">{label}</span>
+                                    </label>
+                                ))}
                             </div>
                             <div className="text-muted ssmall mt-1">
                                 目标：{needsEntries.map(([id, count]) => `${id}×${count}`).join('、')}

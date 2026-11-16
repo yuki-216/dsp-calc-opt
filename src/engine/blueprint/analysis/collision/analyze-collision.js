@@ -36,18 +36,22 @@ const CROSSING_EPSILON = 1e-6;
 export function analyzeCollision(graph, options = {}) {
     const catalog = options.catalog || getDefaultColliderCatalog();
     const mode = options.mode === 'source-conservative' ? 'source-conservative' : 'native';
+    // 东西向格距覆盖（按粘贴基准纬度）；缺省 {} = 固定 1.256637 m 口径
+    const ew = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+        ? {eastWestMeters: options.eastWestMeters}
+        : {};
     const conflicts = [];
     const conservative = [];
     const unverified = [];
 
-    const staticObjects = buildStaticBoxes(graph, catalog, unverified);
+    const staticObjects = buildStaticBoxes(graph, catalog, unverified, ew);
     checkStaticPairs(staticObjects, conflicts);
-    checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode);
+    checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode, ew);
     if (options.includeBelts !== false) {
-        checkBeltCrossings(graph, conservative, mode);
+        checkBeltCrossings(graph, conservative, mode, ew);
     }
-    checkInserterGeometry(graph, conflicts);
-    checkInserterPairs(graph, catalog, conflicts, unverified);
+    checkInserterGeometry(graph, conflicts, ew);
+    checkInserterPairs(graph, catalog, conflicts, unverified, ew);
 
     const warnings = [];
     if (conflicts.length > 0) {
@@ -108,7 +112,7 @@ export function analyzeCollision(graph, options = {}) {
 // 静态建筑
 // ---------------------------------------------------------------------------
 
-function buildStaticBoxes(graph, catalog, unverified) {
+function buildStaticBoxes(graph, catalog, unverified, ew = {}) {
     const boxes = [];
     let buildings = 0;
     for (const building of graph.buildings) {
@@ -126,7 +130,7 @@ function buildStaticBoxes(graph, catalog, unverified) {
         }
         let added = 0;
         for (const collider of model.colliders) {
-            const box = colliderToLocalBox(building, collider);
+            const box = colliderToLocalBox(building, collider, ew);
             if (!box || !isValidBox(box)) {
                 unverified.push({
                     index: building.index,
@@ -185,12 +189,12 @@ function checkStaticPairs(staticObjects, conflicts) {
 // 带 vs 建筑
 // ---------------------------------------------------------------------------
 
-function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
+function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode, ew = {}) {
     const {boxes, hash} = staticObjects;
     if (boxes.length === 0) return;
     const reported = new Set();
     for (const belt of [...graph.belts.values()].sort((a, b) => a.index - b.index)) {
-        const probe = beltProbe(belt, graph);
+        const probe = beltProbe(belt, graph, ew);
         const queryBounds = mergeBounds(
             pointBounds(probe.center, BELT_NODE_RADIUS),
             segmentBounds(probe.first, probe.second, BELT_NODE_RADIUS),
@@ -211,7 +215,7 @@ function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
             }
             if (isLinkedBeltBuilding(belt, entry.owner, graph)) continue;
             if (entry.building.itemId === 2313 &&
-                sprayerAllowsBelt(entry.building, blueprintPointToMetersArray(belt.localOffset), belt, graph, catalog)) {
+                sprayerAllowsBelt(entry.building, blueprintPointToMetersArray(belt.localOffset, ew), belt, graph, catalog, ew)) {
                 continue;
             }
             const key = `${belt.index}|${entry.owner}`;
@@ -230,8 +234,8 @@ function checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode) {
     }
 }
 
-function beltProbe(belt, graph) {
-    const point = blueprintPointToMetersArray(belt.localOffset);
+function beltProbe(belt, graph, ew = {}) {
+    const point = blueprintPointToMetersArray(belt.localOffset, ew);
     const up = LOCAL_UP;
     const center = [
         point[0] + up[0] * 0.2,
@@ -244,8 +248,8 @@ function beltProbe(belt, graph) {
     let first = center;
     let second = center;
     if (through) {
-        const pPrev = blueprintPointToMetersArray(prev.localOffset);
-        const pNext = blueprintPointToMetersArray(next.localOffset);
+        const pPrev = blueprintPointToMetersArray(prev.localOffset, ew);
+        const pNext = blueprintPointToMetersArray(next.localOffset, ew);
         const a = [
             point[0] + (pPrev[0] - point[0]) * 0.65,
             point[1] + (pPrev[1] - point[1]) * 0.65,
@@ -323,7 +327,7 @@ function hasInserterLink(belt, ownerIndex, graph) {
 /**
  * 喷涂机附加通道豁免（移植源项目 surfaceAddonBeltPass 的平面版）。
  */
-function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
+function sprayerAllowsBelt(sprayer, point, belt, graph, catalog, ew = {}) {
     const model = catalog.resolve(sprayer.itemId, sprayer.modelIndex);
     const geometry = model?.geometry;
     if (!geometry || !Array.isArray(geometry.addonAreaColPoses) ||
@@ -337,12 +341,12 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
     let direction = null;
     if (terminal) {
         const other = prev || next;
-        const otherPoint = blueprintPointToMetersArray(other.localOffset);
+        const otherPoint = blueprintPointToMetersArray(other.localOffset, ew);
         direction = normalize([otherPoint[0] - point[0], otherPoint[1] - point[1], otherPoint[2] - point[2]]);
     }
 
     for (let i = 0; i < geometry.addonAreaColPoses.length; i += 1) {
-        const pose = poseToLocal(sprayer, geometry.addonAreaColPoses[i]);
+        const pose = poseToLocal(sprayer, geometry.addonAreaColPoses[i], ew);
         const forward = pose.axes[2];
         const length = Number(geometry.addonAreaSize[i][2]) * 3;
         const a = [
@@ -373,14 +377,14 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog) {
 // 带 vs 带（保守告警）
 // ---------------------------------------------------------------------------
 
-function checkBeltCrossings(graph, conservative, mode) {
+function checkBeltCrossings(graph, conservative, mode, ew = {}) {
     const spans = [];
     for (const belt of [...graph.belts.values()].sort((a, b) => a.index - b.index)) {
-        const point = blueprintPointToMetersArray(belt.localOffset);
+        const point = blueprintPointToMetersArray(belt.localOffset, ew);
         const up = LOCAL_UP;
         const first = [point[0] + up[0] * 0.2, point[1] + up[1] * 0.2, point[2] + up[2] * 0.2];
         const next = belt.nextBeltIndex !== null ? graph.belts.get(belt.nextBeltIndex) : null;
-        const nextPoint = next ? blueprintPointToMetersArray(next.localOffset) : null;
+        const nextPoint = next ? blueprintPointToMetersArray(next.localOffset, ew) : null;
         const second = nextPoint
             ? [
                 nextPoint[0] + up[0] * 0.2,
@@ -430,11 +434,11 @@ function checkBeltCrossings(graph, conservative, mode) {
 // 分拣器
 // ---------------------------------------------------------------------------
 
-function checkInserterGeometry(graph, conflicts) {
+function checkInserterGeometry(graph, conflicts, ew = {}) {
     for (const inserter of [...graph.inserters.values()].sort((a, b) => a.index - b.index)) {
         if (inserter.invalid) continue;
-        const p1 = blueprintPointToMeters(inserter.record.localOffset);
-        const p2 = blueprintPointToMeters(inserter.record.localOffset2);
+        const p1 = blueprintPointToMeters(inserter.record.localOffset, ew);
+        const p2 = blueprintPointToMeters(inserter.record.localOffset2, ew);
         const length = Math.sqrt(
             (p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2 + (p1.z - p2.z) ** 2,
         );
@@ -472,14 +476,14 @@ function checkInserterGeometry(graph, conflicts) {
  * ext.z = 端点距离/2 + 原型 ext.z − 0.5，带端点各向外 +0.35；中心再乘姿态。
  * 原生只在分拣器之间检查（分拣器与建筑/带互不碰撞）。
  */
-function checkInserterPairs(graph, catalog, conflicts) {
+function checkInserterPairs(graph, catalog, conflicts, unverified, ew = {}) {
     const boxes = [];
     for (const inserter of [...graph.inserters.values()].sort((a, b) => a.index - b.index)) {
         if (inserter.invalid) continue;
         const model = catalog.resolve(inserter.itemId, inserter.record.modelIndex);
         const base = model?.colliders?.[0];
         if (!base) continue;
-        const box = inserterDynamicBox(inserter, base);
+        const box = inserterDynamicBox(inserter, base, ew);
         if (box && isValidBox(box)) boxes.push({owner: inserter.index, box});
     }
     if (boxes.length < 2) return;
@@ -509,9 +513,9 @@ function checkInserterPairs(graph, catalog, conflicts) {
     }
 }
 
-function inserterDynamicBox(inserter, base) {
-    const p1 = blueprintPointToMeters(inserter.record.localOffset);
-    const p2 = blueprintPointToMeters(inserter.record.localOffset2);
+function inserterDynamicBox(inserter, base, ew = {}) {
+    const p1 = blueprintPointToMeters(inserter.record.localOffset, ew);
+    const p2 = blueprintPointToMeters(inserter.record.localOffset2, ew);
     const start = [p1.x, p1.y, p1.z];
     const end = [p2.x, p2.y, p2.z];
     const delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];

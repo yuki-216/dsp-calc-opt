@@ -37,6 +37,7 @@ self.onmessage = async (event) => {
             tier: payload.tier,
             beltLv: payload.beltLv,
             inserterLv: payload.inserterLv,
+            density: payload.density ?? {},
             name: payload.name,
             onProgress: (stage, current, total) => {
                 self.postMessage({type: 'progress', id, stage, current, total});
