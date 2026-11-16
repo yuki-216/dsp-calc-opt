@@ -98,7 +98,10 @@ function analyzeBlueprint(doc, ctx) {
             utilization: value.capacity > 0 ? value.flow / value.capacity : 0,
         }));
 
-        const power = ctx.power === false ? null : analyzePower(graph, ctx.power || {});
+        const power = ctx.power === false ? null : analyzePower(graph, {
+            ...(ctx.power || {}),
+            sorterUtilization: diagnostics.sorterUtilization,
+        });
         if (power) graph.warnings.push(...power.warnings);
 
         const collision = ctx.collision === false

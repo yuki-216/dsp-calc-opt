@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {buildAnalysisGraph} from '../src/engine/blueprint/analysis/graph.js';
-import {analyzePower, POWER_COVER_RADIUS, POWER_CONNECT_DISTANCE} from '../src/engine/blueprint/analysis/power.js';
+import {
+    analyzePower, estimateInserterPower,
+    POWER_COVER_RADIUS, POWER_CONNECT_DISTANCE,
+} from '../src/engine/blueprint/analysis/power.js';
 import {ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
@@ -79,4 +82,37 @@ test('无电塔但有消费者 → 全部未覆盖并给出警告', () => {
     assert.equal(power.ok, false);
     assert.equal(power.uncovered.length, 1);
     assert.ok(power.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_UNCOVERED));
+});
+
+test('分拣器平均功耗：待机+工作占比，白抓标注未核对', () => {
+    const graph = {
+        inserters: new Map([
+            [1, {index: 1, itemId: 2011, invalid: false}],
+            [2, {index: 2, itemId: 2011, invalid: false}],
+            [3, {index: 3, itemId: 2012, invalid: false}],
+            [4, {index: 4, itemId: 2014, invalid: false}],
+        ]),
+    };
+    const {inserters} = estimateInserterPower(graph, [
+        {index: 1, utilization: 0.5}, // 9 + (18-9)*0.5 = 13.5
+        {index: 2, utilization: 1},   // 18
+        {index: 3, utilization: 0.5}, // 9 + (36-9)*0.5 = 22.5
+        {index: 4, utilization: 0},   // 9（白抓未核对）
+    ]);
+    assert.equal(inserters.count, 4);
+    assert.equal(inserters.totalKw, 63);
+    assert.equal(inserters.idleOnlyKw, 36);
+    assert.equal(inserters.fullWorkKw, 144);
+    const mk1 = inserters.byLevel.find((entry) => entry.itemId === 2011);
+    assert.equal(mk1.count, 2);
+    assert.equal(mk1.averageDuty, 0.75);
+    assert.equal(mk1.totalKw, 31.5);
+    assert.equal(inserters.unverified.length, 1);
+});
+
+test('分拣器无流量时按待机功率计算', () => {
+    const graph = {inserters: new Map([[1, {index: 1, itemId: 2013, invalid: false}]])};
+    const {inserters} = estimateInserterPower(graph, []);
+    assert.equal(inserters.totalKw, 9);
+    assert.equal(inserters.byLevel[0].averageDuty, 0);
 });

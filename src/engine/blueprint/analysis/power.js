@@ -14,6 +14,15 @@ import {ANALYSIS_WARNING} from './rules.js';
 export const POWER_NODE_ITEM_ID = 2201;
 export const POWER_COVER_RADIUS = 10.5;
 export const POWER_CONNECT_DISTANCE = 22.5;
+
+/**
+ * 分拣器功耗（kW，用户核对值）：Mk.I/II/III 工作 18/36/72，待机 9。
+ * 白抓 2014 的原始功率未核对，暂按 72 kW 处理并在报告标注。
+ * 原生 `PowerConsumerComponent.SetRequiredEnergy(bool)`：工作时取 work，待机取 idle；
+ * 因此平均功率 = idle + (work - idle) × 工作占比。
+ */
+export const INSERTER_IDLE_KW = 9;
+export const INSERTER_WORK_KW = {2011: 18, 2012: 36, 2013: 72, 2014: 72};
 const EPSILON = 1e-6;
 
 const CONSUMER_LABELS = {
@@ -36,6 +45,7 @@ export function analyzePower(graph, options = {}) {
     const connectDistance = Number(options.connectDistance) > 0
         ? Number(options.connectDistance)
         : POWER_CONNECT_DISTANCE;
+    const consumption = estimateInserterPower(graph, options.sorterUtilization || [], options);
 
     const poles = [];
     for (const building of graph.buildings) {
@@ -127,8 +137,97 @@ export function analyzePower(graph, options = {}) {
         uncovered,
         networks,
         positionSource: 'building-origin',
+        consumption,
         warnings,
     };
+}
+
+/**
+ * 分拣器平均功耗近似。
+ *
+ * 原生：工作阶段按 workEnergyPerTick，待机按 idleEnergyPerTick；工作功率与速度成正比，
+ * 因此“每件货物的工作时耗”近似相同，平均功耗主要由工作占比（duty）决定。
+ * 本分析用静态带流测得的 实际流量/额定容量 作为 duty；未测到的按 0（待机）处理。
+ *
+ * @param {Object} graph
+ * @param {Array<{index: number, utilization: number}>} utilization
+ * @param {{workKw?: Object, idleKw?: number}} [options]
+ * @returns {Object}
+ */
+export function estimateInserterPower(graph, utilization = [], options = {}) {
+    const workKw = options.workKw || INSERTER_WORK_KW;
+    const idleKw = Number(options.idleKw) > 0 ? Number(options.idleKw) : INSERTER_IDLE_KW;
+    const dutyByIndex = new Map(utilization.map((entry) => [entry.index, entry.utilization]));
+    const byLevel = new Map();
+    let totalKw = 0;
+    let idleKwTotal = 0;
+    let workKwTotal = 0;
+    let unverifiedWhite = 0;
+    for (const inserter of graph.inserters?.values?.() || []) {
+        if (inserter.invalid) continue;
+        const work = Number(workKw[inserter.itemId]);
+        if (!(work > 0)) continue;
+        const duty = Math.max(0, Math.min(1, Number(dutyByIndex.get(inserter.index)) || 0));
+        const average = idleKw + (work - idleKw) * duty;
+        totalKw += average;
+        idleKwTotal += idleKw;
+        workKwTotal += work;
+        if (inserter.itemId === 2014) unverifiedWhite += 1;
+        if (!byLevel.has(inserter.itemId)) {
+            byLevel.set(inserter.itemId, {
+                itemId: inserter.itemId,
+                count: 0,
+                dutySum: 0,
+                idleKw,
+                workKw: work,
+                averageKw: 0,
+                totalKw: 0,
+            });
+        }
+        const group = byLevel.get(inserter.itemId);
+        group.count += 1;
+        group.dutySum += duty;
+        group.totalKw += average;
+        group.averageKw = group.totalKw / group.count;
+    }
+    const levels = [...byLevel.values()].map((entry) => ({
+        ...entry,
+        averageDuty: entry.count > 0 ? entry.dutySum / entry.count : 0,
+    }));
+    return {
+        inserters: {
+            count: levels.reduce((sum, entry) => sum + entry.count, 0),
+            totalKw: round2(totalKw),
+            idleOnlyKw: round2(idleKwTotal),
+            fullWorkKw: round2(workKwTotal),
+            byLevel: levels.map((entry) => ({
+                itemId: entry.itemId,
+                count: entry.count,
+                averageDuty: round3(entry.averageDuty),
+                idleKw: entry.idleKw,
+                workKw: entry.workKw,
+                averageKw: round2(entry.averageKw),
+                totalKw: round2(entry.totalKw),
+            })),
+            assumptions: {
+                idleKw,
+                workKw,
+                dutySource: 'static-flow utilization',
+                whiteInserter: '2014 工作功率未核对，暂按 72 kW',
+            },
+            unverified: unverifiedWhite > 0
+                ? [`${unverifiedWhite} 个白抓（2014）的工作功率未核对，暂按 72 kW`]
+                : [],
+        },
+    };
+}
+
+function round2(value) {
+    return Math.round(value * 100) / 100;
+}
+
+function round3(value) {
+    return Math.round(value * 1000) / 1000;
 }
 
 /**

@@ -34,7 +34,7 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     const inserterLevels = normalizeLevels(options.inserterLevels, [1, 2, 3, 4]);
     const safety = Number(options.safety) > 0 && Number(options.safety) <= 1 ? Number(options.safety) : 0.85;
     const costs = options.costs || DEFAULT_COSTS;
-    const fastCtx = {...ctx, collision: false, power: false};
+    const fastCtx = {...ctx, collision: false};
     const maxRounds = Number.isInteger(options.maxRounds) && options.maxRounds > 0 ? options.maxRounds : 2;
     const fineGrained = options.fineGrained !== false;
     const includeBelts = options.includeBelts !== false;
@@ -108,7 +108,16 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
         iterations,
         before: summarize(baselineReport),
         after: summarize(currentReport),
-        savings: {before: beforeCost, after: afterCost, delta: beforeCost - afterCost},
+        savings: {
+            before: beforeCost,
+            after: afterCost,
+            delta: beforeCost - afterCost,
+            inserterPowerKwBefore: summarize(baselineReport).inserterPowerKw,
+            inserterPowerKwAfter: summarize(currentReport).inserterPowerKw,
+            inserterPowerKwDelta: round2(
+                (summarize(baselineReport).inserterPowerKw ?? 0) - (summarize(currentReport).inserterPowerKw ?? 0),
+            ),
+        },
         warnings: [...new Set(warnings)],
     };
 }
@@ -426,6 +435,10 @@ function totalCost(doc, costs) {
     return total;
 }
 
+function round2(value) {
+    return Math.round(value * 100) / 100;
+}
+
 function summarize(report) {
     return {
         products: (report.products || []).map((product) => ({
@@ -435,5 +448,6 @@ function summarize(report) {
             rate: product.rate,
         })),
         bottlenecks: (report.bottlenecks || []).length,
+        inserterPowerKw: report.power?.consumption?.inserters?.totalKw ?? null,
     };
 }

@@ -64,6 +64,8 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     assert.equal(report.spray.level, 0);
     assert.deepEqual(report.diagnostics.denseCandidates, []);
     assert.equal(report.power.ok, true, '生成器电塔应覆盖全部消费者并单网');
+    assert.equal(report.power.consumption.inserters.count, 48);
+    assert.ok(report.power.consumption.inserters.totalKw > 0);
     assert.equal(report.collision.ok, true, '生成蓝图静态/带/分拣器预检应无冲突');
 
     const gear = report.products.find((product) => product.itemName === '齿轮');

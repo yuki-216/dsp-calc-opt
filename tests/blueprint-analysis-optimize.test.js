@@ -138,6 +138,8 @@ test('分拣器按排降级并保持同排等级一致', () => {
     assert.equal(inserters.length, 2);
     assert.ok(inserters.every((building) => building.itemId === 2011), '60/min 应降到黄抓');
     assert.ok(result.diff.every((entry) => entry.kind === 'inserter'));
+    assert.ok(result.savings.inserterPowerKwBefore > result.savings.inserterPowerKwAfter,
+        `分拣器功耗应下降：${result.savings.inserterPowerKwBefore} → ${result.savings.inserterPowerKwAfter}`);
 });
 
 test('无最终产物时拒绝优化', () => {

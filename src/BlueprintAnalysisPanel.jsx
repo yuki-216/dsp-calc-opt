@@ -258,6 +258,7 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                                 <span>喷涂：{report.spray.level ? `Mk.${report.spray.level}` : '无'}</span>
                                 <span className={report.power?.ok ? 'text-success' : 'text-warning'}>
                                     供电：{report.power ? `${report.power.poles} 塔 / ${report.power.networks} 网 / 未覆盖 ${report.power.uncovered.length}` : '未检查'}
+                                    {report.power?.consumption?.inserters && ` / 分拣器≈${report.power.consumption.inserters.totalKw.toFixed(1)}kW`}
                                 </span>
                                 <span className={report.collision?.ok ? 'text-success' : 'text-warning'}>
                                     碰撞：{report.collision ? (report.collision.ok ? '未发现冲突' : `${report.collision.conflicts.length} 冲突`) : '未检查'}
@@ -312,6 +313,13 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied}) {
                                             </span>
                                         ))}
                                     </div>
+                                    {Number.isFinite(optimized.savings.inserterPowerKwBefore) &&
+                                        Number.isFinite(optimized.savings.inserterPowerKwAfter) && (
+                                        <div>
+                                            分拣器功耗：{optimized.savings.inserterPowerKwBefore.toFixed(1)} → {optimized.savings.inserterPowerKwAfter.toFixed(1)} kW
+                                            （{optimized.savings.inserterPowerKwDelta >= 0 ? '-' : '+'}{Math.abs(optimized.savings.inserterPowerKwDelta).toFixed(1)} kW）
+                                        </div>
+                                    )}
                                     {optimized.diff.length > 0 && (
                                         <div className="text-muted">
                                             明细：{diffSummary(optimized.diff).slice(0, 6)
