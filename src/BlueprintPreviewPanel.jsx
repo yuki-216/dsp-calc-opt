@@ -36,7 +36,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const [loading, setLoading] = useState(false);
     const [modelProgress, setModelProgress] = useState(null);
 
-    // 图标显隐走实例方法，不触发重建
+    // 图标显隐/异常标记走实例方法，不触发重建
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);

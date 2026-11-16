@@ -969,7 +969,7 @@ export class BlueprintPreview {
             const severity = marker.severity === 'warning' ? 'warning' : 'hint';
             const sprite = new THREE.Sprite(this._issueMaterial(severity));
             sprite.position.copy(center);
-            sprite.scale.set(2.4, 2.4, 1);
+            sprite.scale.set(3.2, 3.2, 1);
             sprite.renderOrder = 30;
             this._issueGroup.add(sprite);
         }
@@ -998,26 +998,16 @@ export class BlueprintPreview {
 
     _issueTexture(severity) {
         if (this._issueTextures.has(severity)) return this._issueTextures.get(severity);
-        const canvas = document.createElement('canvas');
-        canvas.width = 64;
-        canvas.height = 64;
-        const ctx = canvas.getContext('2d');
-        const warning = severity === 'warning';
-        ctx.beginPath();
-        ctx.arc(32, 32, 26, 0, Math.PI * 2);
-        ctx.fillStyle = warning ? 'rgba(220, 53, 69, 0.95)' : 'rgba(255, 193, 7, 0.95)';
-        ctx.fill();
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-        ctx.fillStyle = warning ? '#ffffff' : '#212529';
-        ctx.font = 'bold 42px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('!', 32, 35);
-        const texture = new THREE.CanvasTexture(canvas);
+        // 游戏原生 entity sign 图标：sign-state-2 = 红三角闪电（无电），
+        // sign-state-3 = 黄闪电（低电/提示）。资源已从 DSPGAME_Data 提取到 public/ui。
+        const file = severity === 'warning' ? 'power-warning.png' : 'power-hint.png';
+        const url = `${import.meta.env.BASE_URL}ui/${file}`;
+        const texture = new THREE.TextureLoader().load(url, () => {
+            this._needsRender = true;
+        });
         texture.colorSpace = THREE.SRGBColorSpace;
         texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
         texture.generateMipmaps = false;
         this._issueTextures.set(severity, texture);
         return texture;
