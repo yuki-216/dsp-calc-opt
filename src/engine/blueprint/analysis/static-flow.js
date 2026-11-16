@@ -56,7 +56,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo) {
     const events = buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects);
     warnUnsortedConsumers(runs, events, graph);
 
-    const flow = solveRates(order, runs, events, effects, graph);
+    const flow = solveWithConservation(order, runs, events, effects, graph);
     addMachineFlowBottlenecks(flow, graph, effects);
 
     return {
@@ -734,9 +734,49 @@ function warnUnsortedConsumers(runs, events, graph) {
 // 迭代求解
 // ---------------------------------------------------------------------------
 
-function solveRates(order, runs, events, effects, graph) {
+/**
+ * 在静态带流外层做物品守恒校正：
+ *  - 机器率求解仍用现有 run/事件/分拣器容量；
+ *  - 每轮统计 produced / consumed / 外供边界；
+ *  - consumed > produced + 外供时，按缺口比例收紧消费机器的 rate 上限，再重跑；
+ *  - 这是 DAG 逐层传播的守恒兜底，不使用 LP。
+ * @param {Array} order
+ * @param {Array} runs
+ * @param {Object} events
+ * @param {Map} effects
+ * @param {Object} graph
+ * @returns {Object} flow
+ */
+function solveWithConservation(order, runs, events, effects, graph) {
+    const caps = new Map();
+    let flow = null;
+    for (let round = 0; round < 12; round += 1) {
+        flow = solveRates(order, runs, events, effects, graph, caps);
+        let changed = false;
+        for (const [itemId, consumed] of flow.consumed) {
+            if (!(consumed > 1e-9)) continue;
+            const available = (flow.produced.get(itemId) || 0) + (flow.externalSupply.get(itemId) || 0);
+            if (consumed <= available + 1e-7) continue;
+            const factor = Math.max(0, available / consumed);
+            for (const machine of graph.machines.values()) {
+                const effect = effects.get(machine.index);
+                if (!(effect?.fullInputs.get(itemId) > 0)) continue;
+                const next = Math.max(0, machine.rate * factor);
+                const previous = caps.get(machine.index) ?? 1;
+                if (next < previous - 1e-9) {
+                    caps.set(machine.index, next);
+                    changed = true;
+                }
+            }
+        }
+        if (!changed) break;
+    }
+    return flow;
+}
+
+function solveRates(order, runs, events, effects, graph, rateCaps = null) {
     const machines = [...graph.machines.values()];
-    for (const machine of machines) machine.rate = 1;
+    for (const machine of machines) machine.rate = rateCaps?.get(machine.index) ?? 1;
 
     let pass = null;
     for (let iteration = 0; iteration < MAX_SOLVE_ITERATIONS; iteration += 1) {
@@ -744,7 +784,8 @@ function solveRates(order, runs, events, effects, graph) {
         let maxDelta = 0;
         for (const machine of machines) {
             const effect = effects.get(machine.index);
-            const newRate = computeMachineRate(machine, effect, pass.received, pass.inserted);
+            const cap = rateCaps?.get(machine.index) ?? 1;
+            const newRate = Math.min(cap, computeMachineRate(machine, effect, pass.received, pass.inserted));
             maxDelta = Math.max(maxDelta, Math.abs(newRate - machine.rate));
             machine.rate = newRate;
         }
@@ -772,6 +813,7 @@ function solveRates(order, runs, events, effects, graph) {
     return {
         produced,
         consumed,
+        externalSupply: pass.externalSupply,
         groundExit: pass.groundExit,
         stationIn: pass.stationIn,
         stationOut: pass.stationOut,
@@ -823,6 +865,7 @@ function runPass(order, runs, events, effects, graph) {
         storageIn: new Map(),
         storageOut: new Map(),
         sprayerFeed: new Map(),
+        externalSupply: new Map(),
         cellLoads: runs.map((run) => run.cells.map(() => ({load: 0, capacity: 0, itemId: 0}))),
         beltCapped: [],
         sorterLimited: new Map(),
@@ -868,6 +911,11 @@ function runPass(order, runs, events, effects, graph) {
     for (const run of order) {
         const headStateInfo = run.cellStates[0];
         let flow = headFlow(run, runs, headStateInfo, demands);
+        if (!run.hasProducer && run.head.kind === 'external') {
+            addTo(pass.externalSupply, run.itemId, flow);
+        } else if (run.head.kind === 'station' || run.head.kind === 'storage') {
+            addTo(pass.externalSupply, run.itemId, flow);
+        }
         // 外部来源（塔/仓出带）跟踪：按比例归属被消耗的部分
         if (run.head.kind === 'station') {
             run.externalRemaining = flow;

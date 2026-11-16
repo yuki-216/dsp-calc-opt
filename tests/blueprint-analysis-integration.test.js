@@ -122,3 +122,25 @@ test('集成：M2 蓝图不减产降级并严格回写', async () => {
         assert.deepEqual(building.localOffset, before.localOffset);
     }
 });
+
+test('集成：结构矩阵 60/min 堆叠研究站与物品守恒', () => {
+    const doc = decodeBlueprint(fixture('structure-matrix-60.txt'));
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const matrix = report.products.find((product) => product.itemId === 6003);
+    assert.ok(matrix, '应识别结构矩阵');
+    assert.equal(matrix.kind, 'final');
+    assert.ok(Math.abs(matrix.rate - 60) < 1e-6, `结构矩阵应为 60，实际 ${matrix.rate}`);
+
+    for (const product of report.products) {
+        if (product.evidence.produced <= 1e-9) continue;
+        assert.ok(
+            product.evidence.consumed <= product.evidence.produced + 1e-6,
+            `${product.itemName} 消耗 ${product.evidence.consumed} 超过产量 ${product.evidence.produced}`,
+        );
+    }
+    const titanium = report.diagnostics.machineRates.find((machine) => machine.recipeId === 26);
+    assert.ok(titanium);
+    assert.ok(Math.abs(titanium.rate - 8 / 9) < 1e-6, `钛晶石机应受有机晶体供给限制，实际 ${titanium.rate}`);
+    assert.ok(report.diagnostics.beltItems.length > 0, '分析结果应提供带物品映射');
+});
