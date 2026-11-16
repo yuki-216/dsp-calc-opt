@@ -8,7 +8,7 @@
  *  3. buildFlowGraph：守恒流 + SCC 拓扑；
  *  4. layoutRows：行装配/布线（升级带口径，不放 2201）；
  *  5. findBandPlacement：所选档纬带贴合校验 + 中心向外锚点；
- *  6. placeGeneratedPower：整档最保守口径的最小数量 2201 覆盖；尺寸变化则重新贴合；
+ *  6. placeGeneratedPower：整档最保守口径的最小数量 2201 覆盖（可能扩张/平移，不重新贴合）；
  *  7. nativePreflight → Document 组装（v2 记录、单 Area、封面图标）→ encodeBlueprint（严格自检）。
  *
  * 编码失败（BP_E_*）直接抛出，不返回半成品。
@@ -120,21 +120,13 @@ export async function generateBlueprint(req) {
             fit = findBandPlacement(tier, placed.height, placed.width);
         }
         if (!fit.ok) return {ok: false, code: fit.code, message: fit.message, warnings};
-        let {anchorRow, band} = fit;
+        const {anchorRow, band} = fit;
 
         // ---- 6. 最终电力最小覆盖（整档最保守口径）----
         progress('power', 4, 5);
-        const beforePowerWidth = placed.width;
-        const beforePowerHeight = placed.height;
         const powerPlaced = placeGeneratedPower(placed, {band});
         if (!powerPlaced.ok) {
             return {ok: false, code: powerPlaced.code, message: powerPlaced.message, warnings};
-        }
-        if (placed.width !== beforePowerWidth || placed.height !== beforePowerHeight) {
-            const powerFit = findBandPlacement(tier, placed.height, placed.width);
-            if (!powerFit.ok) return {ok: false, code: powerFit.code, message: powerFit.message, warnings};
-            anchorRow = powerFit.anchorRow;
-            band = powerFit.band;
         }
 
         // ---- 7. Document 组装 + 编码 ----

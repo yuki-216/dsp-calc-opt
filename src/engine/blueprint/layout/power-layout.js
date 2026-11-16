@@ -125,6 +125,8 @@ function selectionCoversAll(selection, targets) {
 
 /**
  * 在 placed 上追加最小数量 2201；可能扩张/平移整个块。
+ * 扩张/平移后不重新纬带贴合（电杆碰撞体积小，对块尺寸影响可忽略），
+ * 调用方沿用电力阶段前的贴合结果。
  * @returns {{ok:true, placed, stats}|{ok:false, code, message}}
  */
 export function placeGeneratedPower(placed, {band, maxExpand = 8} = {}) {
