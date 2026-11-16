@@ -48,7 +48,7 @@ export function analyzeCollision(graph, options = {}) {
     checkStaticPairs(staticObjects, conflicts);
     checkBeltBuilding(graph, staticObjects, catalog, conflicts, mode, ew);
     if (options.includeBelts !== false) {
-        checkBeltCrossings(graph, conservative, mode, ew);
+        checkBeltCrossings(graph, conservative, mode, ew, unverified);
     }
     checkInserterGeometry(graph, conflicts, ew);
     checkInserterPairs(graph, catalog, conflicts, unverified, ew);
@@ -59,6 +59,15 @@ export function analyzeCollision(graph, options = {}) {
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_CONFLICT,
             message: `源项目离线模型判定 ${conflicts.length} 处冲突（首个：${first.message}）`,
+        });
+    }
+    const steepCount = unverified.filter((entry) => entry.reason === 'belt-too-steep').length;
+    if (steepCount > 0) {
+        warnings.push({
+            code: ANALYSIS_WARNING.BELT_TOO_STEEP,
+            message: steepCount === 1
+                ? '有 1 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；是否合法取决于垂直建造科技，未验证'
+                : `有 ${steepCount} 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；是否合法取决于垂直建造科技，未验证`,
         });
     }
     if (conservative.length > 0) {
@@ -377,7 +386,7 @@ function sprayerAllowsBelt(sprayer, point, belt, graph, catalog, ew = {}) {
 // 带 vs 带（保守告警）
 // ---------------------------------------------------------------------------
 
-function checkBeltCrossings(graph, conservative, mode, ew = {}) {
+function checkBeltCrossings(graph, conservative, mode, ew = {}, unverified) {
     const spans = [];
     for (const belt of [...graph.belts.values()].sort((a, b) => a.index - b.index)) {
         const point = blueprintPointToMetersArray(belt.localOffset, ew);
@@ -392,6 +401,25 @@ function checkBeltCrossings(graph, conservative, mode, ew = {}) {
                 nextPoint[2] + up[2] * 0.2,
             ]
             : first;
+        // 原生 CheckBuildConditions TooSteep（:2092）：未解锁垂直建造科技时，
+        // 带段方向与径向（lpos 归一化）夹角点积 >0.6 拒绝。蓝图不含科技信息，
+        // 只输出未验证提示，不作为硬冲突。
+        const radialLength = Math.hypot(point[0], point[1], point[2]);
+        if (radialLength > 1e-9 && nextPoint) {
+            const seg = [nextPoint[0] - point[0], nextPoint[1] - point[1], nextPoint[2] - point[2]];
+            const segLength = Math.hypot(seg[0], seg[1], seg[2]);
+            if (segLength > 1e-9) {
+                const radialDot = Math.abs((point[0] * seg[0] + point[1] * seg[1] + point[2] * seg[2])
+                    / (radialLength * segLength));
+                if (radialDot > 0.6) {
+                    unverified.push({
+                        index: belt.index,
+                        reason: 'belt-too-steep',
+                        radialDot: +radialDot.toFixed(3),
+                    });
+                }
+            }
+        }
         spans.push({indices: [belt.index, next ? next.index : belt.index], ends: [first, second]});
     }
 
