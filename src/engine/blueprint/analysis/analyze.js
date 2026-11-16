@@ -43,7 +43,24 @@ function createAnalysisContext(rawData, options = {}) {
         signalFormat: options.signalFormat === SIGNAL_FORMAT.BCAAAA
             ? SIGNAL_FORMAT.BCAAAA
             : DEFAULT_SIGNAL_FORMAT,
+        // 'signal' | 'rate' | 'auto'；auto 按蓝图来源描述识别戴森球盒子工具
+        markerMode: options.markerMode || 'auto',
     };
+}
+
+/**
+ * parameters[1] 的解释方式：
+ *  - 'rate'：戴森球盒子等工具写的是生成速度（件/min），不是六位信号；
+ *  - 'signal'：玩家/社区六位信号 AAAABC/BCAAAA；
+ *  - 'auto'：描述/名称含“戴森球盒子”或“dyson-sphere-box”时按 rate，否则 signal。
+ * @param {Object} doc
+ * @param {Object} ctx
+ * @returns {'rate'|'signal'}
+ */
+function resolveMarkerMode(doc, ctx) {
+    if (ctx.markerMode === 'rate' || ctx.markerMode === 'signal') return ctx.markerMode;
+    const text = `${doc?.description || ''} ${doc?.name || ''}`;
+    return /戴森球盒子|dyson[- ]?sphere[- ]?box/i.test(text) ? 'rate' : 'signal';
 }
 
 /**
@@ -56,10 +73,13 @@ function analyzeBlueprint(doc, ctx) {
     if (!ctx || !(ctx.recipes instanceof Map) || !(ctx.items instanceof Map)) {
         throw new Error('analyzeBlueprint 需要 createAnalysisContext 注入的游戏数据');
     }
+    const markerMode = resolveMarkerMode(doc, ctx);
+    const analysisCtx = {...ctx, markerMode};
     let graph = null;
     const diagnostics = {
         denseCandidates: [],
         itemEvidence: [],
+        markerMode,
         runs: [],
         machineRates: [],
         beltUtilization: [],
@@ -67,7 +87,7 @@ function analyzeBlueprint(doc, ctx) {
         sprayerSources: [],
     };
     try {
-        graph = buildAnalysisGraph(doc, ctx);
+        graph = buildAnalysisGraph(doc, analysisCtx);
 
         const dense = findDenseMergeCandidates(graph);
         graph.warnings.push(...denseWarnings(dense));
@@ -81,13 +101,13 @@ function analyzeBlueprint(doc, ctx) {
         }
 
         attachBeltDevices(graph, {catalog: ctx.colliderCatalog});
-        const itemInfo = resolveBeltItems(graph, ctx);
+        const itemInfo = resolveBeltItems(graph, analysisCtx);
         diagnostics.itemEvidence = itemInfo.evidence;
 
-        const spray = resolveSprayLevels(graph, itemInfo.beltItems, ctx);
+        const spray = resolveSprayLevels(graph, itemInfo.beltItems, analysisCtx);
         diagnostics.sprayerSources = spray.sources;
 
-        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, ctx);
+        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, analysisCtx);
         diagnostics.runs = flow.runs;
         diagnostics.machineRates = flow.machineRates;
         diagnostics.beltUtilization = flow.beltUsage;
@@ -98,13 +118,13 @@ function analyzeBlueprint(doc, ctx) {
             utilization: value.capacity > 0 ? value.flow / value.capacity : 0,
         }));
 
-        const power = ctx.power === false ? null : analyzePower(graph, {
-            ...(ctx.power || {}),
+        const power = analysisCtx.power === false ? null : analyzePower(graph, {
+            ...(analysisCtx.power || {}),
             sorterUtilization: diagnostics.sorterUtilization,
         });
         if (power) graph.warnings.push(...power.warnings);
 
-        const collision = ctx.collision === false
+        const collision = analysisCtx.collision === false
             ? null
             : analyzeCollision(graph, {catalog: ctx.colliderCatalog});
         if (collision) graph.warnings.push(...collision.warnings);

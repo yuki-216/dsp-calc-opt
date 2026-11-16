@@ -230,12 +230,16 @@ function computeCellStates(order, runs, devices, ctx) {
         }
         let state = headState(first, {
             format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
             upstreamLayers,
             upstreamSprayLevels,
         });
         run.cellStates = [];
         for (const belt of run.cells) {
-            state = advanceCell(belt, state, devices, {format: ctx.signalFormat});
+            state = advanceCell(belt, state, devices, {
+                format: ctx.signalFormat,
+                markerMode: ctx.markerMode,
+            });
             run.cellStates.push(state);
         }
         run.tailState = state;
@@ -1189,7 +1193,10 @@ function computeRunDemands(order, runs, events, effects, ctx) {
         } else if (run.head.kind === 'station' || run.head.kind === 'storage') {
             value = run.cellStates[0]?.capacity || 0;
         } else if (run.head.kind === 'external') {
-            const signal = parseBeltSignal(run.cells[0].parameters, {format: ctx.signalFormat});
+            const signal = parseBeltSignal(run.cells[0].parameters, {
+                format: ctx.signalFormat,
+                markerMode: ctx.markerMode,
+            });
             if (signal.speed !== null) value = Math.min(signal.speed, beltPhysicalSpeed(run.cells[0].level));
             else if (!run.hasProducer) value = run.cellStates[0]?.capacity || 0;
         }
@@ -1237,7 +1244,10 @@ function headFlow(run, runs, firstState, ctx, demands) {
     if (head.kind === 'station' || head.kind === 'storage') {
         available = firstState.capacity;
     } else {
-        const signal = parseBeltSignal(firstBelt.parameters, {format: ctx.signalFormat});
+        const signal = parseBeltSignal(firstBelt.parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        });
         if (signal.speed !== null) {
             available = Math.min(signal.speed, beltPhysicalSpeed(firstBelt.level));
         } else if (run.hasProducer) {

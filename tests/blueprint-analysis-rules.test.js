@@ -100,3 +100,17 @@ test('增产倍率：产品模式乘产出、加速模式乘速率；无等级�
     assert.equal(proliferatorMultiplier(0, PRODUCTION_MODE.PRODUCT), 1);
     assert.equal(proliferatorMultiplier(2, PRODUCTION_MODE.NONE), 1);
 });
+
+test('rate 标记模式：parameters[1] 是生成速度而不是六位信号', () => {
+    const rate = parseBeltSignal([1007, 120], {markerMode: 'rate'});
+    assert.equal(rate.hasMarker, true);
+    assert.equal(rate.hasSignal, false);
+    assert.equal(rate.speed, 120);
+    assert.equal(rate.sprayLevel, 0);
+    assert.equal(rate.stackLayers, 1);
+    assert.equal(rate.markerMode, 'rate');
+
+    const big = parseBeltSignal([1007, 90004], {markerMode: 'rate'});
+    assert.equal(big.speed, 90004, '超物理带速由消费方钳制');
+    assert.equal(big.sprayLevel, 0);
+});

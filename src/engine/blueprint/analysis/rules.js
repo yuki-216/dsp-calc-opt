@@ -208,6 +208,7 @@ export function sprayLevelFromPoints(b) {
  */
 export function parseBeltSignal(parameters = [], options = {}) {
     const format = options.format === SIGNAL_FORMAT.BCAAAA ? SIGNAL_FORMAT.BCAAAA : DEFAULT_SIGNAL_FORMAT;
+    const markerMode = options.markerMode === 'rate' ? 'rate' : 'signal';
     const itemId = Number.isInteger(parameters[0]) && parameters[0] > 0 ? parameters[0] : 0;
     const rawSignal = Number.isInteger(parameters[1]) && parameters[1] > 0 ? parameters[1] : 0;
     const result = {
@@ -223,8 +224,17 @@ export function parseBeltSignal(parameters = [], options = {}) {
         sprayLevel: 0,
         stackLayers: 1,
         format,
+        markerMode,
     };
     if (rawSignal === 0) return result;
+
+    // 戴森球盒子等工具把 parameters[1] 写成“生成速度（件/min）”，不是六位信号；
+    // 此时只取速度，喷涂 B / 层数 C 均按无信号默认处理。
+    if (markerMode === 'rate') {
+        result.speed = rawSignal;
+        result.speedRaw = rawSignal;
+        return result;
+    }
 
     const digits = String(rawSignal);
     if (digits.length > 6) {

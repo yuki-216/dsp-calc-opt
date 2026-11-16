@@ -258,7 +258,9 @@ q = quaternion * q;
   `UIBeltWindow` 只把信号图标写到 `entitySignPool`（`SetBeltSignalIcon`），运行时货物用 `CargoPath` 的
   `item/stack/inc`。因此：
   - 本项目的 `AAAABC/BCAAAA` 六位信号是**分析口径/社区约定**；
-  - 若蓝图确实用 `parameters[1]` 记录速率/喷涂/层数，分析器可以继续按该口径解释，但要知道它不是游戏运行时解析。
+  - 戴森球盒子生成器把 `parameters[1]` 写成“生成速度（件/min）”，不是六位信号；分析器在描述/名称含
+    “戴森球盒子”时自动按 `markerMode='rate'` 解释（只取速度），避免把速率数字误读成 B/C 喷涂/层数。
+  - 若蓝图确实用 `parameters[1]` 记录速率/喷涂/层数，分析器可以继续按信号口径解释，但要知道它不是游戏运行时解析。
 - 运行时堆叠/喷涂：`CargoPath` 的 `stack`（1..4）与 `inc`（增产点数）；蓝图不保存已喷涂货物的 inc。
 
 ### 喷涂机

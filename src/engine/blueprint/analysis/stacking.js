@@ -54,7 +54,10 @@ export function defaultHeadLayers(belt) {
  * @returns {{layers: number, sprayLevel: number}}
  */
 export function headState(belt, options = {}) {
-    const signal = parseBeltSignal(belt.parameters, {format: options.format});
+    const signal = parseBeltSignal(belt.parameters, {
+        format: options.format,
+        markerMode: options.markerMode,
+    });
     let layers;
     if (signal.hasSignal) {
         layers = signal.stackLayers;
@@ -85,7 +88,10 @@ export function headState(belt, options = {}) {
  * @returns {{layers: number, sprayLevel: number, capacity: number, sprayerLevels: number[]}}
  */
 export function advanceCell(belt, state, devices, options = {}) {
-    const signal = parseBeltSignal(belt.parameters, {format: options.format});
+    const signal = parseBeltSignal(belt.parameters, {
+        format: options.format,
+        markerMode: options.markerMode,
+    });
     let layers = state.layers;
     let sprayLevel = state.sprayLevel;
     if (signal.hasSignal) {

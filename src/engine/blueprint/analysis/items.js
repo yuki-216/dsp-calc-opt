@@ -96,7 +96,10 @@ export function resolveBeltItems(graph, ctx) {
     // ---- 直接证据：带标记 ----
     for (const belt of graph.belts.values()) {
         const component = componentOf(belt.index);
-        const signal = parseBeltSignal(belt.parameters, {format: ctx.signalFormat});
+        const signal = parseBeltSignal(belt.parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        });
         if (signal.hasMarker) {
             checkItemKnown(signal.itemId, `带 ${belt.index} 的物品标记`);
             pushEvidence(component, signal.itemId, 'belt-marker', {beltIndex: belt.index});

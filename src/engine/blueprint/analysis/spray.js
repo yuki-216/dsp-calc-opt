@@ -127,7 +127,10 @@ export function resolveSprayLevels(graph, beltItems, ctx) {
 
     // 带信号 B：直接携带喷涂等级
     for (const belt of graph.belts.values()) {
-        const signal = parseBeltSignal(belt.parameters, {format: ctx.signalFormat});
+        const signal = parseBeltSignal(belt.parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        });
         if (signal.hasSignal && signal.sprayLevel > 0) {
             levels.add(signal.sprayLevel);
             sources.push({
@@ -222,7 +225,10 @@ function pointToSegmentDistance(point, a, b) {
 function feedFromBelt(graph, beltIndex, beltItems, ctx) {
     const belt = graph.belts.get(beltIndex);
     if (!belt) return null;
-    const marker = parseBeltSignal(belt.parameters, {format: ctx.signalFormat}).itemId;
+    const marker = parseBeltSignal(belt.parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        }).itemId;
     return {
         kind: 'belt',
         index: belt.index,
@@ -243,7 +249,10 @@ function findFeed(sprayer, graph, beltItems, ctx) {
     const belts = [...graph.belts.values()].sort((a, b) => a.index - b.index);
     for (const belt of belts) {
         if (belt.downstream?.kind === 'sprayer' && belt.downstream.index === sprayer.index) {
-            const marker = parseBeltSignal(belt.parameters, {format: ctx.signalFormat}).itemId;
+            const marker = parseBeltSignal(belt.parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        }).itemId;
             return {
                 kind: 'belt',
                 index: belt.index,
