@@ -1,16 +1,15 @@
 /**
- * 喷涂：有效喷涂机、供料带等级、带信号 B、全图唯一增产剂等级。
+ * 喷涂：有效喷涂机、供料带等级、全图唯一增产剂等级。
  *
  * 规则（实施计划 A3 / CONTEXT）：
  *  - 2313 必须有实际涂料进料（带→喷涂机 或 分拣器→喷涂机）；无供料 = 无效；
  *  - 供料带标记 1141/1142/1143 → 等级 1/2/3；无标记按全局 Mk.III 默认；
- *  - 带信号 B 也可提供喷涂等级（B=1/2..3/4..9）；
  *  - 全图收集到的等级必须唯一，否则整图拒绝。
  */
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    PROLIFERATOR_ITEM_LEVEL, parseBeltSignal,
+    PROLIFERATOR_ITEM_LEVEL,
 } from './rules.js';
 import {getDefaultColliderCatalog} from './collision/catalog.js';
 import {poseToLocal} from './collision/frame.js';
@@ -79,10 +78,9 @@ export function attachBeltDevices(graph, options = {}) {
  *
  * @param {Object} graph
  * @param {Map<number, number>} beltItems 带 → 物品
- * @param {{signalFormat?: string}} ctx
  * @returns {{level: number, sources: Array}} level=0 表示全图无喷涂
  */
-export function resolveSprayLevels(graph, beltItems, ctx) {
+export function resolveSprayLevels(graph, beltItems) {
     const sources = [];
     const levels = new Set();
 
@@ -91,8 +89,8 @@ export function resolveSprayLevels(graph, beltItems, ctx) {
     for (const sprayer of graph.sprayers.values()) {
         if (!sprayer.attachedBelt) continue;
         const feed = (sprayer.feedBelt !== null && sprayer.feedBelt !== undefined
-            ? feedFromBelt(graph, sprayer.feedBelt, beltItems, ctx)
-            : null) || findFeed(sprayer, graph, beltItems, ctx);
+            ? feedFromBelt(graph, sprayer.feedBelt, beltItems)
+            : null) || findFeed(sprayer, graph, beltItems);
         sprayer.feed = feed;
         if (!feed) {
             graph.warnings.push({
@@ -123,22 +121,6 @@ export function resolveSprayLevels(graph, beltItems, ctx) {
             feedItemId: feed.itemId,
             feedKind: feed.kind,
         });
-    }
-
-    // 带信号 B：直接携带喷涂等级
-    for (const belt of graph.belts.values()) {
-        const signal = parseBeltSignal(belt.parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        });
-        if (signal.hasSignal && signal.sprayLevel > 0) {
-            levels.add(signal.sprayLevel);
-            sources.push({
-                kind: 'belt-signal',
-                beltIndex: belt.index,
-                level: signal.sprayLevel,
-            });
-        }
     }
 
     if (levels.size > 1) {
@@ -222,13 +204,12 @@ function pointToSegmentDistance(point, a, b) {
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-function feedFromBelt(graph, beltIndex, beltItems, ctx) {
+function feedFromBelt(graph, beltIndex, beltItems) {
     const belt = graph.belts.get(beltIndex);
     if (!belt) return null;
-    const marker = parseBeltSignal(belt.parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        }).itemId;
+    const marker = Number.isInteger(belt.parameters?.[0]) && belt.parameters[0] > 0
+        ? belt.parameters[0]
+        : 0;
     return {
         kind: 'belt',
         index: belt.index,
@@ -242,17 +223,15 @@ function feedFromBelt(graph, beltIndex, beltItems, ctx) {
  * @param {Object} sprayer
  * @param {Object} graph
  * @param {Map<number, number>} beltItems
- * @param {{signalFormat?: string}} ctx
  * @returns {{kind: 'belt'|'inserter', index: number, itemId: number}|null}
  */
-function findFeed(sprayer, graph, beltItems, ctx) {
+function findFeed(sprayer, graph, beltItems) {
     const belts = [...graph.belts.values()].sort((a, b) => a.index - b.index);
     for (const belt of belts) {
         if (belt.downstream?.kind === 'sprayer' && belt.downstream.index === sprayer.index) {
-            const marker = parseBeltSignal(belt.parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        }).itemId;
+            const marker = Number.isInteger(belt.parameters?.[0]) && belt.parameters[0] > 0
+                ? belt.parameters[0]
+                : 0;
             return {
                 kind: 'belt',
                 index: belt.index,

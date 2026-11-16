@@ -212,7 +212,6 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
     function layBeltPath(points, level, stub, marker = null) {
         const cells = polyCells(points);
         const markerItemId = marker ? (itemIdByName.get(marker.item) || 0) : 0;
-        const markerSignal = marker ? (marker.signal || 0) : 0;
         cells.forEach((c, i) => {
             take(c.x, c.y, `belt path#${beltPathSeq}`);
             const b = {
@@ -225,8 +224,8 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                 pathId: beltPathSeq,
                 key: `belt:${beltPathSeq}:${i}`,
                 stub: i === 0 && stub ? {...stub} : null,
-                // parameters[0]=物品标记，[1]=六位信号（0=无信号）；供料 stub 写生成速度
-                parameters: i === 0 && markerItemId ? [markerItemId, markerSignal] : [],
+                // 只写物品标记；parameters[1] 固定 0（分析器不读取标记代号）
+                parameters: i === 0 && markerItemId ? [markerItemId, 0] : [],
             };
             if (i < cells.length - 1) {
                 const n = cells[i + 1];
@@ -310,8 +309,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             layBeltPath([
                 {x: entry, y: lane.y},
                 {x: plan.laneEnd, y: lane.y},
-            ], lane.level, {item: lane.item, rate: lane.rate, side: 'in'},
-            {item: lane.item, signal: Math.min(999999, Math.ceil(lane.rate) * 100)});
+            ], lane.level, {item: lane.item, rate: lane.rate, side: 'in'}, {item: lane.item});
             stats.stubs.push({kind: 'in', item: lane.item, rate: lane.rate});
         }
     }

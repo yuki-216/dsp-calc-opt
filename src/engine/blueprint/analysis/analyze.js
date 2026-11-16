@@ -6,10 +6,7 @@
  * 分析核心不依赖 DOM、计算器状态或 Vite 数据集。
  */
 
-import {
-    ANALYSIS_ERROR, AnalysisError,
-    DEFAULT_SIGNAL_FORMAT, SIGNAL_FORMAT,
-} from './rules.js';
+import {ANALYSIS_ERROR, AnalysisError} from './rules.js';
 import {buildAnalysisGraph} from './graph.js';
 import {findDenseMergeCandidates, denseWarnings} from './dense-candidates.js';
 import {attachBeltDevices, resolveSprayLevels} from './spray.js';
@@ -29,57 +26,34 @@ export {createAnalysisContext, analyzeBlueprint};
 
 /**
  * 从原始数据构造分析上下文。
+ * 分析器只读取带 parameters[0] 的物品标记，不解释 parameters[1]。
  * @param {{recipes: Array, items: Array}} rawData data/<源>.json
- * @param {{signalFormat?: 'AAAABC'|'BCAAAA'}} [options]
- * @returns {{recipes: Map<number, Object>, items: Map<number, Object>, signalFormat: string}}
+ * @returns {{recipes: Map<number, Object>, items: Map<number, Object>}}
  */
-function createAnalysisContext(rawData, options = {}) {
+function createAnalysisContext(rawData) {
     if (!rawData || !Array.isArray(rawData.recipes) || !Array.isArray(rawData.items)) {
         throw new Error('createAnalysisContext 需要 {recipes, items} 原始数据');
     }
     return {
         recipes: new Map(rawData.recipes.filter((recipe) => recipe && recipe.ID > 0).map((recipe) => [recipe.ID, recipe])),
         items: new Map(rawData.items.filter((item) => item && item.ID > 0).map((item) => [item.ID, item])),
-        signalFormat: options.signalFormat === SIGNAL_FORMAT.BCAAAA
-            ? SIGNAL_FORMAT.BCAAAA
-            : DEFAULT_SIGNAL_FORMAT,
-        // 'signal' | 'rate' | 'auto'；auto 按蓝图来源描述识别戴森球盒子工具
-        markerMode: options.markerMode || 'auto',
     };
-}
-
-/**
- * parameters[1] 的解释方式：
- *  - 'rate'：戴森球盒子等工具写的是生成速度（件/min），不是六位信号；
- *  - 'signal'：玩家/社区六位信号 AAAABC/BCAAAA；
- *  - 'auto'：描述/名称含“戴森球盒子”或“dyson-sphere-box”时按 rate，否则 signal。
- * @param {Object} doc
- * @param {Object} ctx
- * @returns {'rate'|'signal'}
- */
-function resolveMarkerMode(doc, ctx) {
-    if (ctx.markerMode === 'rate' || ctx.markerMode === 'signal') return ctx.markerMode;
-    const text = `${doc?.description || ''} ${doc?.name || ''}`;
-    return /戴森球盒子|dyson[- ]?sphere[- ]?box/i.test(text) ? 'rate' : 'signal';
 }
 
 /**
  * 分析蓝图文档。
  * @param {Object} doc decodeBlueprint 结果
- * @param {{recipes: Map<number, Object>, items: Map<number, Object>, signalFormat?: string}} ctx
+ * @param {{recipes: Map<number, Object>, items: Map<number, Object>}} ctx
  * @returns {Object} 报告（ok:false 时无部分产量）
  */
 function analyzeBlueprint(doc, ctx) {
     if (!ctx || !(ctx.recipes instanceof Map) || !(ctx.items instanceof Map)) {
         throw new Error('analyzeBlueprint 需要 createAnalysisContext 注入的游戏数据');
     }
-    const markerMode = resolveMarkerMode(doc, ctx);
-    const analysisCtx = {...ctx, markerMode};
     let graph = null;
     const diagnostics = {
         denseCandidates: [],
         itemEvidence: [],
-        markerMode,
         runs: [],
         machineRates: [],
         beltUtilization: [],
@@ -87,7 +61,7 @@ function analyzeBlueprint(doc, ctx) {
         sprayerSources: [],
     };
     try {
-        graph = buildAnalysisGraph(doc, analysisCtx);
+        graph = buildAnalysisGraph(doc, ctx);
 
         const dense = findDenseMergeCandidates(graph);
         graph.warnings.push(...denseWarnings(dense));
@@ -101,13 +75,13 @@ function analyzeBlueprint(doc, ctx) {
         }
 
         attachBeltDevices(graph, {catalog: ctx.colliderCatalog});
-        const itemInfo = resolveBeltItems(graph, analysisCtx);
+        const itemInfo = resolveBeltItems(graph, ctx);
         diagnostics.itemEvidence = itemInfo.evidence;
 
-        const spray = resolveSprayLevels(graph, itemInfo.beltItems, analysisCtx);
+        const spray = resolveSprayLevels(graph, itemInfo.beltItems);
         diagnostics.sprayerSources = spray.sources;
 
-        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, analysisCtx);
+        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray);
         diagnostics.runs = flow.runs;
         diagnostics.machineRates = flow.machineRates;
         diagnostics.beltUtilization = flow.beltUsage;
@@ -118,13 +92,13 @@ function analyzeBlueprint(doc, ctx) {
             utilization: value.capacity > 0 ? value.flow / value.capacity : 0,
         }));
 
-        const power = analysisCtx.power === false ? null : analyzePower(graph, {
-            ...(analysisCtx.power || {}),
+        const power = ctx.power === false ? null : analyzePower(graph, {
+            ...(ctx.power || {}),
             sorterUtilization: diagnostics.sorterUtilization,
         });
         if (power) graph.warnings.push(...power.warnings);
 
-        const collision = analysisCtx.collision === false
+        const collision = ctx.collision === false
             ? null
             : analyzeCollision(graph, {catalog: ctx.colliderCatalog});
         if (collision) graph.warnings.push(...collision.warnings);

@@ -8,14 +8,14 @@
  *    不静默均分；多个不同配方消费者共享且供给不足时给出 AN_W_UNSORTED_FLOW；
  *  - 机器执行率迭代到稳定；不收敛视为不支持。
  *
- * 口径：原料边界按当前运力供料（信号 AAAA 或满运力）；机器执行率受输入可得量、
+ * 口径：原料边界按满物理带速 × 头部层数供料（无头带 1 层、物流塔出带 4 层）；
+ * 不读取带 parameters[1] 的标记代号/速率。机器执行率受输入可得量、
  * 分拣器运力、输出带容量与输出分拣器运力共同约束；最终产物/塔仓剩余由 final-products 汇总。
  */
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
     PRODUCTION_MODE, PROLIFERATOR_EFFECTS,
-    beltPhysicalSpeed, parseBeltSignal,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
 
@@ -29,12 +29,10 @@ const UTILIZATION_REPORT_THRESHOLD = 0.9;
  * @param {Object} graph
  * @param {Map<number, number>} beltItems
  * @param {{level: number, sources: Array}} sprayInfo
- * @param {{format?: string}} ctx
  * @returns {Object}
  */
-export function solveStaticFlow(graph, beltItems, sprayInfo, ctx) {
+export function solveStaticFlow(graph, beltItems, sprayInfo) {
     const runs = buildRuns(graph, beltItems);
-    warnIntermediateMarkers(runs, graph, ctx);
     if (runs.length === 0 && graph.belts.size > 0) {
         throw new AnalysisError(
             ANALYSIS_ERROR.UNSUPPORTED_FLOW,
@@ -50,15 +48,15 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, ctx) {
 
     const devices = indexBeltDevices(graph);
     const order = topoOrder(runs);
-    computeCellStates(order, runs, devices, ctx);
+    computeCellStates(order, runs, devices);
 
-    const specs = collectMachinePorts(graph, beltItems, runOfBelt, ctx);
+    const specs = collectMachinePorts(graph, beltItems, runOfBelt);
     const effects = prepareMachineRates(graph, specs, sprayInfo, runs);
     detectMachineCycles(graph);
     const events = buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects);
     warnUnsortedConsumers(runs, events, graph);
 
-    const flow = solveRates(order, runs, events, effects, graph, ctx);
+    const flow = solveRates(order, runs, events, effects, graph);
     addMachineFlowBottlenecks(flow, graph, effects);
 
     return {
@@ -169,25 +167,6 @@ function buildRuns(graph, beltItems) {
     return runs;
 }
 
-/**
- * 头部标记带速率、但该 run 有生产者插入：标记只作物品/速率标注，不作为外部供料。
- * 戴森球盒子会给中间产物带也写速率标记，这种情况必须只提示、不凭空加流量。
- */
-function warnIntermediateMarkers(runs, graph, ctx) {
-    for (const run of runs) {
-        if (run.head.kind !== 'external' || !run.hasProducer || run.cells.length === 0) continue;
-        const signal = parseBeltSignal(run.cells[0].parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        });
-        if (signal.speed === null) continue;
-        graph.warnings.push({
-            code: ANALYSIS_WARNING.MARKER_ANNOTATION,
-            message: `带 ${run.cells[0].index} 头部标记速率 ${signal.speed}/min，但该带链有生产者插入；按标注处理，不作为外部供料`,
-        });
-    }
-}
-
 function describeHead(belt, graph) {
     if (belt.upstreamBelts.length > 1) {
         return {kind: 'merge', upstreamBelts: belt.upstreamBelts};
@@ -234,7 +213,7 @@ function topoOrder(runs) {
 // 每格层数/喷涂/容量
 // ---------------------------------------------------------------------------
 
-function computeCellStates(order, runs, devices, ctx) {
+function computeCellStates(order, runs, devices) {
     for (const run of order) {
         const first = run.cells[0];
         const upstreamLayers = [];
@@ -249,17 +228,12 @@ function computeCellStates(order, runs, devices, ctx) {
             }
         }
         let state = headState(first, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
             upstreamLayers,
             upstreamSprayLevels,
         });
         run.cellStates = [];
         for (const belt of run.cells) {
-            state = advanceCell(belt, state, devices, {
-                format: ctx.signalFormat,
-                markerMode: ctx.markerMode,
-            });
+            state = advanceCell(belt, state, devices);
             run.cellStates.push(state);
         }
         run.tailState = state;
@@ -735,13 +709,13 @@ function warnUnsortedConsumers(runs, events, graph) {
 // 迭代求解
 // ---------------------------------------------------------------------------
 
-function solveRates(order, runs, events, effects, graph, ctx) {
+function solveRates(order, runs, events, effects, graph) {
     const machines = [...graph.machines.values()];
     for (const machine of machines) machine.rate = 1;
 
     let pass = null;
     for (let iteration = 0; iteration < MAX_SOLVE_ITERATIONS; iteration += 1) {
-        pass = runPass(order, runs, events, effects, graph, ctx);
+        pass = runPass(order, runs, events, effects, graph);
         let maxDelta = 0;
         for (const machine of machines) {
             const effect = effects.get(machine.index);
@@ -796,7 +770,7 @@ function solveRates(order, runs, events, effects, graph, ctx) {
     };
 }
 
-function runPass(order, runs, events, effects, graph, ctx) {
+function runPass(order, runs, events, effects, graph) {
     const received = new Map();
     const inserted = new Map();
     const remainingInput = new Map();
@@ -865,10 +839,10 @@ function runPass(order, runs, events, effects, graph, ctx) {
         }
     }
 
-    const demands = computeRunDemands(order, runs, events, effects, ctx);
+    const demands = computeRunDemands(order, runs, events, effects);
     for (const run of order) {
         const headStateInfo = run.cellStates[0];
-        let flow = headFlow(run, runs, headStateInfo, ctx, demands);
+        let flow = headFlow(run, runs, headStateInfo, demands);
         // 外部来源（塔/仓出带）跟踪：按比例归属被消耗的部分
         if (run.head.kind === 'station') {
             run.externalRemaining = flow;
@@ -890,8 +864,8 @@ function runPass(order, runs, events, effects, graph, ctx) {
 
         // 同一带链上的多个相同机器按需求比例分享可得流量（等价机器对称分配），
         // 避免"第一台先拿光、其余全饿死"的假瓶颈。
-        applyOutputShares(run, runs, events, remainingOutput, ctx, demands);
-        applyFairShares(run, runs, events, remainingInput, remainingOutput, ctx, demands);
+        applyOutputShares(run, runs, events, remainingOutput, demands);
+        applyFairShares(run, runs, events, remainingInput, remainingOutput, demands);
 
         for (let cellIndex = 0; cellIndex < run.cells.length; cellIndex += 1) {
             const belt = run.cells[cellIndex];
@@ -1017,7 +991,7 @@ function runPass(order, runs, events, effects, graph, ctx) {
  * “先到先得”把后面的生产者永久锁死（生成器一行为 10 台机器，若只让前 6 台
  * 插入，它们会被错误地判成停机）。
  */
-function applyOutputShares(run, runs, events, remainingOutput, ctx, demands) {
+function applyOutputShares(run, runs, events, remainingOutput, demands) {
     let totalDemand = 0;
     let producerCount = 0;
     for (const cell of events.insertions[run.id]) {
@@ -1036,7 +1010,7 @@ function applyOutputShares(run, runs, events, remainingOutput, ctx, demands) {
 
     const capacities = run.cellStates.map((state) => state.capacity);
     const runCapacity = capacities.length > 0 ? Math.min(...capacities) : 0;
-    const head = headFlow(run, runs, run.cellStates[0], ctx, demands);
+    const head = headFlow(run, runs, run.cellStates[0], demands);
     const available = Math.max(0, runCapacity - head);
     const share = Math.min(1, available / totalDemand);
     for (const cell of events.insertions[run.id]) {
@@ -1055,7 +1029,7 @@ function applyOutputShares(run, runs, events, remainingOutput, ctx, demands) {
  * 按“本 run 可得流量 / 全体机器输入需求”的比例给每个机器输入事件设置取料上限。
  * 只有多个消费者时才生效；单消费者保持原样。
  */
-function applyFairShares(run, runs, events, remainingInput, remainingOutput, ctx, demands) {
+function applyFairShares(run, runs, events, remainingInput, remainingOutput, demands) {
     let totalDemand = 0;
     let consumerCount = 0;
     for (const cell of events.removals[run.id]) {
@@ -1073,7 +1047,7 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, ctx
         return;
     }
 
-    let budget = headFlow(run, runs, run.cellStates[0], ctx, demands);
+    let budget = headFlow(run, runs, run.cellStates[0], demands);
     for (let cellIndex = 0; cellIndex < run.cells.length; cellIndex += 1) {
         for (const event of events.insertions[run.id][cellIndex]) {
             if (event.kind === 'machine-output') {
@@ -1152,7 +1126,7 @@ function noteSorterLimit(pass, event, actual) {
  * 否则输入带利用率与瓶颈会被高估。需求来自本 run 的取料事件（按分拣器容量
  * 分摊机器满负荷需求）以及下游并带 run 的需求份额；汇（塔/仓/喷涂机）视为无限需求。
  */
-function computeRunDemands(order, runs, events, effects, ctx) {
+function computeRunDemands(order, runs, events, effects) {
     const local = new Map();
     const groups = new Map();
     for (const run of runs) local.set(run.id, 0);
@@ -1212,16 +1186,9 @@ function computeRunDemands(order, runs, events, effects, ctx) {
             value = run.mergePredecessorRuns.reduce((sum, id) => sum + availabilityOf(runs[id]), 0);
         } else if (run.head.kind === 'station' || run.head.kind === 'storage') {
             value = run.cellStates[0]?.capacity || 0;
-        } else if (run.head.kind === 'external') {
-            if (!run.hasProducer) {
-                const signal = parseBeltSignal(run.cells[0].parameters, {
-                    format: ctx.signalFormat,
-                    markerMode: ctx.markerMode,
-                });
-                value = signal.speed !== null
-                    ? Math.min(signal.speed, beltPhysicalSpeed(run.cells[0].level))
-                    : (run.cellStates[0]?.capacity || 0);
-            }
+        } else if (run.head.kind === 'external' && !run.hasProducer) {
+            // 无头原料带：满物理带速 × 1 层（cellStates[0].capacity 已含默认层数）。
+            value = run.cellStates[0]?.capacity || 0;
         }
         availability.set(run.id, value);
         return value;
@@ -1255,9 +1222,8 @@ function computeRunDemands(order, runs, events, effects, ctx) {
     }
 }
 
-function headFlow(run, runs, firstState, ctx, demands) {
+function headFlow(run, runs, firstState, demands) {
     const head = run.head;
-    const firstBelt = run.cells[0];
     if (head.kind === 'merge') {
         return run.mergePredecessorRuns.reduce((sum, id) => sum + (runs[id]?.tailFlow || 0), 0);
     }
@@ -1265,20 +1231,11 @@ function headFlow(run, runs, firstState, ctx, demands) {
 
     let available;
     if (head.kind === 'station' || head.kind === 'storage') {
+        // 塔/仓出带：满物理带速 × 头部层数（塔默认 4 层）。
         available = firstState.capacity;
     } else {
-        const signal = parseBeltSignal(firstBelt.parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        });
-        if (run.hasProducer) {
-            // 有生产者插入时它是收集/连接带：头部标记只作物品/速率标注，不能当外部供料。
-            available = 0;
-        } else if (signal.speed !== null) {
-            available = Math.min(signal.speed, beltPhysicalSpeed(firstBelt.level));
-        } else {
-            available = firstState.capacity;
-        }
+        // 无头带：有生产者插入时是收集/连接带，不额外供料；否则按满物理带速 ×1 层。
+        available = run.hasProducer ? 0 : firstState.capacity;
     }
     const demand = demands.get(run.id) || 0;
     if (demand === Infinity) return available;

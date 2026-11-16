@@ -17,7 +17,7 @@ const MK3 = 1143;
 function resolve(buildings) {
     const graph = buildAnalysisGraph(makeDoc(buildings), ctx);
     attachBeltDevices(graph);
-    const spray = resolveSprayLevels(graph, new Map(), ctx);
+    const spray = resolveSprayLevels(graph, new Map());
     return {graph, spray};
 }
 
@@ -85,20 +85,22 @@ test('喷涂机供料也可由分拣器 FilterID 提供', () => {
     assert.equal(spray.level, 1);
 });
 
-test('带信号 B 直接提供喷涂等级', () => {
+test('带标记代号不再提供喷涂等级', () => {
     const {spray} = resolve([
-        belt(1, {parameters: [1007, 20]}), // AAAABC: 000020 → B=2 → 二级
+        belt(1, {parameters: [1007, 20]}), // 旧 B=2 信号，不再读取
     ]);
-    assert.equal(spray.level, 2);
-    assert.equal(spray.sources[0].kind, 'belt-signal');
+    assert.equal(spray.level, 0);
+    assert.equal(spray.sources.length, 0);
 });
 
-test('多个增产剂等级 → AN_E_MULTI_PROLIFERATOR', () => {
+test('多个有效喷涂机等级 → AN_E_MULTI_PROLIFERATOR', () => {
     assertAnalysisError(() => resolve([
         belt(1, {x: 0, y: 0, z: 0}),
         belt(2, {x: 5, y: 0, z: 0, parameters: [MK3, 0], output: 3}),
         sprayer(3, {x: 0, y: 0, z: 0}),
-        belt(5, {parameters: [1007, 10]}), // 000010 → B=1 → 一级
+        belt(4, {x: 10, y: 0, z: 0}),
+        belt(5, {x: 15, y: 0, z: 0, parameters: [MK1, 0], output: 6}),
+        sprayer(6, {x: 10, y: 0, z: 0}),
     ]), ANALYSIS_ERROR.MULTI_PROLIFERATOR);
 });
 

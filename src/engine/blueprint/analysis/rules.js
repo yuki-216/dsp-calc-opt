@@ -1,5 +1,5 @@
 /**
- * 蓝图分析基础规则：信号/集装/喷涂/运力/配方速率。
+ * 蓝图分析基础规则：物品标记/集装/喷涂/运力/配方速率。
  *
  * 全部为纯函数与常量，不依赖 DOM、计算器状态或具体数据集；游戏数据由调用方注入
  * （rawData.recipes / rawData.items）。口径来源见 CONTEXT.md 与实施计划 §2。
@@ -76,7 +76,6 @@ export const ANALYSIS_WARNING = {
     SPRAYER_NO_FEED: 'AN_W_SPRAYER_NO_FEED',
     PILER_NO_BELT: 'AN_W_PILER_NO_BELT',
     FACTORY_MISMATCH: 'AN_W_FACTORY_MISMATCH',
-    INVALID_SIGNAL: 'AN_W_INVALID_SIGNAL',
     INVALID_INSERTER_DISTANCE: 'AN_W_INVALID_INSERTER_DISTANCE',
     UNSORTED_FLOW: 'AN_W_UNSORTED_FLOW',
     STARVED_MACHINE: 'AN_W_STARVED_MACHINE',
@@ -86,7 +85,6 @@ export const ANALYSIS_WARNING = {
     OUTPUT_UNCONNECTED: 'AN_W_OUTPUT_UNCONNECTED',
     LENS_UNSUPPORTED: 'AN_W_LENS_UNSUPPORTED',
     SPRAYER_FEED_DEFAULT: 'AN_W_SPRAYER_FEED_DEFAULT',
-    MARKER_ANNOTATION: 'AN_W_MARKER_ANNOTATION',
     UNSUPPORTED_BUILDING: 'AN_W_UNSUPPORTED_BUILDING',
     POWER_UNCOVERED: 'AN_W_POWER_UNCOVERED',
     POWER_MULTI_NETWORK: 'AN_W_POWER_MULTI_NETWORK',
@@ -194,7 +192,10 @@ export function sprayLevelFromPoints(b) {
 }
 
 /**
- * 解析传送带物品标记/信号。
+ * 解析传送带物品标记/信号（格式工具）。
+ *
+ * 注意：分析器 v1.1 起不读取 parameters[1]；本函数仅保留用于读取外部工具/测试格式，
+ * 不参与静态流、喷涂或层数计算。
  *
  * parameters 语义（原生蓝图常见形式）：
  *   parameters[0] = 物品 ID（0/缺失 = 无物品标记）

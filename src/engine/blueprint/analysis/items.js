@@ -12,7 +12,6 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    parseBeltSignal,
 } from './rules.js';
 import {stationRoleKind} from './graph.js';
 
@@ -51,7 +50,7 @@ function formatIndexes(indexes, limit = 8) {
 /**
  * 推断全部带的物品。
  * @param {Object} graph buildAnalysisGraph 结果
- * @param {{items: Map<number, Object>, signalFormat?: string}} ctx
+ * @param {{items: Map<number, Object>}} ctx
  * @returns {{beltItems: Map<number, number>, components: Array, evidence: Array}}
  */
 export function resolveBeltItems(graph, ctx) {
@@ -96,19 +95,13 @@ export function resolveBeltItems(graph, ctx) {
     // ---- 直接证据：带标记 ----
     for (const belt of graph.belts.values()) {
         const component = componentOf(belt.index);
-        const signal = parseBeltSignal(belt.parameters, {
-            format: ctx.signalFormat,
-            markerMode: ctx.markerMode,
-        });
-        if (signal.hasMarker) {
-            checkItemKnown(signal.itemId, `带 ${belt.index} 的物品标记`);
-            pushEvidence(component, signal.itemId, 'belt-marker', {beltIndex: belt.index});
-        }
-        if (signal.invalid) {
-            graph.warnings.push({
-                code: ANALYSIS_WARNING.INVALID_SIGNAL,
-                message: `带 ${belt.index} 的信号 ${signal.rawSignal} 超过六位，已忽略`,
-            });
+        // 分析器只读取 parameters[0] 的物品标记；parameters[1] 的代号/速率不再解释。
+        const markerItemId = Number.isInteger(belt.parameters?.[0]) && belt.parameters[0] > 0
+            ? belt.parameters[0]
+            : 0;
+        if (markerItemId > 0) {
+            checkItemKnown(markerItemId, `带 ${belt.index} 的物品标记`);
+            pushEvidence(component, markerItemId, 'belt-marker', {beltIndex: belt.index});
         }
     }
 

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
-import {ANALYSIS_ERROR} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
     makeDoc, belt, inserter, machine,
@@ -10,6 +9,7 @@ import {
 
 const ctx = createVanillaAnalysisContext();
 const IRON_ORE = itemId('铁矿');
+const IRON_PLATE = itemId('铁块');
 const IRON_RECIPE = recipeId('铁块', 1);
 
 function chain(start, length, {x = 0, y = 0, parameters = []} = {}) {
@@ -26,11 +26,11 @@ function chain(start, length, {x = 0, y = 0, parameters = []} = {}) {
     return {buildings, first: start, last: start + length - 1};
 }
 
-/** 两条独立产线：原料带速率 30 与 60；信号模式下会解析出 B=3/B=6 两个喷涂等级 */
-function makeRateBlueprint(description) {
+/** 两条独立产线：原料带第二位分别为 30 与 60（速率或旧信号数字） */
+function makeMarkerBlueprint(description, secondValues = [30, 60]) {
     const buildings = [];
-    for (const [offset, rate] of [[0, 30], [1, 60]]) {
-        const input = chain(1 + offset * 100, 3, {x: offset * 20, parameters: [IRON_ORE, rate]});
+    for (const [offset, second] of secondValues.entries()) {
+        const input = chain(1 + offset * 100, 3, {x: offset * 20, parameters: [IRON_ORE, second]});
         const output = chain(10 + offset * 100, 2, {x: offset * 20, y: 5});
         buildings.push(
             ...input.buildings, ...output.buildings,
@@ -50,27 +50,25 @@ function makeRateBlueprint(description) {
     return doc;
 }
 
-test('戴森球盒子蓝图：parameters[1]=速率，不误判为喷涂等级', () => {
-    const report = analyzeBlueprint(makeRateBlueprint('戴森球盒子生成；需确认所有原料及副产物出口'), ctx);
+function assertFullBelt(report) {
     assert.equal(report.ok, true, report.message);
     assert.equal(report.spray.level, 0);
-    assert.equal(report.diagnostics.markerMode, 'rate');
-    const plate = report.products.find((product) => product.itemId === itemId('铁块'));
-    assert.ok(plate);
-    // 两条产线分别供 30/60，合计 90
-    assert.ok(Math.abs(plate.rate - 90) < 1e-6, `实际 ${plate.rate}`);
+    assert.equal(Object.hasOwn(report.diagnostics, 'markerMode'), false);
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    assert.ok(plate, '应产出铁块');
+    // 两条产线各受机器需求限制为 60/min；原料标记第二位不参与供料
+    assert.ok(Math.abs(plate.rate - 120) < 1e-6, `实际 ${plate.rate}`);
+}
+
+test('戴森球盒子速率标记：parameters[1] 不参与供料', () => {
+    assertFullBelt(analyzeBlueprint(makeMarkerBlueprint('戴森球盒子生成；需确认所有原料及副产物出口'), ctx));
 });
 
-test('普通描述仍按六位信号：30/60 被解析成 B=3/B=6 → 多喷涂等级', () => {
-    const report = analyzeBlueprint(makeRateBlueprint('普通测试蓝图'), ctx);
-    assert.equal(report.ok, false);
-    assert.equal(report.code, ANALYSIS_ERROR.MULTI_PROLIFERATOR);
-    assert.equal(report.diagnostics.markerMode, 'signal');
+test('普通六位信号：parameters[1] 不再解析为喷涂/层数', () => {
+    assertFullBelt(analyzeBlueprint(makeMarkerBlueprint('普通测试蓝图'), ctx));
 });
 
-test('显式 markerMode=rate 可覆盖描述', () => {
+test('旧 markerMode 选项不再影响分析', () => {
     const rateCtx = {...ctx, markerMode: 'rate'};
-    const report = analyzeBlueprint(makeRateBlueprint('普通测试蓝图'), rateCtx);
-    assert.equal(report.ok, true, report.message);
-    assert.equal(report.spray.level, 0);
+    assertFullBelt(analyzeBlueprint(makeMarkerBlueprint('普通测试蓝图'), rateCtx));
 });

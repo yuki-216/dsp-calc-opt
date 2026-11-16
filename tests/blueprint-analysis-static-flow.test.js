@@ -5,7 +5,7 @@ import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
 import {ANALYSIS_ERROR, ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
-    makeDoc, belt, inserter, machine, sprayer,
+    makeDoc, belt, inserter, machine, sprayer, station,
 } from './helpers/blueprint-fixture.js';
 
 const ctx = createVanillaAnalysisContext();
@@ -65,7 +65,7 @@ test('简单 DAG：铁矿 60/min → 铁块 60/min，地面出口为最终产物
     assert.equal(report.bottlenecks.some((entry) => entry.type === 'belt'), false);
 });
 
-test('信号生成速度 120/min 限制总产量', () => {
+test('标记代号不再限制生成速度：无头带按满带速供料', () => {
     const buildings = [];
     const input = beltChain(1, 4, {parameters: [IRON_ORE, 12001], y: 0}); // AAAABC: 0120/1层
     buildings.push(...input.buildings);
@@ -80,7 +80,8 @@ test('信号生成速度 120/min 限制总产量', () => {
     assert.equal(report.ok, true, report.message);
     const plate = report.products.find((product) => product.itemId === IRON_PLATE);
     assert.ok(plate, '应产出铁块');
-    assert.ok(Math.abs(plate.rate - 120) < 1e-6, `实际 ${plate.rate}`);
+    // 三台炉各需 60，合计 180；无头带满速 360，标记 120 不参与供料
+    assert.ok(Math.abs(plate.rate - 180) < 1e-6, `实际 ${plate.rate}`);
 });
 
 test('带容量成为瓶颈：7 台熔炉需 420/min，Mk.I 带只能供 360/min', () => {
@@ -102,6 +103,26 @@ test('带容量成为瓶颈：7 台熔炉需 420/min，Mk.I 带只能供 360/min
     const beltBottleneck = report.bottlenecks.find((entry) => entry.type === 'belt');
     assert.ok(beltBottleneck, '应报告输入带瓶颈');
     assert.ok(beltBottleneck.utilization >= 0.999);
+});
+
+test('物流塔出带按 4 层：Mk.I 可供应 7 台熔炉 420/min', () => {
+    const buildings = [];
+    const input = beltChain(1, 8, {y: 0, input: 50, inputFromSlot: 0});
+    buildings.push(...input.buildings);
+    for (let i = 0; i < 7; i += 1) {
+        const out = beltChain(10 + i * 5, 2, {y: 5 + i * 2});
+        buildings.push(...out.buildings);
+        buildings.push(machine(100 + i, {itemId: 2302, recipeId: IRON_RECIPE}));
+        buildings.push(inserter(200 + i, {from: input.first + 1 + i, to: 100 + i}));
+        buildings.push(inserter(210 + i, {from: 100 + i, to: out.first}));
+    }
+    buildings.push(station(50, {x: 20, y: 0, slots: [{itemId: IRON_ORE, role: 1}]}));
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    assert.ok(plate);
+    // 塔出带：360 × 4 = 1440 运力，7 台炉合计需 420，全部满足
+    assert.ok(Math.abs(plate.rate - 420) < 1e-6, `实际 ${plate.rate}`);
 });
 
 test('分拣器运力成为瓶颈：距 2 黄抓 45/min 限制电路板进料', () => {
@@ -184,7 +205,7 @@ test('同一带链多消费者共享：按上游优先，给出提示但不静�
     assert.ok(report.warnings.some((warning) => warning.code === ANALYSIS_WARNING.UNSORTED_FLOW));
 });
 
-test('中间产物带标记速率只作标注，不作为外部供料', () => {
+test('中间产物带标记代号不参与流量，仍由生产者供料', () => {
     const doc = singleMachineDoc({inputItem: IRON_ORE, outputItem: IRON_PLATE});
     // 输出带头部写 999/min 速率标记，但该带由机器生产者供料
     doc.output.buildings[0].parameters = [IRON_PLATE, 999];
@@ -193,5 +214,4 @@ test('中间产物带标记速率只作标注，不作为外部供料', () => {
     const plate = report.products.find((product) => product.itemId === IRON_PLATE);
     assert.ok(plate);
     assert.ok(Math.abs(plate.rate - 60) < 1e-6, `实际 ${plate.rate}`);
-    assert.ok(report.warnings.some((warning) => warning.code === ANALYSIS_WARNING.MARKER_ANNOTATION));
 });

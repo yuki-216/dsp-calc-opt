@@ -221,8 +221,8 @@ function toCodecBuilding(b, index) {
     if (b.type === 'machine') {
         base.recipeId = b.recipeId || 0;
     }
-    // 带标记由 row-layout 写在每条路径起点（parameters=[物品ID, 六位信号]），
-    // 这里不再按 stub 覆盖，避免把速率整数写成非法信号。
+    // 带标记由 row-layout 写在每条路径起点（parameters=[物品ID, 0]），
+    // 分析器只读取物品 ID；这里不再按 stub 覆盖。
     return base;
 }
 

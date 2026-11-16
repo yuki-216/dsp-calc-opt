@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
-import {analyzeBlueprint, createAnalysisContext, parseBeltSignal} from '../src/engine/blueprint/analysis/analyze.js';
+import {analyzeBlueprint, createAnalysisContext} from '../src/engine/blueprint/analysis/analyze.js';
 import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
 
 const server = await getViteServer();
@@ -71,7 +71,8 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     const gear = report.products.find((product) => product.itemName === '齿轮');
     assert.ok(gear, '应识别到最终产物齿轮');
     assert.equal(gear.kind, 'final');
-    assert.ok(Math.abs(gear.rate - 10) < 1e-6, `齿轮产量应为 10/min，实际 ${gear.rate}`);
+    // 分析器不读取源 stub 速率标记：无头原料带按满带速 360/min 供料。
+    assert.ok(Math.abs(gear.rate - 360) < 1e-6, `齿轮满带速产量应为 360/min，实际 ${gear.rate}`);
     const plate = report.products.find((product) => product.itemName === '铁块');
     assert.equal(plate.kind, 'intermediate');
 
@@ -79,13 +80,12 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     assert.ok(report.diagnostics.itemEvidence.length > 0);
     assert.ok(report.diagnostics.itemEvidence.every((entry) => entry.source === 'belt-marker'));
 
-    // 生成器每条带起点都写标记：源 stub 带生成速度信号
-    const sourceStub = doc.buildings.find((building) =>
-        building.itemId >= 2001 && building.itemId <= 2003 && building.parameters[0] > 0 &&
-        building.parameters[1] > 0);
-    assert.ok(sourceStub, '应至少有一个带生成速度信号的源 stub');
-    const sourceSignal = parseBeltSignal(sourceStub.parameters);
-    assert.ok(sourceSignal.speed > 0, '源 stub 信号应解析出生成速度');
+    // 生成器每条带起点只写物品标记，parameters[1] 固定 0
+    const markedBelts = doc.buildings.filter((building) =>
+        building.itemId >= 2001 && building.itemId <= 2003 && building.parameters[0] > 0);
+    assert.ok(markedBelts.length > 0, '应至少有一个带物品标记的路径起点');
+    assert.ok(markedBelts.every((building) => building.parameters[1] === 0),
+        '生成器不应再写速率/信号代号');
 });
 
 test('集成：M2 蓝图不减产降级并严格回写', async () => {
@@ -110,7 +110,7 @@ test('集成：M2 蓝图不减产降级并严格回写', async () => {
     assert.ok(optimized.savings.delta > 0);
     const gear = optimized.after.products.find((product) => product.itemName === '齿轮');
     assert.ok(gear);
-    assert.ok(Math.abs(gear.rate - 10) < 1e-6, `降级后齿轮产量应保持 10，实际 ${gear.rate}`);
+    assert.ok(Math.abs(gear.rate - 360) < 1e-6, `降级后齿轮满带速产量应保持 360，实际 ${gear.rate}`);
 
     const decoded = decodeBlueprint(optimized.blueprint, true);
     assert.equal(decoded.buildings.length, doc.buildings.length);
