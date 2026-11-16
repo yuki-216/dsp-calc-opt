@@ -34,6 +34,7 @@ const UTILIZATION_REPORT_THRESHOLD = 0.9;
  */
 export function solveStaticFlow(graph, beltItems, sprayInfo, ctx) {
     const runs = buildRuns(graph, beltItems);
+    warnIntermediateMarkers(runs, graph, ctx);
     if (runs.length === 0 && graph.belts.size > 0) {
         throw new AnalysisError(
             ANALYSIS_ERROR.UNSUPPORTED_FLOW,
@@ -166,6 +167,25 @@ function buildRuns(graph, beltItems) {
         }
     }
     return runs;
+}
+
+/**
+ * 头部标记带速率、但该 run 有生产者插入：标记只作物品/速率标注，不作为外部供料。
+ * 戴森球盒子会给中间产物带也写速率标记，这种情况必须只提示、不凭空加流量。
+ */
+function warnIntermediateMarkers(runs, graph, ctx) {
+    for (const run of runs) {
+        if (run.head.kind !== 'external' || !run.hasProducer || run.cells.length === 0) continue;
+        const signal = parseBeltSignal(run.cells[0].parameters, {
+            format: ctx.signalFormat,
+            markerMode: ctx.markerMode,
+        });
+        if (signal.speed === null) continue;
+        graph.warnings.push({
+            code: ANALYSIS_WARNING.MARKER_ANNOTATION,
+            message: `带 ${run.cells[0].index} 头部标记速率 ${signal.speed}/min，但该带链有生产者插入；按标注处理，不作为外部供料`,
+        });
+    }
 }
 
 function describeHead(belt, graph) {
@@ -1193,12 +1213,15 @@ function computeRunDemands(order, runs, events, effects, ctx) {
         } else if (run.head.kind === 'station' || run.head.kind === 'storage') {
             value = run.cellStates[0]?.capacity || 0;
         } else if (run.head.kind === 'external') {
-            const signal = parseBeltSignal(run.cells[0].parameters, {
-                format: ctx.signalFormat,
-                markerMode: ctx.markerMode,
-            });
-            if (signal.speed !== null) value = Math.min(signal.speed, beltPhysicalSpeed(run.cells[0].level));
-            else if (!run.hasProducer) value = run.cellStates[0]?.capacity || 0;
+            if (!run.hasProducer) {
+                const signal = parseBeltSignal(run.cells[0].parameters, {
+                    format: ctx.signalFormat,
+                    markerMode: ctx.markerMode,
+                });
+                value = signal.speed !== null
+                    ? Math.min(signal.speed, beltPhysicalSpeed(run.cells[0].level))
+                    : (run.cellStates[0]?.capacity || 0);
+            }
         }
         availability.set(run.id, value);
         return value;
@@ -1248,11 +1271,11 @@ function headFlow(run, runs, firstState, ctx, demands) {
             format: ctx.signalFormat,
             markerMode: ctx.markerMode,
         });
-        if (signal.speed !== null) {
-            available = Math.min(signal.speed, beltPhysicalSpeed(firstBelt.level));
-        } else if (run.hasProducer) {
-            // 有生产者插入时它是收集/连接带，头部不能凭空补满
+        if (run.hasProducer) {
+            // 有生产者插入时它是收集/连接带：头部标记只作物品/速率标注，不能当外部供料。
             available = 0;
+        } else if (signal.speed !== null) {
+            available = Math.min(signal.speed, beltPhysicalSpeed(firstBelt.level));
         } else {
             available = firstState.capacity;
         }

@@ -183,3 +183,15 @@ test('同一带链多消费者共享：按上游优先，给出提示但不静�
     assert.equal(report.ok, true, report.message);
     assert.ok(report.warnings.some((warning) => warning.code === ANALYSIS_WARNING.UNSORTED_FLOW));
 });
+
+test('中间产物带标记速率只作标注，不作为外部供料', () => {
+    const doc = singleMachineDoc({inputItem: IRON_ORE, outputItem: IRON_PLATE});
+    // 输出带头部写 999/min 速率标记，但该带由机器生产者供料
+    doc.output.buildings[0].parameters = [IRON_PLATE, 999];
+    const report = analyzeBlueprint(makeDoc(doc.buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    assert.ok(plate);
+    assert.ok(Math.abs(plate.rate - 60) < 1e-6, `实际 ${plate.rate}`);
+    assert.ok(report.warnings.some((warning) => warning.code === ANALYSIS_WARNING.MARKER_ANNOTATION));
+});
