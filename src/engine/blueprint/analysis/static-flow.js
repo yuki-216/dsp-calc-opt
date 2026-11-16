@@ -18,6 +18,7 @@ import {
     PRODUCTION_MODE, PROLIFERATOR_EFFECTS,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
+import {buildRunGraph} from './run-graph.js';
 
 const MAX_SOLVE_ITERATIONS = 80;
 const RATE_EPSILON = 1e-7;
@@ -31,7 +32,7 @@ const UTILIZATION_REPORT_THRESHOLD = 0.9;
  * @param {{level: number, sources: Array}} sprayInfo
  * @returns {Object}
  */
-export function solveStaticFlow(graph, beltItems, sprayInfo) {
+export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
     const runs = buildRuns(graph, beltItems);
     if (runs.length === 0 && graph.belts.size > 0) {
         throw new AnalysisError(
@@ -68,6 +69,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo) {
             tailFlow: run.tailFlow,
             hasProducer: run.hasProducer,
         })),
+        runGraph: buildRunGraph({graph, runs, specs, flow, items: options.items || null}),
         machineRates: [...graph.machines.values()].map((machine) => {
             const effect = effects.get(machine.index);
             return {
@@ -126,6 +128,7 @@ function buildRuns(graph, beltItems) {
             hasProducer: false,
             mergePredecessorRuns: [],
             transferHeadEdges: [],
+            transferSources: [],
             transferOut: new Map(),
         };
         let cursor = start;
@@ -182,6 +185,7 @@ function buildRuns(graph, beltItems) {
         const target = runIdOfBelt.get(ins.to.index);
         if (source !== undefined && target !== undefined && source !== target) {
             transferEdges.push([source, target]);
+            runs[target].transferSources.push(source);
             const targetPos = runPositionOfBelt.get(ins.to.index);
             if (targetPos?.cellIndex === 0) {
                 runs[target].transferHeadEdges.push({
@@ -957,6 +961,7 @@ function runPass(order, runs, events, effects, graph) {
     for (const run of order) {
         const headStateInfo = run.cellStates[0];
         let flow = headFlow(run, runs, headStateInfo, demands);
+        run.headFlow = flow; // 供 run 图展示：链首入流（输入 run 在首格即被取走时带格载荷全为 0）
         if (!run.hasProducer && run.head.kind === 'external') {
             addTo(pass.externalSupply, run.itemId, flow);
         } else if (run.head.kind === 'station' || run.head.kind === 'storage') {

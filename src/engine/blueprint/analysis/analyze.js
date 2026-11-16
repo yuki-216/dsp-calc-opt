@@ -84,8 +84,9 @@ function analyzeBlueprint(doc, ctx) {
         const spray = resolveSprayLevels(graph, itemInfo.beltItems);
         diagnostics.sprayerSources = spray.sources;
 
-        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray);
+        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, {items: ctx.items});
         diagnostics.runs = flow.runs;
+        diagnostics.runGraph = flow.runGraph || null;
         diagnostics.machineRates = flow.machineRates;
         diagnostics.beltUtilization = flow.beltUsage;
         diagnostics.sorterUtilization = [...flow.inserterUsage].map(([index, value]) => ({

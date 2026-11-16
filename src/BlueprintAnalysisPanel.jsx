@@ -3,6 +3,7 @@ import {FaChartBar} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
 import {ItemIcon} from './ui_components';
+import BlueprintRunGraph from './BlueprintRunGraph';
 
 /**
  * 蓝图分析/多目标优化面板（阶段 D）。
@@ -102,6 +103,7 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
         belts: true, inserterDown: true, machineSwap: true, inserterSwap: true,
     });
     const [powerRepair, set_powerRepair] = useState('warning');
+    const [runView, set_runView] = useState('graph');
     const clientRef = useRef(null);
     const analyzeSeqRef = useRef(0);
 
@@ -438,29 +440,57 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                     带流分析过程：{runs.length} 条带链 / {machineRates.length} 台设备 / {beltUsage.length} 个带格
                                 </summary>
                                 <div className="mt-1">
-                                    <div className="text-muted">
-                                        步骤：解码 → 建图/物品识别 → 喷涂/层叠 → 带链划分 → 端口事件/迭代 →
-                                        机器执行率 → 产物汇总
+                                    <div className="d-flex align-items-center gap-2">
+                                        <div className="btn-group btn-group-sm" role="group" aria-label="带流视图">
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${runView === 'graph' ? 'btn-success' : 'btn-outline-success'}`}
+                                                onClick={() => set_runView('graph')}
+                                            >
+                                                运行图
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${runView === 'table' ? 'btn-success' : 'btn-outline-success'}`}
+                                                onClick={() => set_runView('table')}
+                                            >
+                                                明细
+                                            </button>
+                                        </div>
+                                        <span className="text-muted">
+                                            {runView === 'graph'
+                                                ? '卡片=带链（run），连线=机器加工/并带/带转送；悬停查看详情'
+                                                : '带链末端余流不用于优化；优化只使用每个带格的流量/容量与分拣器利用率。'}
+                                        </span>
                                     </div>
-                                    <div className="text-muted mt-1">
-                                        带链末端余流不用于优化；优化只使用每个带格的流量/容量与分拣器利用率。
-                                    </div>
-                                    <div className="fw-bold mt-1">设备执行率（最低 10 台）</div>
-                                    <div className="text-muted">
-                                        {machineRates.slice().sort((a, b) => a.rate - b.rate).slice(0, 10).map((machine) => (
-                                            <span key={machine.index} className="me-3">
-                                                #{machine.index} 配方{machine.recipeId} {Math.round(machine.rate * 100)}%
-                                            </span>
-                                        ))}
-                                    </div>
-                                    <div className="fw-bold mt-1">带利用率（最高 8 格）</div>
-                                    <div className="text-muted">
-                                        {beltUsage.slice().sort((a, b) => b.utilization - a.utilization).slice(0, 8).map((cell) => (
-                                            <span key={cell.index} className="me-3">
-                                                #{cell.index} {itemName(cell.itemId)} {Math.round(cell.utilization * 100)}%
-                                            </span>
-                                        ))}
-                                    </div>
+                                    {runView === 'graph' ? (
+                                        report.diagnostics?.runGraph?.nodes?.length
+                                            ? <BlueprintRunGraph runGraph={report.diagnostics.runGraph}/>
+                                            : <div className="text-muted mt-1">没有可绘制的带链（蓝图没有传送带或物品未识别）。</div>
+                                    ) : (
+                                        <>
+                                            <div className="text-muted mt-1">
+                                                步骤：解码 → 建图/物品识别 → 喷涂/层叠 → 带链划分 → 端口事件/迭代 →
+                                                机器执行率 → 产物汇总
+                                            </div>
+                                            <div className="fw-bold mt-1">设备执行率（最低 10 台）</div>
+                                            <div className="text-muted">
+                                                {machineRates.slice().sort((a, b) => a.rate - b.rate).slice(0, 10).map((machine) => (
+                                                    <span key={machine.index} className="me-3">
+                                                        #{machine.index} 配方{machine.recipeId} {Math.round(machine.rate * 100)}%
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            <div className="fw-bold mt-1">带利用率（最高 8 格）</div>
+                                            <div className="text-muted">
+                                                {beltUsage.slice().sort((a, b) => b.utilization - a.utilization).slice(0, 8).map((cell) => (
+                                                    <span key={cell.index} className="me-3">
+                                                        #{cell.index} {itemName(cell.itemId)} {Math.round(cell.utilization * 100)}%
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
                             </details>
                             {bottlenecks.length > 0 && (

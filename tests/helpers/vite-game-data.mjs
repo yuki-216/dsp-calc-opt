@@ -5,6 +5,35 @@
  */
 import { createServer } from 'vite';
 
+/**
+ * 测试用 vite 实例跳过了项目 vite.config.js,虚拟模块 virtual:pwa-register/react
+ * 因此不存在;给一个最小桩,让引用它的 ui_components.jsx(被蓝图面板等组件依赖)
+ * 也能在测试里被 ssrLoadModule 加载。
+ */
+function pwaRegisterStubPlugin() {
+    const stub = [
+        'export function useRegisterSW() {',
+        '  return {',
+        '    offlineReady: [false, () => {}],',
+        '    needRefresh: [false, () => {}],',
+        '    updateServiceWorker: (_reloadPage) => {},',
+        '  };',
+        '}',
+        'export function registerSW() { return () => {}; }',
+    ].join('\n');
+    return {
+        name: 'pwa-register-stub',
+        resolveId(id) {
+            if (id === 'virtual:pwa-register/react') return '\0virtual:pwa-register/react';
+            return null;
+        },
+        load(id) {
+            if (id === '\0virtual:pwa-register/react') return stub;
+            return null;
+        },
+    };
+}
+
 let serverPromise = null;
 
 export function getViteServer() {
@@ -18,6 +47,7 @@ export function getViteServer() {
                 server: {middlewareMode: true},
                 watch: null,
                 logLevel: 'error',
+                plugins: [pwaRegisterStubPlugin()],
             });
             return s;
         })();
