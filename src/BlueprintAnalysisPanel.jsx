@@ -5,7 +5,7 @@ import {BlueprintAnalysisClient} from './blueprint_analysis';
 import {ItemIcon} from './ui_components';
 
 /**
- * 蓝图分析/带级优化面板（阶段 D）。
+ * 蓝图分析/多目标优化面板（阶段 D）。
  *
  * 输入是当前已载入的蓝图串；分析/优化在 Worker 中执行，主线程只做状态与报告渲染。
  * 优化结果可一键回填到查看器预览（onApplied），不自动覆盖用户输入。
@@ -14,7 +14,12 @@ import {ItemIcon} from './ui_components';
 const STAGE_LABELS = {
     decode: '解码',
     analyze: '静态带流/供电/碰撞',
-    optimize: '降级求解',
+    machineSwap: '设备等级调换',
+    inserterSwap: '分拣器等级调换',
+    belts: '传送带降级',
+    inserterDown: '分拣器降级',
+    powerRepair: '电力补塔',
+    optimize: '优化求解',
     encode: '编码自检',
     done: '完成',
 };
@@ -28,17 +33,22 @@ function itemLevelLabel(itemId) {
     return `#${itemId}`;
 }
 
+function diffLabel(entry) {
+    if (entry.change === 'added') return `新增 ${entry.to?.name || itemLevelLabel(entry.to?.itemId)}`;
+    if (entry.change === 'removed') return `移除 ${entry.from?.name || itemLevelLabel(entry.from?.itemId)}`;
+    const from = entry.from?.name || itemLevelLabel(entry.from?.itemId);
+    const to = entry.to?.name || itemLevelLabel(entry.to?.itemId);
+    return `${from} → ${to}`;
+}
+
 function diffSummary(diff) {
     const counts = new Map();
     for (const entry of diff) {
-        const key = `${entry.kind}|${entry.from.itemId}|${entry.to.itemId}`;
-        counts.set(key, (counts.get(key) || 0) + 1);
+        const label = diffLabel(entry);
+        counts.set(label, (counts.get(label) || 0) + 1);
     }
     return [...counts.entries()]
-        .map(([key, count]) => {
-            const [, from, to] = key.split('|').map(Number);
-            return {label: `${itemLevelLabel(from)} → ${itemLevelLabel(to)}`, count};
-        })
+        .map(([label, count]) => ({label, count}))
         .sort((a, b) => b.count - a.count);
 }
 
@@ -87,6 +97,10 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
     const [beltLevels, set_beltLevels] = useState([1, 2, 3]);
     const [inserterLevels, set_inserterLevels] = useState([1, 2, 3, 4]);
     const [safety, set_safety] = useState('0.85');
+    const [modules, set_modules] = useState({
+        belts: true, inserterDown: true, machineSwap: true, inserterSwap: true,
+    });
+    const [powerRepair, set_powerRepair] = useState('warning');
     const clientRef = useRef(null);
     const analyzeSeqRef = useRef(0);
 
@@ -112,6 +126,10 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
         setter((previous) => (previous.includes(value)
             ? previous.filter((level) => level !== value)
             : [...previous, value].sort((a, b) => a - b)));
+    };
+
+    const toggleModule = (key) => {
+        set_modules((previous) => ({...previous, [key]: !previous[key]}));
     };
 
     const handle_analyze = async ({restart = false} = {}) => {
@@ -152,8 +170,18 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
 
     const handle_optimize = async () => {
         if (!blueprint || busy) return;
-        if (!beltLevels.length && !inserterLevels.length) {
-            set_error('至少选择一种允许的传送带或分拣器等级');
+        const anyModule = modules.belts || modules.inserterDown || modules.machineSwap
+            || modules.inserterSwap || powerRepair !== 'off';
+        if (!anyModule) {
+            set_error('至少启用一个优化模块');
+            return;
+        }
+        if (modules.belts && !beltLevels.length) {
+            set_error('启用传送带降级时至少选择一种允许带级');
+            return;
+        }
+        if (modules.inserterDown && !inserterLevels.length) {
+            set_error('启用分拣器降级时至少选择一种允许分拣器等级');
             return;
         }
         const safetyValue = Number(safety);
@@ -174,6 +202,11 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                     inserterLevels,
                     safety: safetyValue,
                     maxRounds: 2,
+                    includeBelts: modules.belts,
+                    includeInserters: modules.inserterDown,
+                    includeMachineSwaps: modules.machineSwap,
+                    includeInserterSwaps: modules.inserterSwap,
+                    powerRepair,
                 },
             }, (stageKey) => set_stage(STAGE_LABELS[stageKey] || stageKey));
             set_optimized(result);
@@ -203,6 +236,8 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
             setBeltLevels: set_beltLevels,
             setInserterLevels: set_inserterLevels,
             setSafety: set_safety,
+            setModules: set_modules,
+            setPowerRepair: set_powerRepair,
             getReport: () => report,
             getOptimized: () => optimized,
         };
@@ -217,6 +252,12 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
     const machineRates = report?.ok ? (report.diagnostics?.machineRates || []) : [];
     const runs = report?.ok ? (report.diagnostics?.runs || []) : [];
     const beltUsage = report?.ok ? (report.diagnostics?.beltUtilization || []) : [];
+    const optimizedModules = optimized?.ok
+        ? (optimized.modules || []).filter((entry) => (entry.changes || 0) > 0 || (entry.added || 0) > 0)
+        : [];
+    const powerText = (power) => power
+        ? `${power.poles} 塔 / 确定未覆盖 ${power.uncoveredWarning} / 提示 ${power.uncoveredHint} / ${power.networks} 网`
+        : '未检查';
 
     return (
         <div className="border rounded mb-2" style={{background: 'var(--bs-body-tertiary-bg)'}}>
@@ -227,39 +268,86 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                 aria-expanded={open}
             >
                 <FaChartBar className="text-success"/>
-                <span className="fw-bold">分析蓝图 / 带级优化</span>
+                <span className="fw-bold">分析蓝图 / 多目标优化</span>
                 <span className="text-muted ssmall ms-2">
                     {blueprint ? '当前蓝图' : '先载入蓝图'}
                 </span>
             </button>
             {open && (
                 <div className="px-2 pb-2">
-                    <div className="d-flex flex-wrap align-items-center gap-2 my-1">
-                        <span className="text-muted ssmall">允许带级</span>
-                        <LevelTiles items={BELT_LEVEL_ITEMS} selected={beltLevels} onToggle={(level) => toggleLevel(set_beltLevels, level)}/>
-                        <span className="text-muted ssmall ms-2">允许分拣器</span>
-                        <LevelTiles items={INSERTER_LEVEL_ITEMS} selected={inserterLevels} onToggle={(level) => toggleLevel(set_inserterLevels, level)}/>
-                        <label className="d-inline-flex align-items-center gap-1 ssmall ms-2">
-                            安全线
-                            <input
-                                type="number"
-                                className="form-control form-control-sm"
-                                style={{width: 72}}
-                                min="0.5"
-                                max="1"
-                                step="0.01"
-                                value={safety}
-                                onChange={(event) => set_safety(event.target.value)}
-                            />
-                        </label>
-                        <button
-                            type="button"
-                            className="btn btn-sm btn-outline-success"
-                            onClick={handle_optimize}
-                            disabled={!blueprint || busy}
-                        >
-                            不减产降级
-                        </button>
+                    <div className="rounded border p-2 my-1 ssmall" style={{background: 'var(--bs-body-bg)'}}>
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                            <span className="fw-bold">优化模块</span>
+                            {[
+                                ['belts', '带级降级'],
+                                ['inserterDown', '分拣器降级'],
+                                ['machineSwap', '设备等级调换'],
+                                ['inserterSwap', '分拣器等级调换'],
+                            ].map(([key, label]) => (
+                                <label key={key} className="form-check form-check-inline mb-0">
+                                    <input
+                                        className="form-check-input"
+                                        type="checkbox"
+                                        checked={modules[key]}
+                                        onChange={() => toggleModule(key)}
+                                    />
+                                    <span className="form-check-label">{label}</span>
+                                </label>
+                            ))}
+                        </div>
+                        <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
+                            <span className="text-muted">电力补塔</span>
+                            <select
+                                className="form-select form-select-sm"
+                                style={{width: 190}}
+                                value={powerRepair}
+                                onChange={(event) => set_powerRepair(event.target.value)}
+                            >
+                                <option value="off">关闭</option>
+                                <option value="warning">按警告修复（默认）</option>
+                                <option value="hint">连提示一起修复</option>
+                            </select>
+                            <label className="d-inline-flex align-items-center gap-1 ms-2">
+                                安全线
+                                <input
+                                    type="number"
+                                    className="form-control form-control-sm"
+                                    style={{width: 72}}
+                                    min="0.5"
+                                    max="1"
+                                    step="0.01"
+                                    value={safety}
+                                    onChange={(event) => set_safety(event.target.value)}
+                                />
+                            </label>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-success"
+                                onClick={handle_optimize}
+                                disabled={!blueprint || busy}
+                            >
+                                执行优化
+                            </button>
+                        </div>
+                        {(modules.belts || modules.inserterDown) && (
+                            <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
+                                {modules.belts && (
+                                    <>
+                                        <span className="text-muted">允许带级</span>
+                                        <LevelTiles items={BELT_LEVEL_ITEMS} selected={beltLevels} onToggle={(level) => toggleLevel(set_beltLevels, level)}/>
+                                    </>
+                                )}
+                                {modules.inserterDown && (
+                                    <>
+                                        <span className="text-muted ms-2">允许分拣器</span>
+                                        <LevelTiles items={INSERTER_LEVEL_ITEMS} selected={inserterLevels} onToggle={(level) => toggleLevel(set_inserterLevels, level)}/>
+                                    </>
+                                )}
+                            </div>
+                        )}
+                        <div className="text-muted mt-1">
+                            调换模块只交换现有等级位置，不升级/降级；电力补塔按选定口径追加 2201。
+                        </div>
                     </div>
 
                     {busy && (
@@ -414,8 +502,11 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                             {optimized.ok ? (
                                 <>
                                     <div className="fw-bold">
-                                        优化完成：改动 {optimized.diff.length} 处，成本 {optimized.savings.before} → {optimized.savings.after}
-                                        （-{optimized.savings.delta}），迭代 {optimized.iterations} 次
+                                        优化完成：改动 {optimized.diff.length} 处，迭代 {optimized.iterations} 次
+                                        {optimized.savings.delta !== 0 && (
+                                            <>；带/分拣器成本 {optimized.savings.before} → {optimized.savings.after}
+                                                （-{optimized.savings.delta}）</>
+                                        )}
                                     </div>
                                     <div>
                                         最终产物：
@@ -425,8 +516,20 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                             </span>
                                         ))}
                                     </div>
+                                    {optimizedModules.length > 0 && (
+                                        <div>
+                                            模块：{optimizedModules.map((entry) =>
+                                                `${entry.label} ${entry.changes || entry.added || 0}`).join('；')}
+                                        </div>
+                                    )}
+                                    {optimized.before.power && optimized.after.power && (
+                                        <div>
+                                            供电：{powerText(optimized.before.power)} → {powerText(optimized.after.power)}
+                                        </div>
+                                    )}
                                     {Number.isFinite(optimized.savings.inserterPowerKwBefore) &&
-                                        Number.isFinite(optimized.savings.inserterPowerKwAfter) && (
+                                        Number.isFinite(optimized.savings.inserterPowerKwAfter) &&
+                                        Math.abs(optimized.savings.inserterPowerKwDelta || 0) > 0.01 && (
                                         <div>
                                             分拣器功耗：{optimized.savings.inserterPowerKwBefore.toFixed(1)} → {optimized.savings.inserterPowerKwAfter.toFixed(1)} kW
                                             （{optimized.savings.inserterPowerKwDelta >= 0 ? '-' : '+'}{Math.abs(optimized.savings.inserterPowerKwDelta).toFixed(1)} kW）

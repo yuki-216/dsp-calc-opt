@@ -50,7 +50,10 @@ self.onmessage = async (event) => {
 
         progress(id, 'analyze', 2, 5);
         const options = payload.options || {};
-        const result = optimizeBlueprint(doc, ctx, options);
+        const result = optimizeBlueprint(doc, ctx, {
+            ...options,
+            onProgress: (stage) => progress(id, stage, 3, 5),
+        });
         progress(id, 'encode', 4, 5);
         progress(id, 'done', 5, 5);
         self.postMessage({type: 'done', id, result});

@@ -1,19 +1,26 @@
 /**
- * 不减产等级优化（实施计划阶段 C）。
+ * 不减产多目标优化（实施计划阶段 C / §32）。
  *
- * 约束：
+ * 模块：
+ *  - 传送带降级：按 run 内带格流量选最低可行带级，允许分段混用；
+ *  - 分拣器降级：按现有分组/流量降级；
+ *  - 设备等级调换：只交换现有机器等级位置，保持等级多重集；
+ *  - 分拣器等级调换：只交换现有等级位置，保持等级多重集；
+ *  - 电力补塔：按 warning/hint 口径追加 2201，单 Area。
+ *
+ * 共同约束：
  *  - 最终产物理论产量不得下降（按物品逐一比较，容差 1e-6）；
- *  - 只能在用户允许的带级/分拣器级集合内选择；
- *  - 降级前利用率 ≤ safety（默认 0.85），降级后容量需 ≥ flow / safety；
- *  - 每次改动后重跑完整分析；失败或产量下降则回退；
- *  - 传送带允许分段混用等级；同一排设备的分拣器等级保持一致；
- *  - 只改 itemId/modelIndex，不改拓扑；encode→decode 往返校验；输出 diff。
+ *  - 每次改动后重跑分析；失败或产量下降则回退；
+ *  - 最终跑一次完整分析（含碰撞/供电），encode→decode 往返校验；输出 diff/modules。
  */
 
 import {encodeBlueprint} from '../codec/index.js';
 import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
 import {analyzeBlueprint} from './analyze.js';
 import {beltPhysicalSpeed, inserterCapacity, inserterDistance} from './rules.js';
+import {optimizeMachineSwaps} from './machine-swaps.js';
+import {optimizeInserterSwaps} from './inserter-swaps.js';
+import {repairPowerCoverage} from './power-repair.js';
 
 const BELT_ITEM_BASE = 2000;
 const INSERTER_ITEM_BASE = 2010;
@@ -39,6 +46,12 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     const fineGrained = options.fineGrained !== false;
     const includeBelts = options.includeBelts !== false;
     const includeInserters = options.includeInserters !== false;
+    const includeMachineSwaps = options.includeMachineSwaps === true;
+    const includeInserterSwaps = options.includeInserterSwaps === true;
+    const powerRepair = options.powerRepair === 'warning' || options.powerRepair === 'hint'
+        ? options.powerRepair
+        : 'off';
+    const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
 
     const baselineReport = analyzeBlueprint(doc, ctx);
     if (!baselineReport.ok) {
@@ -66,57 +79,120 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     }
 
     const warnings = [];
+    const modules = [];
     let iterations = 0;
+
+    const runModule = (id, label, action, kind) => {
+        const beforeDoc = currentDoc;
+        const result = action();
+        if (!result) return;
+        iterations += result.iterations || 0;
+        if (result.doc) {
+            currentDoc = result.doc;
+            currentReport = result.report || currentReport;
+        }
+        const changes = kind === 'power'
+            ? (result.added || 0)
+            : countChanges(beforeDoc, currentDoc, kind);
+        warnings.push(...(result.warnings || []));
+        const previous = modules.find((entry) => entry.id === id);
+        if (previous) {
+            previous.changes += changes;
+            previous.iterations += result.iterations || 0;
+            previous.warnings.push(...(result.warnings || []));
+            if (result.before) previous.before = result.before;
+            if (result.after) previous.after = result.after;
+        } else {
+            modules.push({
+                id, label, changes,
+                iterations: result.iterations || 0,
+                warnings: result.warnings || [],
+                ...(result.before ? {before: result.before} : {}),
+                ...(result.after ? {after: result.after} : {}),
+            });
+        }
+        return changes;
+    };
+
+    if (includeMachineSwaps) {
+        notify('machineSwap');
+        runModule('machineSwap', '设备等级调换', () => optimizeMachineSwaps(
+            currentDoc, currentReport, ctx, baselineFinals, {fastCtx},
+        ), 'machine');
+    }
+    if (includeInserterSwaps) {
+        notify('inserterSwap');
+        runModule('inserterSwap', '分拣器等级调换', () => optimizeInserterSwaps(
+            currentDoc, currentReport, ctx, baselineFinals, {fastCtx},
+        ), 'inserter');
+    }
+
+    notify('belts');
     for (let round = 0; round < maxRounds; round += 1) {
         let changed = false;
         if (includeBelts) {
-            const result = optimizeBelts(currentDoc, currentReport, fastCtx, baselineFinals, {
-                beltLevels, safety, fineGrained,
-            });
-            iterations += result.iterations;
-            if (result.doc) {
-                currentDoc = result.doc;
-                currentReport = result.report;
-                changed = true;
-            }
-            warnings.push(...result.warnings);
+            const count = runModule('belts', '传送带降级', () => optimizeBelts(
+                currentDoc, currentReport, fastCtx, baselineFinals, {beltLevels, safety, fineGrained},
+            ), 'belt');
+            if (count > 0) changed = true;
         }
         if (includeInserters) {
-            const result = optimizeInserters(currentDoc, currentReport, fastCtx, baselineFinals, {
-                inserterLevels, safety,
-            });
-            iterations += result.iterations;
-            if (result.doc) {
-                currentDoc = result.doc;
-                currentReport = result.report;
-                changed = true;
-            }
-            warnings.push(...result.warnings);
+            notify('inserterDown');
+            const count = runModule('inserterDown', '分拣器降级', () => optimizeInserters(
+                currentDoc, currentReport, fastCtx, baselineFinals, {inserterLevels, safety},
+            ), 'inserter');
+            if (count > 0) changed = true;
         }
         if (!changed) break;
     }
 
-    const diff = buildDiff(doc, currentDoc);
+    if (powerRepair !== 'off') {
+        notify('powerRepair');
+        runModule('powerRepair', '电力补塔', () => repairPowerCoverage(
+            currentDoc, currentReport, ctx, baselineFinals, {powerRepair},
+        ), 'power');
+    }
+
+    // 新模块可能改建筑/拓扑；最后用完整分析（含碰撞/供电）再确认一次。
+    const finalReport = analyzeBlueprint(currentDoc, {...ctx, collision: true});
+    if (!finalReport.ok) {
+        return {ok: false, code: finalReport.code, message: finalReport.message, report: finalReport};
+    }
+    if (!productionPreserved(baselineFinals, finalReport)) {
+        return {
+            ok: false,
+            code: 'AN_E_OPTIMIZE_PRODUCTION',
+            message: '优化后最终产物下降，已拒绝半成品',
+            report: finalReport,
+        };
+    }
+
+    const diff = buildDiff(doc, currentDoc, ctx);
     const encoded = encodeBlueprint(currentDoc, currentDoc.envelopeVersion ?? 1);
     const beforeCost = totalCost(doc, costs);
     const afterCost = totalCost(currentDoc, costs);
+    const beforeSummary = summarize(baselineReport);
+    const afterSummary = summarize(finalReport);
     return {
         ok: true,
         blueprint: encoded.blueprint,
         verified: encoded.verified,
         diff,
         iterations,
-        before: summarize(baselineReport),
-        after: summarize(currentReport),
+        modules,
+        before: beforeSummary,
+        after: afterSummary,
         savings: {
             before: beforeCost,
             after: afterCost,
             delta: beforeCost - afterCost,
-            inserterPowerKwBefore: summarize(baselineReport).inserterPowerKw,
-            inserterPowerKwAfter: summarize(currentReport).inserterPowerKw,
+            inserterPowerKwBefore: beforeSummary.inserterPowerKw,
+            inserterPowerKwAfter: afterSummary.inserterPowerKw,
             inserterPowerKwDelta: round2(
-                (summarize(baselineReport).inserterPowerKw ?? 0) - (summarize(currentReport).inserterPowerKw ?? 0),
+                (beforeSummary.inserterPowerKw ?? 0) - (afterSummary.inserterPowerKw ?? 0),
             ),
+            powerPolesBefore: beforeSummary.power?.poles ?? null,
+            powerPolesAfter: afterSummary.power?.poles ?? null,
         },
         warnings: [...new Set(warnings)],
     };
@@ -404,21 +480,72 @@ function cloneDoc(doc) {
     };
 }
 
-function buildDiff(beforeDoc, afterDoc) {
+function countChanges(beforeDoc, afterDoc, kind) {
+    const beforeByIndex = new Map(beforeDoc.buildings.map((building) => [building.index, building]));
+    let count = 0;
+    for (const building of afterDoc.buildings) {
+        const before = beforeByIndex.get(building.index);
+        if (!before || before.itemId === building.itemId) continue;
+        if (kind === 'belt' && building.itemId >= 2001 && building.itemId <= 2003) count += 1;
+        else if (kind === 'inserter' && building.itemId >= 2011 && building.itemId <= 2014) count += 1;
+        else if (kind === 'machine' && building.recipeId > 0) count += 1;
+    }
+    return count;
+}
+
+function diffKind(itemId, recipeId = 0) {
+    if (itemId >= 2001 && itemId <= 2003) return 'belt';
+    if (itemId >= 2011 && itemId <= 2014) return 'inserter';
+    if (itemId === 2201) return 'power';
+    if (recipeId > 0) return 'machine';
+    return 'other';
+}
+
+function diffRef(building, ctx) {
+    return {
+        itemId: building.itemId,
+        modelIndex: building.modelIndex,
+        name: ctx?.items?.get(building.itemId)?.Name || `#${building.itemId}`,
+        x: building.localOffset?.x ?? 0,
+        y: building.localOffset?.y ?? 0,
+    };
+}
+
+function buildDiff(beforeDoc, afterDoc, ctx) {
+    const beforeByIndex = new Map(beforeDoc.buildings.map((building) => [building.index, building]));
     const afterByIndex = new Map(afterDoc.buildings.map((building) => [building.index, building]));
     const diff = [];
     for (const building of beforeDoc.buildings) {
         const after = afterByIndex.get(building.index);
-        if (!after) continue;
+        if (!after) {
+            diff.push({
+                index: building.index,
+                kind: diffKind(building.itemId, building.recipeId),
+                change: 'removed',
+                from: diffRef(building, ctx),
+                to: null,
+            });
+            continue;
+        }
         if (after.itemId !== building.itemId || after.modelIndex !== building.modelIndex) {
             diff.push({
                 index: building.index,
-                kind: building.itemId >= 2001 && building.itemId <= 2003 ? 'belt'
-                    : building.itemId >= 2011 && building.itemId <= 2014 ? 'inserter' : 'other',
-                from: {itemId: building.itemId, modelIndex: building.modelIndex},
-                to: {itemId: after.itemId, modelIndex: after.modelIndex},
+                kind: diffKind(building.itemId, building.recipeId),
+                change: 'modified',
+                from: diffRef(building, ctx),
+                to: diffRef(after, ctx),
             });
         }
+    }
+    for (const building of afterDoc.buildings) {
+        if (beforeByIndex.has(building.index)) continue;
+        diff.push({
+            index: building.index,
+            kind: diffKind(building.itemId, building.recipeId),
+            change: 'added',
+            from: null,
+            to: diffRef(building, ctx),
+        });
     }
     return diff;
 }
@@ -449,5 +576,17 @@ function summarize(report) {
         })),
         bottlenecks: (report.bottlenecks || []).length,
         inserterPowerKw: report.power?.consumption?.inserters?.totalKw ?? null,
+        power: report.power ? {
+            poles: report.power.poles,
+            ok: report.power.ok,
+            uncoveredWarning: report.power.uncoveredWarning?.length ?? 0,
+            uncoveredHint: report.power.uncoveredHint?.length ?? 0,
+            networks: report.power.networks,
+            networksWide: report.power.networksWide,
+        } : null,
+        collision: report.collision ? {
+            ok: report.collision.ok,
+            conflicts: report.collision.conflicts?.length ?? 0,
+        } : null,
     };
 }

@@ -188,3 +188,30 @@ test('集成：结构矩阵 60/min 堆叠研究站与物品守恒', () => {
     assert.ok(Math.abs(titanium.rate - 8 / 9) < 1e-6, `钛晶石机应受有机晶体供给限制，实际 ${titanium.rate}`);
     assert.ok(report.diagnostics.beltItems.length > 0, '分析结果应提供带物品映射');
 });
+
+test('集成：无电塔样本自动补 2201，供电闭合且产物不变', () => {
+    const doc = decodeBlueprint(fixture('refinery-same-side.txt'));
+    const before = analyzeBlueprint(doc, ctx);
+    assert.equal(before.ok, true, before.message);
+    assert.equal(before.power.poles, 0);
+    assert.ok(before.power.uncoveredWarning.length > 0);
+
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'warning',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.verified, true);
+    assert.equal(result.after.power.ok, true);
+    assert.ok(result.after.power.poles > 0);
+    assert.ok(result.diff.some((entry) => entry.kind === 'power' && entry.change === 'added'));
+    assert.equal(result.after.collision.ok, true);
+    const beforeProducts = new Map(before.products
+        .filter((product) => product.kind === 'final')
+        .map((product) => [product.itemId, product.rate]));
+    for (const product of result.after.products.filter((entry) => entry.kind === 'final')) {
+        assert.ok(product.rate + 1e-6 >= (beforeProducts.get(product.itemId) || 0));
+    }
+});
