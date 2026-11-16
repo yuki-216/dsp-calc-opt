@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, beltIconsVisible = true, issueMarkers = []},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, beltItems = [], issueMarkers = []},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -26,10 +26,12 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const onErrorRef = useRef(onError);
     const onReadyRef = useRef(onReady);
     const issueMarkersRef = useRef(issueMarkers);
+    const beltItemsRef = useRef(beltItems);
     useEffect(() => {
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
         issueMarkersRef.current = issueMarkers;
+        beltItemsRef.current = beltItems;
     });
 
     const [error, setError] = useState(null);
@@ -42,8 +44,8 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     }, [iconsVisible, modelProgress]);
 
     useEffect(() => {
-        previewRef.current?.setBeltIconsVisible(beltIconsVisible);
-    }, [beltIconsVisible, modelProgress]);
+        previewRef.current?.setBeltItemMap(beltItems);
+    }, [beltItems, modelProgress]);
 
     useEffect(() => {
         previewRef.current?.setIssueMarkers(issueMarkers);
@@ -79,6 +81,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                     },
                 });
                 if (cancelled) return;
+                instance.setBeltItemMap(beltItemsRef.current);
                 instance.setIssueMarkers(issueMarkersRef.current);
                 setModelProgress(null);
                 onReadyRef.current?.(result);
@@ -101,7 +104,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
-        setBeltIconsVisible: (v) => previewRef.current?.setBeltIconsVisible(v),
+        setBeltItemMap: (items) => previewRef.current?.setBeltItemMap(items),
         setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
     }));
 

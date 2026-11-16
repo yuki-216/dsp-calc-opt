@@ -88,13 +88,14 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
     const [inserterLevels, set_inserterLevels] = useState([1, 2, 3, 4]);
     const [safety, set_safety] = useState('0.85');
     const clientRef = useRef(null);
+    const analyzeSeqRef = useRef(0);
 
     useEffect(() => {
         set_report(null);
         set_optimized(null);
         set_error(null);
         set_stage(null);
-    }, [blueprint]);
+    }, [blueprint, game_info?.game_name]);
 
     useEffect(() => {
         onReport?.(report);
@@ -113,8 +114,10 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
             : [...previous, value].sort((a, b) => a - b)));
     };
 
-    const handle_analyze = async () => {
-        if (!blueprint || busy) return;
+    const handle_analyze = async ({restart = false} = {}) => {
+        if (!blueprint || (busy && !restart)) return;
+        const seq = analyzeSeqRef.current + 1;
+        analyzeSeqRef.current = seq;
         set_busy(true);
         set_error(null);
         set_report(null);
@@ -124,15 +127,28 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
             const result = await getClient().analyze({
                 blueprint,
                 gameSource: game_info?.game_name || 'Vanilla',
-            }, (stageKey) => set_stage(STAGE_LABELS[stageKey] || stageKey));
+            }, (stageKey) => {
+                if (analyzeSeqRef.current === seq) set_stage(STAGE_LABELS[stageKey] || stageKey);
+            });
+            if (analyzeSeqRef.current !== seq) return;
             set_report(result);
         } catch (err) {
-            if (err?.code !== 'AN_E_CANCELLED') set_error(err?.code ? `${err.code}: ${err.message}` : String(err));
+            if (analyzeSeqRef.current !== seq || err?.code === 'AN_E_CANCELLED') return;
+            set_error(err?.code ? `${err.code}: ${err.message}` : String(err));
         } finally {
-            set_busy(false);
-            set_stage(null);
+            if (analyzeSeqRef.current === seq) {
+                set_busy(false);
+                set_stage(null);
+            }
         }
     };
+
+    // 导入/载入蓝图后自动分析；不再提供手动“分析”按钮。
+    useEffect(() => {
+        if (blueprint) handle_analyze({restart: true});
+        // 载入蓝图或切换数据源后自动重跑；handle_analyze 内部用请求序号防过期结果。
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [blueprint, game_info?.game_name]);
 
     const handle_optimize = async () => {
         if (!blueprint || busy) return;
@@ -219,14 +235,6 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
             {open && (
                 <div className="px-2 pb-2">
                     <div className="d-flex flex-wrap align-items-center gap-2 my-1">
-                        <button
-                            type="button"
-                            className="btn btn-sm btn-success"
-                            onClick={handle_analyze}
-                            disabled={!blueprint || busy}
-                        >
-                            分析
-                        </button>
                         <span className="text-muted ssmall">允许带级</span>
                         <LevelTiles items={BELT_LEVEL_ITEMS} selected={beltLevels} onToggle={(level) => toggleLevel(set_beltLevels, level)}/>
                         <span className="text-muted ssmall ms-2">允许分拣器</span>

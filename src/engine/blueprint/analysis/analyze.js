@@ -77,6 +77,9 @@ function analyzeBlueprint(doc, ctx) {
         attachBeltDevices(graph, {catalog: ctx.colliderCatalog});
         const itemInfo = resolveBeltItems(graph, ctx);
         diagnostics.itemEvidence = itemInfo.evidence;
+        // 预览点击提示用：分析得到的 belt index → itemId（同一次物品推断）。
+        diagnostics.beltItems = [...itemInfo.beltItems.entries()]
+            .filter(([, itemId]) => itemId > 0);
 
         const spray = resolveSprayLevels(graph, itemInfo.beltItems);
         diagnostics.sprayerSources = spray.sources;

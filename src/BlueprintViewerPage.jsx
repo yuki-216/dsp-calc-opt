@@ -39,7 +39,6 @@ const SLOW_PREVIEW_THRESHOLD = 10000;
 export default function BlueprintViewerPage({needs_list}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
-    const [showBeltIcons, set_showBeltIcons] = useState(true);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
     const [editing_input, set_editing_input] = useState(false);
@@ -268,7 +267,7 @@ export default function BlueprintViewerPage({needs_list}) {
                         projection={projection}
                         icons={iconsOption}
                         iconsVisible={showIcons}
-                        beltIconsVisible={showBeltIcons}
+                        beltItems={analysisReport?.diagnostics?.beltItems || []}
                         issueMarkers={issueMarkers}
                         onError={handle_render_error}
                         onReady={set_renderStats}
@@ -279,42 +278,38 @@ export default function BlueprintViewerPage({needs_list}) {
                         style={{
                             position: 'absolute', top: 10, right: 10, zIndex: 5,
                             background: 'rgba(11,14,20,0.72)', border: '1px solid rgba(63,79,102,0.55)',
-                            borderRadius: 6, padding: '5px 12px',
+                            borderRadius: 6, padding: '3px 10px', minHeight: 32, lineHeight: 1,
                         }}
                     >
-                        <label className="form-check form-check-inline mb-0" style={{color: '#cfd8e3', cursor: 'pointer'}}>
+                        <label
+                            className="d-inline-flex align-items-center gap-1 mb-0"
+                            style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}
+                        >
                             <input
                                 type="checkbox"
                                 className="form-check-input"
                                 id="toggle-recipe-icons"
                                 checked={showIcons}
                                 onChange={(e) => set_showIcons(e.target.checked)}
+                                style={{margin: 0, width: 14, height: 14}}
                             />
-                            <span className="form-check-label">配方图标</span>
+                            <span>配方图标</span>
                         </label>
-                        <label className="form-check form-check-inline mb-0" style={{color: '#cfd8e3', cursor: 'pointer'}}>
-                            <input
-                                type="checkbox"
-                                className="form-check-input"
-                                id="toggle-belt-item-icons"
-                                checked={showBeltIcons}
-                                onChange={(e) => set_showBeltIcons(e.target.checked)}
-                            />
-                            <span className="form-check-label">带物品图标</span>
-                        </label>
-                        <span className="d-inline-flex align-items-center gap-2">
+                        <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
                             <span style={{color: '#8fa3bf'}}>视角</span>
-                            <span className="btn-group btn-group-sm" role="group" aria-label="预览视角">
+                            <span className="btn-group" role="group" aria-label="预览视角" style={{height: 24}}>
                                 <button
                                     type="button"
-                                    className={`btn btn-outline-secondary ${projection === 'sphere' ? 'active' : ''}`}
+                                    className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'sphere' ? 'active' : ''}`}
+                                    style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
                                     onClick={() => set_projection('sphere')}
                                 >
                                     球面
                                 </button>
                                 <button
                                     type="button"
-                                    className={`btn btn-outline-secondary ${projection === 'flat' ? 'active' : ''}`}
+                                    className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'flat' ? 'active' : ''}`}
+                                    style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
                                     onClick={() => set_projection('flat')}
                                 >
                                     平面

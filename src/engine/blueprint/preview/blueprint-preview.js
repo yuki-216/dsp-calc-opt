@@ -15,7 +15,6 @@ import {resolveModelKey, isProceduralModel, buildingKind} from './catalog.js';
 import {ModelLibrary} from './model-library.js';
 import {IconLayer} from './icon-layer.js';
 import {computeBeltNetwork, BELT_THICKNESS, BELT_WIDTH, BELT_FLOW_FREQUENCY} from './belt-network.js';
-import {resolvePreviewBeltItems} from './belt-items.js';
 
 // 打包内建筑模型的地址表（键 = 模型键；全部按需加载，未用到的文件不产生网络请求）
 const MODEL_URLS = {};
@@ -202,8 +201,6 @@ export class BlueprintPreview {
         this._beltNodes = [];
         this._beltMesh = null;
         this._beltItemMap = new Map();
-        this._beltIconLayers = [];
-        this._beltIconsVisible = true;
         this._beltTipEl = document.createElement('div');
         this._beltTipEl.style.cssText = [
             'position:absolute', 'display:none', 'z-index:8', 'pointer-events:none',
@@ -666,8 +663,6 @@ export class BlueprintPreview {
         this._doc = doc;
         this._icons = icons;
         this._clearBuildingGroup();
-        this._disposeBeltIconLayers();
-        this._beltItemMap = resolvePreviewBeltItems(doc);
         this._beltNodes = [];
         this._beltMesh = null;
         this._hideBeltTip();
@@ -782,7 +777,6 @@ export class BlueprintPreview {
                 this._iconLayers.push(layer);
             }
         }
-        await this._buildBeltItemIcons(icons);
         if (this.projection === 'flat') this._rebuildFlatEnvironment();
         this.setIssueMarkers(this._issueMarkers);
         this.resetView();
@@ -1053,49 +1047,10 @@ export class BlueprintPreview {
         return texture;
     }
 
-    /** 传送带物品图标（每 4 格一个，避免密铺时图标过密） */
-    async _buildBeltItemIcons(icons) {
-        this._disposeBeltIconLayers();
-        if (!icons?.resolveItem || !this._beltNodes.length) return;
-        const byUrl = new Map();
-        for (let k = 0; k < this._beltNodes.length; k += 4) {
-            const node = this._beltNodes[k];
-            const itemId = this._beltItemMap.get(node.index);
-            if (!itemId) continue;
-            const icon = icons.resolveItem(itemId);
-            if (!icon?.entry) continue;
-            const position = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
-            const up = this.projection === 'flat' ? new THREE.Vector3(0, 0, 1) : position.clone().normalize();
-            const center = position.clone().addScaledVector(up, 0.85);
-            if (!byUrl.has(icon.url)) byUrl.set(icon.url, []);
-            byUrl.get(icon.url).push({
-                center: {x: center.x, y: center.y, z: center.z},
-                size: 1.0,
-                uv: [
-                    icon.entry.x / icon.entry.total_width,
-                    1 - (icon.entry.y + icon.entry.height) / icon.entry.total_height,
-                    (icon.entry.x + icon.entry.width) / icon.entry.total_width,
-                    1 - icon.entry.y / icon.entry.total_height,
-                ],
-            });
-        }
-        for (const [url, items] of byUrl) {
-            const layer = new IconLayer(this.scene, {url});
-            await layer.build(items);
-            layer.setVisible(this._beltIconsVisible);
-            this._beltIconLayers.push(layer);
-        }
-    }
-
-    setBeltIconsVisible(visible) {
-        this._beltIconsVisible = Boolean(visible);
-        for (const layer of this._beltIconLayers) layer.setVisible(this._beltIconsVisible);
+    /** 由分析报告注入 belt index → itemId，供点击提示使用。 */
+    setBeltItemMap(entries) {
+        this._beltItemMap = entries instanceof Map ? new Map(entries) : new Map(entries || []);
         this._needsRender = true;
-    }
-
-    _disposeBeltIconLayers() {
-        for (const layer of this._beltIconLayers) layer.dispose();
-        this._beltIconLayers = [];
     }
 
     _showBeltTip(clientX, clientY, node, itemId) {
@@ -1230,7 +1185,6 @@ export class BlueprintPreview {
             this._flatEnvGroup.clear();
         }
         this._iconLayers = [];
-        this._disposeBeltIconLayers();
         this._beltTipEl?.remove();
         clearTimeout(this._beltTipTimer);
         this._clearIssueMarkers();
