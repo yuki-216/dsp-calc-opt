@@ -38,8 +38,8 @@ test('9 格≈11.31 m 超出 10.5 m 覆盖 → uncovered', () => {
     assert.equal(power.uncovered[0].index, 10);
 });
 
-test('两塔 22.5 m 内单网，超过则多网（按网格 1.2566 m 折算）', () => {
-    // 17.8 格≈22.37 m <22.5；18.0 格≈22.62 m >22.5
+test('两塔 22.5 m 内单网，超过则多网（按单 Area 最宽纬向落位）', () => {
+    // fixture Area 落位后东西格距≈1.247 m：17.8 格≈22.2 m；18.2 格≈22.7 m
     const close = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
         powerPole(2, {x: 17.8, y: 0}),
@@ -48,7 +48,7 @@ test('两塔 22.5 m 内单网，超过则多网（按网格 1.2566 m 折算）',
 
     const far = analyzePower(graphOf([
         powerPole(1, {x: 0, y: 0}),
-        powerPole(2, {x: 18, y: 0}),
+        powerPole(2, {x: 18.2, y: 0}),
     ]));
     assert.equal(far.networks, 2);
     assert.equal(far.ok, false);
@@ -60,6 +60,30 @@ test('电力覆盖忽略高度：z 很大仍按水平网格距离判定', () => 
         machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0, z: 100}),
     ]));
     assert.equal(power.uncovered.length, 0, '原生把节点/消费者归一化到同一球面，高度不参与');
+});
+
+test('单 Area 按最宽纬向落位：160 段带的东西格距大于 1.2566 m', () => {
+    const area = {
+        index: 0, parentIndex: -1, tropicAnchor: 0, areaSegments: 160,
+        anchorLocalOffsetX: 0, anchorLocalOffsetY: 0, width: 50, height: 20,
+    };
+    const graphOfArea = (buildings) => buildAnalysisGraph(makeDoc(buildings, [area]), ctx);
+
+    const inside = analyzePower(graphOfArea([
+        powerPole(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 7, y: 0}),
+    ]));
+    assert.equal(inside.uncovered.length, 0);
+
+    const outside = analyzePower(graphOfArea([
+        powerPole(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0}),
+    ]));
+    assert.equal(outside.uncovered.length, 1);
+    assert.equal(outside.placement.mode, 'single-area-widest');
+    assert.equal(outside.placement.areaSegments, 160);
+    assert.ok(outside.placement.eastWestMeters > 1.3);
+    assert.ok(Math.abs(outside.placement.widestLatitude) > 0.4);
 });
 
 test('消费者类型：机器/分拣器/物流塔/喷涂机/监测器', () => {

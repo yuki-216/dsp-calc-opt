@@ -54,6 +54,8 @@ export function buildAnalysisGraph(doc, ctx) {
         doc,
         buildings: doc.buildings,
         byIndex,
+        areas: Array.isArray(doc.areas) ? doc.areas : [],
+        primaryAreaIndex: Number.isInteger(doc.primaryAreaIndex) ? doc.primaryAreaIndex : 0,
         belts: new Map(),
         inserters: new Map(),
         machines: new Map(),

@@ -5,18 +5,21 @@
  *  - 覆盖：消费者“接电位置”到最近电塔的球面弦长 ≤ 10.5 m；
  *  - 电网：电塔两两弦长 ≤ 22.5 m 连边，并查集，要求蓝图内单连通分量；
  *  - 不检查发电量、燃料或外部供电能力；
- *  - 蓝图 localOffset_x/y 是经纬网格，1 格≈1.256637 m（不是米）；z 是 1.333333 m
- *    高度单位。原生 PowerSystem 会把节点/消费者按自身 alt 归一化到同一球面，因此
- *    高度 z 不参与覆盖/连接距离；
+ *  - 蓝图 localOffset_x/y 是经纬网格，z 是 1.333333 m 高度单位。原生 PowerSystem 会把
+ *    节点/消费者按自身 alt 归一化到同一球面，因此高度 z 不参与覆盖/连接距离；
+ *  - v1 只支持单 Area：用 preview/surface-mapping 的纬带落位把 Area 放在该分段纬带内
+ *    最靠赤道的位置（东西向格距最大 = 最保守），再按球面位置算弦长。这样无需用户输入
+ *    粘贴基准；多 Area/半球蓝图留到 v2。
  *  - 已反编译核对 PowerSystem.NewConsumerComponent：接电点 = 实体位置（堆叠建筑沿
  *    连接槽 13/15 上溯到顶层）。堆叠建筑顶层的水平位置与底层相同，仍用建造原点近似。
  */
 
 import {ANALYSIS_WARNING} from './rules.js';
 import {
-    BLUEPRINT_GRID_METERS, POWER_SURFACE_RADIUS,
-    blueprintPointToMeters, planarToSurfaceChord,
+    BLUEPRINT_GRID_METERS, BLUEPRINT_HEIGHT_METERS, POWER_SURFACE_RADIUS,
+    planarToSurfaceChord,
 } from './coordinates.js';
+import {nativeBands, LATITUDE_STEP} from '../preview/surface-mapping.js';
 
 export const POWER_NODE_ITEM_ID = 2201;
 export const POWER_COVER_RADIUS = 10.5;
@@ -59,40 +62,77 @@ export function analyzePower(graph, options = {}) {
         : POWER_CONNECT_DISTANCE;
     const consumption = estimateInserterPower(graph, options.sorterUtilization || [], options);
 
+    // v1：单 Area 取该 areaSegments 纬带中“最靠赤道”的行作为最宽东西格距，
+    // 对整张图统一使用这个保守值；不要求用户输入粘贴基准。多 Area 留到 v2。
+    const areas = graph.areas || [];
+    let placement = null;
+    let eastWestMeters = BLUEPRINT_GRID_METERS;
+    if (areas.length === 1) {
+        const area = areas[0];
+        const band = widestBandForSegments(area.areaSegments);
+        if (band) {
+            const widestRow = band.low <= 0 && band.high >= 0
+                ? 0
+                : (band.low > 0 ? band.low : band.high);
+            const widestLatitude = widestRow * LATITUDE_STEP;
+            eastWestMeters = 200 * Math.cos(widestLatitude) * (2 * Math.PI / (band.seg * 5));
+            placement = {
+                mode: 'single-area-widest',
+                areaSegments: area.areaSegments,
+                band,
+                widestRow,
+                widestLatitude,
+                eastWestMeters,
+                northSouthMeters: BLUEPRINT_GRID_METERS,
+                heightMeters: BLUEPRINT_HEIGHT_METERS,
+                warnings: [],
+            };
+        } else {
+            placement = {
+                mode: 'fallback-constant',
+                warnings: [`Area 分段数 ${area.areaSegments} 未匹配纬带，按恒定格距近似`],
+            };
+        }
+    } else {
+        placement = {
+            mode: 'fallback-constant',
+            warnings: [`蓝图有 ${areas.length} 个 Area；v1 仅对单 Area 做纬向最宽近似，本次退回恒定格距`],
+        };
+    }
+
+    const positionFor = (building) => ({
+        x: (Number(building.localOffset?.x) || 0) * eastWestMeters,
+        y: (Number(building.localOffset?.y) || 0) * BLUEPRINT_GRID_METERS,
+        z: 0,
+    });
+
     const poles = [];
     for (const building of graph.buildings) {
         if (building.itemId === POWER_NODE_ITEM_ID) {
-            poles.push({
-                index: building.index,
-                position: blueprintPointToMeters(building.localOffset, {includeHeight: false}),
-            });
+            poles.push({index: building.index, position: positionFor(building)});
         }
     }
     poles.sort((a, b) => a.index - b.index);
 
     const consumers = [];
-    const addConsumer = (kind, index, position) => {
-        consumers.push({
-            kind,
-            index,
-            position: blueprintPointToMeters(position, {includeHeight: false}),
-        });
+    const addConsumer = (kind, index, building) => {
+        consumers.push({kind, index, position: positionFor(building)});
     };
     for (const machine of graph.machines.values()) {
-        addConsumer('machine', machine.index, machine.record.localOffset);
+        addConsumer('machine', machine.index, machine.record);
     }
     for (const inserter of graph.inserters.values()) {
-        addConsumer('inserter', inserter.index, inserter.record.localOffset);
+        addConsumer('inserter', inserter.index, inserter.record);
     }
     for (const station of graph.stations.values()) {
-        addConsumer('station', station.index, station.record.localOffset);
+        addConsumer('station', station.index, station.record);
     }
     for (const sprayer of graph.sprayers.values()) {
-        addConsumer('sprayer', sprayer.index, sprayer.record.localOffset);
+        addConsumer('sprayer', sprayer.index, sprayer.record);
     }
     for (const building of graph.buildings) {
         if (building.itemId === 2030) {
-            addConsumer('monitor', building.index, building.localOffset);
+            addConsumer('monitor', building.index, building);
         }
     }
     consumers.sort((a, b) => a.index - b.index);
@@ -149,8 +189,12 @@ export function analyzePower(graph, options = {}) {
     if (poles.length > 0 || consumers.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_POSITION_APPROX,
-            message: `供电按蓝图网格 1 格=${BLUEPRINT_GRID_METERS.toFixed(3)} m 折算；高度已按原生归一化忽略，` +
-                '接电点按建造原点近似，结论为离线近似',
+            message: placement.mode === 'single-area-widest'
+                ? `供电按单 Area 最宽纬向近似（${placement.areaSegments} 段纬带，` +
+                    `东西格距 ${placement.eastWestMeters.toFixed(3)} m、南北 ${placement.northSouthMeters.toFixed(3)} m）；` +
+                    '高度按原生归一化忽略，接电点按建造原点近似'
+                : `供电按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度按原生归一化忽略，` +
+                    '接电点按建造原点近似，结论为离线近似',
         });
     }
 
@@ -163,7 +207,8 @@ export function analyzePower(graph, options = {}) {
         counts,
         uncovered,
         networks,
-        positionSource: 'blueprint-grid-to-surface-chord',
+        positionSource: placement.mode,
+        placement,
         gridMeters: BLUEPRINT_GRID_METERS,
         surfaceRadius: POWER_SURFACE_RADIUS,
         consumption,
@@ -273,6 +318,18 @@ function round3(value) {
  * @param {number} connectDistance
  * @returns {number}
  */
+/**
+ * 找到某分段数对应的、最靠赤道的纬带（南北对称取任意一侧；跨赤道带取唯一）。
+ * @param {number} segments
+ * @returns {{low:number, high:number, seg:number, height:number}|null}
+ */
+function widestBandForSegments(segments) {
+    const candidates = nativeBands().filter((band) => band.seg === segments);
+    if (candidates.length === 0) return null;
+    return candidates.sort((a, b) => Math.min(Math.abs(a.low), Math.abs(a.high)) -
+        Math.min(Math.abs(b.low), Math.abs(b.high)))[0];
+}
+
 function countNetworks(poles, connectDistance) {
     if (poles.length === 0) return 0;
     const parent = new Map();
@@ -303,7 +360,7 @@ function countNetworks(poles, connectDistance) {
 }
 
 function distance(a, b) {
-    // 两个 position 已换算成米且 z=0；先得切平面距离，再换成原生 PowerSystem 的球面弦长。
+    // position 是 x×东西格距、y×1.2566 的切平面点；再换成原生球面弦长。
     const dx = a.x - b.x;
     const dy = a.y - b.y;
     const dz = a.z - b.z;
