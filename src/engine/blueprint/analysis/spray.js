@@ -1,7 +1,7 @@
 /**
  * 喷涂：有效喷涂机、供料带等级、全图唯一增产剂等级。
  *
- * 规则（实施计划 A3 / CONTEXT）：
+ * 规则（docs/蓝图分析器.md §4 / CONTEXT）：
  *  - 2313 必须有实际涂料进料（带→喷涂机 或 分拣器→喷涂机）；无供料 = 无效；
  *  - 供料带标记 1141/1142/1143 → 等级 1/2/3；无标记按全局 Mk.III 默认；
  *  - 全图收集到的等级必须唯一，否则整图拒绝。
@@ -102,7 +102,7 @@ export function resolveSprayLevels(graph, beltItems) {
         }
         let level = levelOfItem(feed.itemId);
         if (feed.itemId === 0) {
-            // 供料带无物品标记：按全局 Mk.III 默认（计划 A3）
+            // 供料带无物品标记：按全局 Mk.III 默认（docs/蓝图分析器.md §4）
             level = 3;
         } else if (level === 0) {
             graph.warnings.push({

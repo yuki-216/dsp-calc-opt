@@ -19,7 +19,7 @@
 - `src/DependencyGraphPage.jsx` - 依赖图页面主组件
 - `src/dependency-graph-edges.js` - 仅需求模式无环投影纯函数（`projectNeedsOnlyEdges`）
 - `src/DependencyGraph.css` - 依赖图样式
-- `src/engine/proliferator-optimizer.js` - 内含 tarjanSCC（原 `graph-utils.js`，**仅被增产优化器消费**，依赖图页不使用）
+- `src/engine/proliferator-optimizer.js` - 内含 tarjanSCC（**仅被增产优化器消费**，依赖图页不使用）
 
 ## 边方向
 
@@ -62,8 +62,8 @@
 不再复用核心引擎的 `edges`（引擎 edges 含 `物品→电力` 耗电边、`物品→喷涂增产剂` 消耗边，供优化器做**真实有环 SCC** 分组），而是调用 `projectNeedsOnlyEdges()` 从 `engineGraphData.graph.recipes` 自建无环投影：
 
 - 对每个配方的**每个产物（含副产物）**建 `产物 → 各 inputs 正系数` 边，仅保留 `k ∈ recipe_data[recipeId].原料`（**原始配方表**）的真实原料边——用原始表区分"真实原料"与"喷涂附加输入"（电力与喷涂增产剂都是引擎按方案附加进 inputs 的，不在原始表里）。副产物因此获得与主产物一致的普通依赖边，不再孤立（与全部配方模式一致）。
-- 因此**去掉** `物品→电力` 与 `物品→喷涂增产剂` 消耗边；**保留** 增产剂配方内部真实链边（增产剂 Mk.III→Mk.II→Mk.I）与燃料链（`电力→燃料`）。
-- **电力与增产剂作为独立需求节点**显示（即使无燃料配方，电力也保留为孤立节点）；需求表物品强制入节点；删除表过滤边与节点。
+- 因此**去掉** `物品→电力` 与 `物品→喷涂增产剂` 消耗边；**保留**配方内部真实原料边（增产剂 Mk.III→Mk.II→Mk.I 等）；电力仅在燃料配方实际存在时经 `电力→燃料` 生产链边出现。
+- **不把电力/增产剂作为独立需求节点**：没有生产边就不会凭空出现电力/增产剂节点；用户需求表中的物品仍强制入节点；删除表过滤边与节点。
 
 #### 全部配方模式
 

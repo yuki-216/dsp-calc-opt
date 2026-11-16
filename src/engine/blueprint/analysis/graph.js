@@ -1,7 +1,7 @@
 /**
  * 蓝图 → 分析图：index 映射、建筑分类、带/分拣器/机器/塔仓连接。
  *
- * 关键事实（实施计划 §4）：
+ * 关键事实（docs/蓝图分析器.md §2）：
  *  - Building.index 是唯一记录号；outputObjIdx/inputObjIdx 指向 index，不是数组下标；
  *  - 带→带连接以上游 outputObjIdx 为准，下游 inputObjIdx 通常为 -1，不能反推；
  *  - 并带 = 多个上游带 outputObjIdx 指向同一下游带，outputToSlot 分配 1..3 输入槽；
@@ -147,7 +147,7 @@ export function buildAnalysisGraph(doc, ctx) {
             continue;
         }
         if (category === 'dispenser') {
-            // 物流配送器：出现即整图回退（计划 A1）
+            // 物流配送器：出现即整图回退（docs/蓝图分析器.md §3）
             throw new AnalysisError(
                 ANALYSIS_ERROR.DISPENSER_UNSUPPORTED,
                 `建筑 ${b.index} 为物流配送器（2107），蓝图分析不支持`,

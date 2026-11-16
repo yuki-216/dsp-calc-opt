@@ -13,7 +13,7 @@ import {nativeBands, LATITUDE_STEP} from '../preview/surface-mapping.js';
 export const TIER_SEGMENTS = [200, 160, 120, 100];
 
 /**
- * 四档纬带参数（由分段表现算，不硬编码行界——方案 §3.2）。
+ * 四档纬带参数（由分段表现算，不硬编码行界——docs/蓝图生成与布局.md §4.7）。
  * @returns {{tier:number, seg:number, height:number, C:number, low:number, high:number, centerRow:number}[]}
  */
 export function tierBands() {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {tierBands, findBandPlacement, latitudeDegreesOfRow} from '../src/engine/blueprint/layout/band-fit.js';
 
-test('四档纬带参数:由分段表现算,S/h/C 与方案 §3.2 定稿表一致', () => {
+test('四档纬带参数:由分段表现算,S/h/C 与docs/蓝图生成与布局.md §4.7一致', () => {
     const bands = tierBands();
     assert.deepEqual(bands.map(b => b.seg), [200, 160, 120, 100]);
     assert.deepEqual(bands.map(b => b.height), [161, 50, 25, 25]);

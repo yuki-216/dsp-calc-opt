@@ -30,7 +30,7 @@
 
 ## 3. 注册数据源
 
-在 `src/game_data.jsx` 的 `GAME_DATA_SOURCES` 注册表添加条目：
+在 `src/game_data.js` 的 `GAME_DATA_SOURCES` 注册表添加条目：
 
 ```js
 export const GAME_DATA_SOURCES = {
@@ -79,7 +79,7 @@ node scripts/generate_allowed_recipes.cjs <Mod>.json allowed_recipes_<Mod>.json
 ## 7. 收尾
 
 - 提交 `data/`、`icon/<Mod名>/`、`icon/<Mod名>.png|json`、`public/icon/<Mod名>.png|webp`、
-  `src/game_data.jsx`、`scripts/`（如新增下载脚本）、package.json scripts。
+  `src/game_data.js`、`scripts/`（如新增下载脚本）、package.json scripts。
 - 更新 `README.md` 功能特性、`CHANGELOG.md`、版本号（`package.json`/`package-lock.json`）。
 - 可更新 `docs/code-analysis.md` 的数据源章节。
 
@@ -103,7 +103,7 @@ node scripts/generate_allowed_recipes.cjs <Mod>.json allowed_recipes_<Mod>.json
 ## 参考实现
 
 - 下载脚本：`scripts/download_genesisbook.cjs`
-- 数据源注册与转换：`src/game_data.jsx`（`GAME_DATA_SOURCES` / `get_game_data`）
+- 数据源注册与转换：`src/game_data.js`（`GAME_DATA_SOURCES` / `get_game_data`）
 - 数据源状态与切换：`src/contexts.jsx`（`getInitialSourceName` / `set_game_data`）
 - 配方偏好：`scripts/generate_allowed_recipes.cjs` + `src/scheme_data.jsx`（`getAllowedRecipes`）
 - 图标回退链：`src/ui_components.jsx`（`Icon` 的 `[mod, 'Vanilla']` 回退）

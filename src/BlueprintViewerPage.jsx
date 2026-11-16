@@ -33,7 +33,7 @@ const rawDataBySource = Object.fromEntries(
         .map(([p, v]) => [p.replace(/^.*\/data\//, '').replace(/\.json$/, ''), v]),
 );
 
-/** 大蓝图提示阈值：纯展示策略，不限制预览打开（方案 §7） */
+/** 大蓝图提示阈值：纯展示策略，不限制预览打开（docs/蓝图生成与布局.md §8） */
 const SLOW_PREVIEW_THRESHOLD = 10000;
 
 export default function BlueprintViewerPage({needs_list}) {

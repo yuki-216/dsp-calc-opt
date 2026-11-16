@@ -948,8 +948,8 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     const filtered_graph = useMemo(() => {
         // 仅需求模式:从引擎二部图 recipes 自建无环投影(不复用引擎 edges——后者含
         // 物品→电力 / 物品→喷涂增产剂 消耗边,供优化器做真实有环 SCC 分组)。
-        // 此处只保留真实原料边(增产剂内部链边 Mk.III→Mk.II 等保留),电力/增产剂
-        // 作为独立需求节点显示,电力经 电力→燃料 燃料链边出现。
+        // 此处只保留真实原料边(增产剂内部链边 Mk.III→Mk.II 等保留),不把电力/增产剂
+        // 作为独立需求节点;电力只在燃料配方存在时经 电力→燃料 生产链边出现。
         if (show_needs_only && needs_list && Object.keys(needs_list).length > 0 && engineGraphData) {
             const {edges, items} = projectNeedsOnlyEdges({
                 recipes: engineGraphData.graph.recipes,

@@ -1,5 +1,5 @@
 /**
- * 蓝图分析编排（实施计划 §6 阶段 A）：
+ * 蓝图分析编排（契约见 docs/蓝图分析器.md）：
  *   图 → 密铺候选 → 贴带设备 → 物品身份 → 喷涂 → 静态带流 → 最终产物 → 报告。
  *
  * 输入 doc 为 decodeBlueprint 的结果；游戏数据通过 createAnalysisContext 注入，
@@ -69,7 +69,7 @@ function analyzeBlueprint(doc, ctx) {
         if (dense.candidates.length > 0) {
             throw new AnalysisError(
                 ANALYSIS_ERROR.DENSE_MERGE_CANDIDATE,
-                `检测到 ${dense.candidates.length} 处密铺候选节点合并，按 Q18 整图拒绝分析`,
+                `检测到 ${dense.candidates.length} 处密铺候选节点合并，按现行分析口径整图拒绝分析`,
                 {candidates: dense.candidates},
             );
         }

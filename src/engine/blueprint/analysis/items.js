@@ -1,7 +1,7 @@
 /**
  * 带物品身份：显式标记 > 分拣器 FilterID > 配方/端口推断；歧义或冲突即整图不可分析。
  *
- * 规则（实施计划 A2）：
+ * 规则（docs/蓝图分析器.md §3）：
  *  - 带标记 parameters[0] 是直接证据；
  *  - 塔槽位物品（带→塔 outputToSlot / 塔→带 inputFromSlot）是直接证据；
  *  - 分拣器 filterId 是该分拣器搬运的物品，作为直接证据；
@@ -243,7 +243,7 @@ export function resolveBeltItems(graph, ctx) {
                 );
             }
         } else if (!allowed) {
-            // 无任何证据/约束：喷涂机供料带按 Mk.III 默认（计划 A3）
+            // 无任何证据/约束：喷涂机供料带按 Mk.III 默认（docs/蓝图分析器.md §3）
             if (component.feedBelts.length > 0) {
                 assigned = 1143;
                 graph.warnings.push({

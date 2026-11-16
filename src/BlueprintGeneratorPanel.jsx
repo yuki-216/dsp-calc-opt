@@ -7,7 +7,7 @@ import {BlueprintGeneratorClient, blueprintPlanFingerprint} from './blueprint_ge
  * 蓝图生成面板（M2）：计算结果 → 双排优先 compact 蓝图串。
  *
  * 参数为 M2 最小集：纬带档位（1~4，半球固定北）+ 传送带/分拣器等级；
- * objective 固定 compact（bandFill/容量预估属 M3，方案 §1）。
+ * objective 固定 compact（bandFill/容量预估属 M3，docs/蓝图生成与布局.md §3）。
  * 生成在 Worker 中进行（重算+布局+编码），主线程只做状态与预览。
  */
 

@@ -17,10 +17,10 @@ import {machineKindOf, buildRawRecipeIndex, MACHINE_SIZE, rowSpacing} from './ge
 
 // 不入图的建筑（工厂名精确/包含匹配）；记录原因供 UI 明示
 const EXCLUDED_EXACT = {
-    '原油萃取站': '特殊占地建筑（方案 §10）',
+    '原油萃取站': '特殊占地建筑（docs/蓝图生成与布局.md §1）',
     '轨道采集器': '气态行星采集设施',
     '抽水站': '临水建筑，需手动放置',
-    '射线接收站': '特殊占地建筑（方案 §10）',
+    '射线接收站': '特殊占地建筑（docs/蓝图生成与布局.md §1）',
 };
 const EXCLUDED_INCLUDES = [
     ['挖矿机', '采矿设施不入图，产物按外部供给接入'],

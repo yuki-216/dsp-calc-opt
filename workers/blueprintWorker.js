@@ -1,5 +1,5 @@
 /**
- * 蓝图生成 Worker（M2）：重算 + 布局 + 编码全部离主线程（方案 §8）。
+ * 蓝图生成 Worker（M2）：重算 + 布局 + 编码全部离主线程（docs/蓝图生成与布局.md §1）。
  *
  * 协议：
  *   主线程 → {type:'generate', id, payload:{gameSource, needs, schemeData, settings, tier, beltLv, inserterLv, name}}
@@ -7,7 +7,7 @@
  *          | {type:'done', id, result}          // result = generateBlueprint 的 ok 结果
  *          | {type:'error', id, code, message}
  *
- * 取消：主线程直接 terminate()（v1 足够，方案 §8）；竞态由主线程 requestId 守护。
+ * 取消：主线程直接 terminate()（v1 足够，docs/蓝图生成与布局.md §1）；竞态由主线程 requestId 守护。
  */
 
 import {get_game_data} from '../src/game_data.js';

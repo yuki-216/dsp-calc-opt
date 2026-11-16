@@ -2,7 +2,7 @@
  * 蓝图分析基础规则：物品标记/集装/喷涂/运力/配方速率。
  *
  * 全部为纯函数与常量，不依赖 DOM、计算器状态或具体数据集；游戏数据由调用方注入
- * （rawData.recipes / rawData.items）。口径来源见 CONTEXT.md 与实施计划 §2。
+ * （rawData.recipes / rawData.items）。口径来源见 CONTEXT.md 与 docs/蓝图分析器.md §2。
  */
 
 // ---- 建筑 itemId ----

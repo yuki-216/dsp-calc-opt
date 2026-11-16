@@ -1,14 +1,15 @@
 /**
  * 蓝图生成编排（M2 ⑨）：请求 → 排除电力重算 → 机器行 → 流图 → 布局 → 单 Area 编码。
  *
- * 管线（方案 §5）：
+ * 管线（docs/蓝图生成与布局.md §4）：
  *  1. 用当前 needs/方案/设置重算，但强制 selected_fuel='无'（蓝图强制不含发电/燃料，
  *     电力缺口在流图中转为电网外部源，靠电杆并网）；
  *  2. buildMachineRows：整数机器行（混排口径）+ 排除项告警；
  *  3. buildFlowGraph：守恒流 + SCC 拓扑；
- *  4. layoutRows：行装配/布线（升级带口径）；
+ *  4. layoutRows：行装配/布线（升级带口径，不放 2201）；
  *  5. findBandPlacement：所选档纬带贴合校验 + 中心向外锚点；
- *  6. Document 组装（v2 记录、单 Area、封面图标）→ encodeBlueprint（严格自检）。
+ *  6. placeGeneratedPower：整档最保守口径的最小数量 2201 覆盖；尺寸变化则重新贴合；
+ *  7. nativePreflight → Document 组装（v2 记录、单 Area、封面图标）→ encodeBlueprint（严格自检）。
  *
  * 编码失败（BP_E_*）直接抛出，不返回半成品。
  */

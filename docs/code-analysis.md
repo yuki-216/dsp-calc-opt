@@ -1,6 +1,6 @@
 # 代码分析
 
-本文档以当前代码为准，说明项目的主要模块、数据流和多数据源（mod）机制。版本对应 `0.12.7`。
+本文档以当前代码为准，说明项目的主要模块、数据流和多数据源（mod）机制。版本对应 `0.12.8`；`0.12.9` 开发中（以 `CHANGELOG.md` 未发布段为准）。
 
 ## 1. 项目定位
 
@@ -45,19 +45,19 @@ src/main.jsx
 
 数据以 `data/<数据源名>.json` 存放，格式与原版一致：
 
-- `data/Vanilla.json`：原版（物品 + 配方，结构见 `src/game_data.jsx` 头部注释）
+- `data/Vanilla.json`：原版（物品 + 配方，结构见 `src/game_data.js` 头部注释）
 - `data/GenesisBook.json`：创世之书 mod（由 `npm run download:genesisbook` 从 dsp-calc 拉取）
 - `data/OrbitalRing.json`：星环 mod（由 `npm run download:orbitalring` 从 dsp-calc 的 **multi-mods** 分支拉取；
   数据在 `src/engine/data/raw/`、图标在 `src/ui/components/icons/assets/OrbitalRing/`，与创世之书的路径不同）
 
-`src/game_data.jsx` 用 `import.meta.glob('../data/*.json')` 预加载所有数据文件，`data_indices` 的
+`src/game_data.js` 用 `import.meta.glob('../data/*.json')` 预加载所有数据文件，`data_indices` 的
 键为文件名 basename。图标同理：`src/ui_components.jsx` 用 `import.meta.glob('../icon/*.json')` 加载
 各数据源的雪碧图坐标，`icon/<源名>.png` 由 vite 插件 `get_sprite_plugins`（`vite.config.js`）从
 `icon/<源名>/*.png` 生成并输出到 `public/icon/`。
 
 ### 3.2 数据源注册与切换
 
-- 注册表：`src/game_data.jsx` 的 `GAME_DATA_SOURCES`（`{name, data_file, version, display}`）。
+- 注册表：`src/game_data.js` 的 `GAME_DATA_SOURCES`（`{name, data_file, version, display}`）。
 - 转换：`get_game_data(dataSourceName)` 把 JSON 转换成内部结构（`item_grid`/`item_icon_name`/
   `recipe_data`/`factory_data`/`proliferator_data`），并合成燃料配方与发电建筑。`src/contexts.jsx`
   用 `getInitialSourceName()` 从 localStorage `game_source` 恢复上次选择。
@@ -127,7 +127,6 @@ src/main.jsx
 - `proliferator-optimizer.js`：按目标（最小电力/最小建筑数/珍稀权重/净热值/占地）优化各物品增产/加速/透镜方案（透镜候选见 4.2 的模式语义）。
 - `building-count.js`：建筑统计口径的总建筑数（研究站按层数堆叠），供「最小建筑数」策略与结果表共用。
 - `rare-ore-practicality.js`：珍稀矿实用性修正。
-- （Tarjan SCC 合并前在 `graph-utils.js`，只有优化器使用，已并入 `proliferator-optimizer.js`）
 - `debug.js`：`window.__DEBUG` 调试开关。
 
 计算流程：
@@ -222,6 +221,6 @@ npm run test         # node --test "tests/**/*.test.js"
 
 ## 9. 版本与变更
 
-版本号位于 `package.json`，构建时由 `vite.config.js` 注入 `VITE_APP_VERSION`。当前版本 0.12.7。
+版本号位于 `package.json`，构建时由 `vite.config.js` 注入 `VITE_APP_VERSION`。当前版本 0.12.8；0.12.9 未发布改动见 `CHANGELOG.md`。
 每次发布应同步更新 README 标题和 `CHANGELOG.md`，并通过 GitHub Actions 将 `dist/` 发布到
 GitHub Pages。
