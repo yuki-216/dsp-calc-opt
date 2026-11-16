@@ -5,8 +5,8 @@
  *  - 覆盖：消费者“接电位置”到最近电塔距离 ≤ 10.5 m；
  *  - 电网：电塔两两距离 ≤ 22.5 m 连边，并查集，要求蓝图内单连通分量；
  *  - 不检查发电量、燃料或外部供电能力；
- *  - 本版接电位置暂用建筑 localOffset（建造原点），不含 PowerDesc 接电点偏移；
- *    结论标注为离线近似，反编译核对后再校正。
+ *  - 已反编译核对 PowerSystem.NewConsumerComponent：接电点 = 实体位置（堆叠建筑沿
+ *    连接槽 13/15 上溯到顶层）。普通建筑用 localOffset 准确；堆叠建筑尚未建模。
  */
 
 import {ANALYSIS_WARNING} from './rules.js';
