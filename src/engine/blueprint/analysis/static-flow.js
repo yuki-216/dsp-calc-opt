@@ -66,6 +66,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo) {
             belts: run.cells.map((belt) => belt.index),
             itemId: run.itemId,
             tailFlow: run.tailFlow,
+            hasProducer: run.hasProducer,
         })),
         machineRates: [...graph.machines.values()].map((machine) => {
             const effect = effects.get(machine.index);
