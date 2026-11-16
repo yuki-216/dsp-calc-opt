@@ -1,13 +1,12 @@
 /**
- * 电力补塔：用 2201 电力感应塔补充覆盖不足。
+ * 电力补塔/重建：用 2201 电力感应塔补充覆盖不足，或删除后按最小覆盖重建。
  *
  * 目标：
  *  - 'warning'：修 uncoveredWarning，并要求窄口径单电网；
  *  - 'hint'：warning+hint 全修，并要求宽口径单电网。
  *
- * 候选位置用保守 2D 占位网格（建筑碰撞盒水平投影/带格/分拣器端点）筛选，
- * 贪心覆盖 + 连通，最后追加 2201 记录并跑一次完整 analyzeBlueprint 验证。
- * 只返回通过完整分析/碰撞/产物验证的结果，不返回半成品。
+ * 补漏用保守 2D 占位网格 + 贪心覆盖/连通；重建用共享 power-cover 的最小集合覆盖。
+ * 最后追加/替换 2201 并跑完整 analyzeBlueprint 验证；只返回通过验证的结果。
  */
 
 import {analyzeBlueprint} from './analyze.js';
@@ -19,6 +18,9 @@ import {getDefaultColliderCatalog} from './collision/catalog.js';
 import {colliderToLocalBox} from './collision/frame.js';
 import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
 import {cloneDoc, productionPreserved} from './optimize-utils.js';
+import {
+    selectPowerPoles, makePoleRecord, powerPoint as coverPoint,
+} from './power-cover.js';
 
 const POWER_MODEL_INDEX = ITEM_MODEL_INDEX[2201] ?? 44;
 const EPSILON = 1e-6;
@@ -187,7 +189,7 @@ function nearestPoint(point, points) {
  * @param {Object} report baseline analysis
  * @param {Object} ctx
  * @param {Map<number, number>} baselineFinals
- * @param {{powerRepair?: 'off'|'warning'|'hint'}} options
+ * @param {{powerRepair?: 'warning'|'hint'}} options
  */
 export function repairPowerCoverage(doc, report, ctx, baselineFinals, options = {}) {
     const mode = options.powerRepair;
@@ -454,4 +456,153 @@ function makePole(index, x, y, areaIndex) {
         parameters: [],
         content: '',
     };
+}
+
+
+/**
+ * 删除全部现有 2201，用最小覆盖重新生成电力塔。
+ * 口径：warning=窄格距（默认），hint=宽格距。
+ */
+export function regeneratePowerCoverage(doc, report, ctx, baselineFinals, options = {}) {
+    const mode = options.powerRepair;
+    if (mode !== 'warning' && mode !== 'hint') return null;
+    if (!report?.power) return null;
+    if (report.power.placement?.mode !== 'single-area-wide-narrow') {
+        return {doc: null, added: 0, removed: 0, iterations: 0, warnings: ['多 Area/纬带未匹配，跳过电力重建']};
+    }
+    const oldPoles = doc.buildings.filter((building) => building.itemId === POWER_NODE_ITEM_ID);
+    const removedIndexes = new Set(oldPoles.map((building) => building.index));
+    const base = cloneDoc(doc);
+    base.buildings = base.buildings.filter((building) => building.itemId !== POWER_NODE_ITEM_ID);
+    if (base.buildings.some((building) =>
+        removedIndexes.has(building.inputObjIdx) || removedIndexes.has(building.outputObjIdx))) {
+        return {doc: null, added: 0, removed: 0, iterations: 0, warnings: ['旧电塔仍被连接引用，拒绝重建']};
+    }
+    const nextIndex = Math.max(0, ...doc.buildings.map((building) => building.index)) + 1;
+    const areaIndex = base.areas?.[0]?.index ?? 0;
+    const eastWestMeters = mode === 'hint'
+        ? (report.power.placement.eastWestMetersWide || BLUEPRINT_GRID_METERS)
+        : (report.power.placement.eastWestMetersNarrow || BLUEPRINT_GRID_METERS);
+    const coverRadius = report.power.coverRadius || POWER_COVER_RADIUS;
+    const connectDistance = report.power.connectDistance || POWER_CONNECT_DISTANCE;
+
+    const baseReport = analyzeBlueprint(base, {...ctx, collision: false});
+    if (!baseReport.ok || !baseReport.power) {
+        return {doc: null, added: 0, removed: 0, iterations: 1, warnings: ['删除旧电塔后分析失败，拒绝重建']};
+    }
+    const targetList = mode === 'hint'
+        ? [...(baseReport.power.uncovered || [])]
+        : [...(baseReport.power.uncoveredWarning || [])];
+    const byIndex = new Map(base.buildings.map((building) => [building.index, building]));
+    const targets = [];
+    for (const entry of targetList) {
+        const building = byIndex.get(entry.index);
+        if (!building) continue;
+        targets.push({
+            key: `${entry.kind || 'consumer'}|${entry.index}`,
+            index: entry.index,
+            kind: entry.kind,
+            x: building.localOffset.x,
+            y: building.localOffset.y,
+            point: coverPoint(building.localOffset, eastWestMeters),
+        });
+    }
+    const area = base.areas?.[0];
+    const bounds = (() => {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const building of base.buildings) {
+            minX = Math.min(minX, building.localOffset.x);
+            minY = Math.min(minY, building.localOffset.y);
+            maxX = Math.max(maxX, building.localOffset.x);
+            maxY = Math.max(maxY, building.localOffset.y);
+        }
+        const margin = 3;
+        let result = {
+            minX: Math.floor(minX) - margin,
+            minY: Math.floor(minY) - margin,
+            maxX: Math.ceil(maxX) + margin,
+            maxY: Math.ceil(maxY) + margin,
+        };
+        if (area && area.width > 0 && area.height > 0) {
+            result = {
+                minX: Math.min(result.minX, 0),
+                minY: Math.min(result.minY, 0),
+                maxX: Math.max(result.maxX, area.width - 1),
+                maxY: Math.max(result.maxY, area.height - 1),
+            };
+        }
+        return result;
+    })();
+    const blocked = buildBlockedCells(base);
+    let iterations = 1;
+    const warnings = [];
+    const oldKeys = oldPoles.map((building) =>
+        `${nearestCell(building.localOffset.x)},${nearestCell(building.localOffset.y)}`).sort();
+    const oldSummary = summarizePower(report.power);
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        const selection = selectPowerPoles({
+            targets,
+            blocked,
+            bounds,
+            eastWestMeters,
+            coverRadius,
+            connectDistance,
+            existingPoles: [],
+        });
+        if (!selection.selected) {
+            warnings.push('找不到可用的电塔候选位置');
+            break;
+        }
+        const newKeys = selection.selected.map((entry) => entry.key).sort();
+        if (oldKeys.length === newKeys.length && oldKeys.every((key, index) => key === newKeys[index])) {
+            return {
+                doc: null, added: 0, removed: 0, iterations,
+                optimal: selection.optimal, lowerBound: selection.lowerBound,
+                before: oldSummary, after: oldSummary, warnings,
+            };
+        }
+        const trial = cloneDoc(base);
+        selection.selected.forEach((entry, index) => {
+            trial.buildings.push(makePoleRecord(nextIndex + index, entry.x, entry.y, areaIndex));
+        });
+        iterations += 1;
+        const trialReport = analyzeBlueprint(trial, {...ctx, collision: true});
+        if (!trialReport.ok || !productionPreserved(baselineFinals, trialReport)) {
+            warnings.push('电力重建后分析失败或产物下降');
+            break;
+        }
+        if (!targetMet(trialReport.power, mode)) {
+            warnings.push('电力重建后仍未达到目标覆盖/单网');
+            break;
+        }
+        const poleIndexes = new Set(selection.selected.map((_, index) => nextIndex + index));
+        const conflicts = (trialReport.collision?.conflicts || []).filter((conflict) =>
+            poleIndexes.has(conflict.a) || poleIndexes.has(conflict.b));
+        if (conflicts.length === 0) {
+            return {
+                doc: trial,
+                report: trialReport,
+                added: selection.selected.length,
+                removed: oldPoles.length,
+                iterations,
+                optimal: selection.optimal,
+                lowerBound: selection.lowerBound,
+                before: oldSummary,
+                after: summarizePower(trialReport.power),
+                warnings,
+            };
+        }
+        for (const conflict of conflicts) {
+            const poleIndex = poleIndexes.has(conflict.a) ? conflict.a : conflict.b;
+            const pole = trial.buildings.find((building) => building.index === poleIndex);
+            if (!pole) continue;
+            blocked.add(`${nearestCell(pole.localOffset.x)},${nearestCell(pole.localOffset.y)}`);
+        }
+        warnings.push('重建候选与建筑/带冲突，已换位重试');
+    }
+    return {doc: null, added: 0, removed: 0, iterations, warnings};
 }

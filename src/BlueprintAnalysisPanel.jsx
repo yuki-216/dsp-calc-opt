@@ -19,6 +19,7 @@ const STAGE_LABELS = {
     belts: '传送带降级',
     inserterDown: '分拣器降级',
     powerRepair: '电力补塔',
+    powerRegenerate: '电力重建',
     optimize: '优化求解',
     encode: '编码自检',
     done: '完成',
@@ -253,7 +254,8 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
     const runs = report?.ok ? (report.diagnostics?.runs || []) : [];
     const beltUsage = report?.ok ? (report.diagnostics?.beltUtilization || []) : [];
     const optimizedModules = optimized?.ok
-        ? (optimized.modules || []).filter((entry) => (entry.changes || 0) > 0 || (entry.added || 0) > 0)
+        ? (optimized.modules || []).filter((entry) =>
+            (entry.changes || 0) > 0 || (entry.added || 0) > 0 || (entry.removed || 0) > 0)
         : [];
     const powerText = (power) => power
         ? `${power.poles} 塔 / 确定未覆盖 ${power.uncoveredWarning} / 提示 ${power.uncoveredHint} / ${power.networks} 网`
@@ -299,13 +301,15 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                             <span className="text-muted">电力补塔</span>
                             <select
                                 className="form-select form-select-sm"
-                                style={{width: 190}}
+                                style={{width: 230}}
                                 value={powerRepair}
                                 onChange={(event) => set_powerRepair(event.target.value)}
                             >
                                 <option value="off">关闭</option>
-                                <option value="warning">按警告修复（默认）</option>
-                                <option value="hint">连提示一起修复</option>
+                                <option value="warning">补漏（按警告，默认）</option>
+                                <option value="hint">补漏（连提示）</option>
+                                <option value="regenerate-warning">重新生成（按警告）</option>
+                                <option value="regenerate-hint">重新生成（连提示）</option>
                             </select>
                             <label className="d-inline-flex align-items-center gap-1 ms-2">
                                 安全线
@@ -346,7 +350,7 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                             </div>
                         )}
                         <div className="text-muted mt-1">
-                            调换模块只交换现有等级位置，不升级/降级；电力补塔按选定口径追加 2201。
+                            调换模块只交换现有等级位置，不升级/降级；电力补漏只追加 2201，重新生成会删除全部现有 2201 后按最小覆盖重建。
                         </div>
                     </div>
 
@@ -519,7 +523,10 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                     {optimizedModules.length > 0 && (
                                         <div>
                                             模块：{optimizedModules.map((entry) =>
-                                                `${entry.label} ${entry.changes || entry.added || 0}`).join('；')}
+                                                entry.id.startsWith('power')
+                                                    ? `${entry.label} 新增${entry.added || 0}/删除${entry.removed || 0}`
+                                                        + (entry.optimal === false ? `（近优，下界 ${entry.lowerBound ?? '?'}）` : '')
+                                                    : `${entry.label} ${entry.changes || entry.added || 0}`).join('；')}
                                         </div>
                                     )}
                                     {optimized.before.power && optimized.after.power && (

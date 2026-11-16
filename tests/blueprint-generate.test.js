@@ -68,8 +68,11 @@ test('端到端:齿轮×10 → 严格编码通过 + 解码往返 + 设备数一�
     // 描述含粘贴指引与接口说明
     assert.ok(doc.description.includes('建议粘贴'));
     assert.ok(doc.description.includes('第 1 档'));
+    assert.ok(doc.description.includes('最小覆盖'));
     assert.ok(result.warnings.length === 0);
     assert.ok(result.stats.doubleRows >= 2, '熔炉/制造台行应优先生成双排');
+    assert.ok(result.stats.poles > 0, '最终电力阶段应补 2201');
+    assert.equal(result.stats.powerOptimal, true, '齿轮 10 的 72 个消费者应在精确搜索范围内');
 });
 
 test('端到端:电路板 60/min — 多输入链可生成，source 行双排、link 走廊回退', async () => {
@@ -88,6 +91,7 @@ test('端到端:电路板 60/min — 多输入链可生成，source 行双排、
     // 铁/铜熔炉是外部原料行 → 双排；电路板制造台是多 link 输入，复杂走廊先回退单排。
     assert.ok(result.stats.doubleRows >= 2);
     assert.ok(result.stats.singleRows >= 1);
+    assert.ok(result.stats.poles > 0, '最终电力阶段应补 2201');
     assert.ok(result.warnings.some(w => w.includes('回退为外部原料双排')));
     const doc = decodeBlueprint(result.blueprint, true);
     assert.equal(doc.buildings.length, result.stats.buildingCount);

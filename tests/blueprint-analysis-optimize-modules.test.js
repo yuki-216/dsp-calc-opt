@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
+import {regeneratePowerCoverage} from '../src/engine/blueprint/analysis/power-repair.js';
+import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
 import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
@@ -198,5 +200,118 @@ test('电力补塔：warning 模式把窄口径多电网桥接成单网', () => 
     assert.equal(result.ok, true, result.message);
     assert.equal(result.after.power.networks, 1);
     assert.ok(result.after.power.ok);
+    assert.ok(result.diff.some((entry) => entry.kind === 'power' && entry.change === 'added'));
+});
+
+test('电力重建：删除全部旧电塔，用最小覆盖重建并保持产物', () => {
+    const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = chain(10, 2, {y: 5});
+    const doc = makeDoc([
+        ...input.buildings,
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}),
+        inserter(200, {level: 3, from: input.last, to: 100, x: 2, y: 0, x2: 2, y2: 2.5}),
+        inserter(201, {level: 3, from: 100, to: output.first, x: 2, y: 2.5, x2: 0, y2: 5}),
+        powerPole(500, {x: 5, y: 5}),
+        powerPole(501, {x: 20, y: 20}),
+        powerPole(502, {x: 30, y: 30}),
+    ]);
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-warning',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.verified, true);
+    assert.equal(result.before.power.poles, 3);
+    assert.ok(result.after.power.poles < 3, '重建后应减少电塔数量');
+    assert.ok(result.after.power.ok);
+    const powerDiff = result.diff.filter((entry) => entry.kind === 'power');
+    assert.ok(powerDiff.some((entry) => entry.change === 'removed'));
+    assert.ok(powerDiff.some((entry) => entry.change === 'added'));
+    const module = result.modules.find((entry) => entry.id === 'powerRegenerate');
+    assert.ok(module);
+    assert.ok(module.removed >= 3);
+    assert.ok(module.added > 0);
+    const plate = result.after.products.find((product) => product.itemId === IRON_PLATE && product.kind === 'final');
+    assert.ok(plate && plate.rate > 0);
+
+    // 对重建结果再次重建应幂等。
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const again = optimizeBlueprint(decoded, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-warning',
+        maxRounds: 1,
+    });
+    assert.equal(again.ok, true, again.message);
+    assert.equal(again.diff.filter((entry) => entry.kind === 'power').length, 0);
+    assert.equal(again.after.power.poles, result.after.power.poles);
+});
+
+
+test('电力重建：没有消费者时删除全部旧电塔', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0]}),
+        powerPole(500, {x: 5, y: 5}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    const result = regeneratePowerCoverage(doc, report, ctx, new Map(), {powerRepair: 'warning'});
+    assert.ok(result?.doc);
+    assert.equal(result.removed, 1);
+    assert.equal(result.added, 0);
+    assert.equal(result.doc.buildings.filter((building) => building.itemId === 2201).length, 0);
+});
+
+test('电力重建：多 Area 拒绝删除旧塔', () => {
+    const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = chain(10, 2, {y: 5});
+    const area = {
+        index: 0, parentIndex: -1, tropicAnchor: 0, areaSegments: 200,
+        anchorLocalOffsetX: 0, anchorLocalOffsetY: 0, width: 100, height: 100,
+    };
+    const doc = makeDoc([
+        ...input.buildings,
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}),
+        inserter(200, {level: 3, from: input.last, to: 100, x: 2, y: 0, x2: 2, y2: 2.5}),
+        inserter(201, {level: 3, from: 100, to: output.first, x: 2, y: 2.5, x2: 0, y2: 5}),
+        powerPole(500, {x: 5, y: 5}),
+    ], [area, {...area, index: 1}]);
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-warning',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.diff.some((entry) => entry.kind === 'power'), false);
+    assert.ok(result.warnings.some((warning) => warning.includes('多 Area')));
+});
+
+test('电力重建：hint 口径按宽格距重建并消除提示', () => {
+    const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = chain(10, 2, {y: 5});
+    const doc = makeDoc([
+        ...input.buildings,
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, x: 0, y: 2.5}),
+        inserter(200, {level: 3, from: input.last, to: 100, x: 2, y: 0, x2: 2, y2: 2.5}),
+        inserter(201, {level: 3, from: 100, to: output.first, x: 2, y: 2.5, x2: 0, y2: 5}),
+        powerPole(500, {x: 20, y: 20}),
+    ]);
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-hint',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.after.power.ok, true);
+    assert.equal(result.after.power.uncoveredWarning, 0);
+    assert.equal(result.after.power.uncoveredHint, 0);
+    assert.equal(result.after.power.networksWide, 1);
+    assert.ok(result.diff.some((entry) => entry.kind === 'power' && entry.change === 'removed'));
     assert.ok(result.diff.some((entry) => entry.kind === 'power' && entry.change === 'added'));
 });

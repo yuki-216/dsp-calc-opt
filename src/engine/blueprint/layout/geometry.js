@@ -161,11 +161,6 @@ export function inserterSlotForOffset(slots, group, offset, mirrored) {
     return slots[base + index] ?? slots[base] ?? slots[0];
 }
 
-// ---- 供电 ----
-export const POWER_POLE_ITEM_ID = 2201;       // 电力感应塔
-export const POWER_POLE_RADIUS = 10;          // 供电半径（格，v1 保守值）
-export const POWER_POLE_SPACING = 8;          // 杆间步距（≤ 半径，留重叠余量）
-
 // ---- 传送带方向编码（primitives.go：Yaw = (direction−1)×90°）----
 export const BELT_DIR = {PLUS_Y: 1, PLUS_X: 2, MINUS_Y: 3, MINUS_X: 4};
 export function beltYaw(direction) {

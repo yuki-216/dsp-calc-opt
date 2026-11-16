@@ -31,7 +31,8 @@ test('单行:source 入 + leftover 出 + 电网,实体占格互斥,坐标非负'
     assert.ok(stubs.some(s => s.stub.item === '齿轮' && s.stub.side === 'out'));
     // 分拣器：每台机器进/出各 1 臂（12/min < 90/min）
     assert.equal(r.buildings.filter(b => b.type === 'inserter').length, 6);
-    assert.ok(r.stats.poles > 0);
+    assert.equal(r.stats.poles, 0, '电杆已移到生成最终阶段');
+    assert.equal(r.buildings.filter(b => b.type === 'pole').length, 0);
     // 占格互斥由内部 take 断言保证；坐标平移后非负
     assert.ok(r.buildings.every(b => b.x >= 0 && b.y >= 0));
     assert.equal(r.width > 0 && r.height > 0, true);

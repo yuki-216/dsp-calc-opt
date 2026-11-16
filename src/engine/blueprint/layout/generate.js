@@ -17,6 +17,7 @@ import CoreEngine from '../../index.js';
 import {buildMachineRows} from './machine-rows.js';
 import {buildFlowGraph} from './flow-graph.js';
 import {layoutRows} from './row-layout.js';
+import {placeGeneratedPower} from './power-layout.js';
 import {findBandPlacement, latitudeDegreesOfRow, tierBands} from './band-fit.js';
 import {encodeBlueprint, withItemIcons} from '../codec/index.js';
 import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
@@ -118,9 +119,24 @@ export async function generateBlueprint(req) {
             fit = findBandPlacement(tier, placed.height, placed.width);
         }
         if (!fit.ok) return {ok: false, code: fit.code, message: fit.message, warnings};
-        const {anchorRow, band} = fit;
+        let {anchorRow, band} = fit;
 
-        // ---- 6. Document 组装 + 编码 ----
+        // ---- 6. 最终电力最小覆盖（整档最保守口径）----
+        progress('power', 4, 5);
+        const beforePowerWidth = placed.width;
+        const beforePowerHeight = placed.height;
+        const powerPlaced = placeGeneratedPower(placed, {band});
+        if (!powerPlaced.ok) {
+            return {ok: false, code: powerPlaced.code, message: powerPlaced.message, warnings};
+        }
+        if (placed.width !== beforePowerWidth || placed.height !== beforePowerHeight) {
+            const powerFit = findBandPlacement(tier, placed.height, placed.width);
+            if (!powerFit.ok) return {ok: false, code: powerFit.code, message: powerFit.message, warnings};
+            anchorRow = powerFit.anchorRow;
+            band = powerFit.band;
+        }
+
+        // ---- 7. Document 组装 + 编码 ----
         progress('encode', 5, 5);
         const gameIdOfName = itemNameToId;
         const docBuildings = placed.buildings.map((b, index) => toCodecBuilding(b, index));
@@ -142,6 +158,8 @@ export async function generateBlueprint(req) {
             'DSP 量化计算器生成 v1（双排优先 compact）。',
             `布局：双排 ${placed.stats.doubleRows || 0} 行 / 单排 ${placed.stats.singleRows || 0} 行；`
                 + `分拣器单臂，自动升级 ${placed.stats.inserterEscalations || 0} 处。`,
+            `电力：${placed.stats.poles || 0} 座 2201 最小覆盖（整档保守口径`
+                + `${placed.stats.powerOptimal ? '，已证明最优' : '，近优'}）。`,
             pasteHint,
             `带端接口 ${placed.stats.stubs.length} 处：${stubTexts.join('、') || '无'}。`,
             '未包含：发电/燃料（需自备电网）、喷涂网络（v2）'

@@ -17,10 +17,9 @@
  *  - 副产物 leftover / 外部原料 source / 循环回路（inCycle 拆两端）均为带端 stub：
  *    道本体直接从块外列起（source）/止于块外列（leftover），不占走廊轨道；
  *    电力边不布带（电杆并网）；
- *  - 电杆沿行顶空隙每 8 格一支（2201 供电半径 10 的保守值，行间靠连接半径互联，
- *    游戏实测后回校）。
+ *  - 电杆不在行布局阶段生成；布局完成后由最终电力最小覆盖阶段统一追加 2201。
  *
- * 占格约定：机器/带/电杆实体占格互斥（take 校验）；分拣器两端点分别落在带格与
+ * 占格约定：机器/带实体占格互斥（take 校验）；分拣器两端点分别落在带格与
  * 机器格上（与实体共格，符合游戏规则），不参与占格分配。
  *
  * 坐标：布局原点任意，返回前整体平移到 min=(0,0)。
@@ -30,7 +29,6 @@ import {
     MACHINE_SIZE, ROW_GEOMETRY, rowSpacing,
     beltCapacityPerMinute, BELT_ITEM_ID,
     planSingleInserterArm, inserterSlotForOffset, INSERTER_ITEM_ID, MAX_LANES_PER_SIDE,
-    POWER_POLE_ITEM_ID, POWER_POLE_SPACING,
     BELT_DIR, beltYaw, DEFAULT_SLOTS,
 } from './geometry.js';
 import {arrangeMachineLevels, allocateMachineUnits} from './machine-levels.js';
@@ -68,7 +66,7 @@ function machineSpecsOf(row) {
  *        density?: {doubleRow?: boolean, doubleRowLink?: boolean}}
  * @returns {{ok:true, buildings:Array, width:number, height:number, stats:Object, warnings:string[]}
  *          | {ok:false, code:string, message:string}}
- *   building: {type:'machine'|'belt'|'inserter'|'pole', itemId, x, y, z, yaw, ...连接与槽位,
+ *   building: {type:'machine'|'belt'|'inserter', itemId, x, y, z, yaw, ...连接与槽位,
  *              x2/y2/yaw2(分拣器), beltLevel, stub?, productionIndex?(机器)}
  */
 export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new Map(), density = {}}) {
@@ -170,7 +168,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             plan.outLanes = densityPlan.outputs;
         }
         rowPlans[r] = plan;
-        cursorY = plan.yMax + 2; // 行间 1 格空隙（电杆线）
+        cursorY = plan.yMax + 2; // 行间 1 格空隙（最终电力布杆/走廊空间）
     }
 
     const maxX = Math.max(...rowPlans.map(p => p.rowSpan));
@@ -641,21 +639,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
         }
     }
 
-    // 5d. 电杆（单排：行顶；双排：上下外侧各一排；每 8 格，冲突格跳过）
-    const poleYs = new Set();
-    for (const r of rowOrderByY) {
-        const plan = rowPlans[r];
-        poleYs.add(plan.yMax + 1);
-        if (plan.double) poleYs.add(plan.yMin - 1);
-    }
-    for (const py of poleYs) {
-        for (let x = 1; x <= maxX; x += POWER_POLE_SPACING) {
-            if (occupied.has(`${x},${py}`)) continue;
-            take(x, py, 'pole');
-            buildings.push({type: 'pole', itemId: POWER_POLE_ITEM_ID, x, y: py, z: 0, yaw: 0});
-            stats.poles += 1;
-        }
-    }
+    // 5d. 电杆不在行布局阶段生成；由 generate.js 的最终电力最小覆盖阶段统一处理。
 
     // ---- 6. 接线（key → 下标）----
     const keyToIdx = new Map();

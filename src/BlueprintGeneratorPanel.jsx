@@ -188,6 +188,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                 <span className="fw-bold">{generated.name}</span>
                                 <span>{generated.stats.buildingCount} 建筑（机器 {generated.stats.machines} / 带 {generated.stats.belts} / 分拣器 {generated.stats.inserters} / 电杆 {generated.stats.poles}）</span>
                                 <span>块 {generated.stats.width}×{generated.stats.height} 格</span>
+                                <span>电力最小覆盖{generated.stats.powerOptimal === true ? '（已证明最优）' : (generated.stats.powerOptimal === false ? '（近优）' : '')}</span>
                                 <span>双排 {generated.stats.doubleRows || 0} 行 / 单排 {generated.stats.singleRows || 0} 行</span>
                                 {generated.stats.inserterEscalations > 0 && (
                                     <span className="text-warning">分拣器自动升级 {generated.stats.inserterEscalations} 处</span>

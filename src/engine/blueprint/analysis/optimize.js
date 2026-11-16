@@ -6,7 +6,8 @@
  *  - 分拣器降级：按现有分组/流量降级；
  *  - 设备等级调换：只交换现有机器等级位置，保持等级多重集；
  *  - 分拣器等级调换：只交换现有等级位置，保持等级多重集；
- *  - 电力补塔：按 warning/hint 口径追加 2201，单 Area。
+ *  - 电力补塔/重建：补漏只追加 2201；重建删除全部 2201 后按最小覆盖重建；
+ *    警告/提示两种口径，单 Area。
  *
  * 共同约束：
  *  - 最终产物理论产量不得下降（按物品逐一比较，容差 1e-6）；
@@ -20,7 +21,7 @@ import {analyzeBlueprint} from './analyze.js';
 import {beltPhysicalSpeed, inserterCapacity, inserterDistance} from './rules.js';
 import {optimizeMachineSwaps} from './machine-swaps.js';
 import {optimizeInserterSwaps} from './inserter-swaps.js';
-import {repairPowerCoverage} from './power-repair.js';
+import {repairPowerCoverage, regeneratePowerCoverage} from './power-repair.js';
 
 const BELT_ITEM_BASE = 2000;
 const INSERTER_ITEM_BASE = 2010;
@@ -48,9 +49,10 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     const includeInserters = options.includeInserters !== false;
     const includeMachineSwaps = options.includeMachineSwaps === true;
     const includeInserterSwaps = options.includeInserterSwaps === true;
-    const powerRepair = options.powerRepair === 'warning' || options.powerRepair === 'hint'
-        ? options.powerRepair
-        : 'off';
+    const powerValue = ['off', 'warning', 'hint', 'regenerate-warning', 'regenerate-hint']
+        .includes(options.powerRepair) ? options.powerRepair : 'off';
+    const powerRegenerate = powerValue === 'regenerate-warning' || powerValue === 'regenerate-hint';
+    const powerRepair = powerValue === 'off' ? 'off' : (powerValue.endsWith('hint') ? 'hint' : 'warning');
     const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
 
     const baselineReport = analyzeBlueprint(doc, ctx);
@@ -92,21 +94,29 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
             currentReport = result.report || currentReport;
         }
         const changes = kind === 'power'
-            ? (result.added || 0)
+            ? (result.added || 0) + (result.removed || 0)
             : countChanges(beforeDoc, currentDoc, kind);
         warnings.push(...(result.warnings || []));
         const previous = modules.find((entry) => entry.id === id);
         if (previous) {
             previous.changes += changes;
+            previous.added = (previous.added || 0) + (result.added || 0);
+            previous.removed = (previous.removed || 0) + (result.removed || 0);
             previous.iterations += result.iterations || 0;
             previous.warnings.push(...(result.warnings || []));
             if (result.before) previous.before = result.before;
             if (result.after) previous.after = result.after;
+            if (result.optimal !== undefined) previous.optimal = result.optimal;
+            if (result.lowerBound !== undefined) previous.lowerBound = result.lowerBound;
         } else {
             modules.push({
                 id, label, changes,
+                added: result.added || 0,
+                removed: result.removed || 0,
                 iterations: result.iterations || 0,
                 warnings: result.warnings || [],
+                ...(result.optimal !== undefined ? {optimal: result.optimal} : {}),
+                ...(result.lowerBound !== undefined ? {lowerBound: result.lowerBound} : {}),
                 ...(result.before ? {before: result.before} : {}),
                 ...(result.after ? {after: result.after} : {}),
             });
@@ -146,11 +156,17 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
         if (!changed) break;
     }
 
-    if (powerRepair !== 'off') {
-        notify('powerRepair');
-        runModule('powerRepair', '电力补塔', () => repairPowerCoverage(
-            currentDoc, currentReport, ctx, baselineFinals, {powerRepair},
-        ), 'power');
+    if (powerValue !== 'off') {
+        notify(powerRegenerate ? 'powerRegenerate' : 'powerRepair');
+        if (powerRegenerate) {
+            runModule('powerRegenerate', '电力重建', () => regeneratePowerCoverage(
+                currentDoc, currentReport, ctx, baselineFinals, {powerRepair},
+            ), 'power');
+        } else {
+            runModule('powerRepair', '电力补塔', () => repairPowerCoverage(
+                currentDoc, currentReport, ctx, baselineFinals, {powerRepair},
+            ), 'power');
+        }
     }
 
     // 新模块可能改建筑/拓扑；最后用完整分析（含碰撞/供电）再确认一次。

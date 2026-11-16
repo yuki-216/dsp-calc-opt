@@ -215,3 +215,55 @@ test('集成：无电塔样本自动补 2201，供电闭合且产物不变', () 
         assert.ok(product.rate + 1e-6 >= (beforeProducts.get(product.itemId) || 0));
     }
 });
+
+test('集成：无电塔样本最小重建 2201，供电闭合且产物不变', () => {
+    const doc = decodeBlueprint(fixture('refinery-same-side.txt'));
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-warning',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.verified, true);
+    assert.equal(result.after.power.ok, true);
+    assert.ok(result.after.power.poles > 0);
+    assert.ok(result.diff.some((entry) => entry.kind === 'power' && entry.change === 'added'));
+    assert.equal(result.after.collision.ok, true);
+});
+
+test('集成：生成蓝图按整档保守布杆，分析重建不增加塔数', async () => {
+    const generated = await generateBlueprint({
+        gameData: get_game_data('Vanilla'),
+        schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
+        settings: {},
+        needs: [{id: '齿轮', count: 10}],
+        sprayCosts: null,
+        rawData,
+        tier: 1,
+        beltLv: 1,
+        inserterLv: 4,
+    });
+    assert.equal(generated.ok, true, generated.message);
+    const doc = decodeBlueprint(generated.blueprint, true);
+    const before = analyzeBlueprint(doc, ctx);
+    assert.equal(before.power.ok, true);
+    const beforePoles = before.power.poles;
+
+    const result = optimizeBlueprint(doc, ctx, {
+        includeBelts: false,
+        includeInserters: false,
+        powerRepair: 'regenerate-warning',
+        maxRounds: 1,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.after.power.ok, true);
+    assert.ok(result.after.power.poles <= beforePoles,
+        `分析重建不应增加塔数：${beforePoles} → ${result.after.power.poles}`);
+    const beforeProducts = new Map(before.products
+        .filter((product) => product.kind === 'final')
+        .map((product) => [product.itemId, product.rate]));
+    for (const product of result.after.products.filter((entry) => entry.kind === 'final')) {
+        assert.ok(product.rate + 1e-6 >= (beforeProducts.get(product.itemId) || 0));
+    }
+});
