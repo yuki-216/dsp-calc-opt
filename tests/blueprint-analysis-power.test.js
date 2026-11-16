@@ -84,7 +84,7 @@ test('无电塔但有消费者 → 全部未覆盖并给出警告', () => {
     assert.ok(power.warnings.some((warning) => warning.code === ANALYSIS_WARNING.POWER_UNCOVERED));
 });
 
-test('分拣器平均功耗：待机+工作占比，白抓标注未核对', () => {
+test('分拣器平均功耗：待机+工作占比，白抓工作时间×5/3', () => {
     const graph = {
         inserters: new Map([
             [1, {index: 1, itemId: 2011, invalid: false}],
@@ -97,17 +97,35 @@ test('分拣器平均功耗：待机+工作占比，白抓标注未核对', () =
         {index: 1, utilization: 0.5}, // 9 + (18-9)*0.5 = 13.5
         {index: 2, utilization: 1},   // 18
         {index: 3, utilization: 0.5}, // 9 + (36-9)*0.5 = 22.5
-        {index: 4, utilization: 0},   // 9（白抓未核对）
+        {index: 4, utilization: 0},   // 9（白抓空闲）
     ]);
     assert.equal(inserters.count, 4);
     assert.equal(inserters.totalKw, 63);
     assert.equal(inserters.idleOnlyKw, 36);
-    assert.equal(inserters.fullWorkKw, 144);
+    assert.equal(inserters.fullWorkKw, 216);
     const mk1 = inserters.byLevel.find((entry) => entry.itemId === 2011);
     assert.equal(mk1.count, 2);
     assert.equal(mk1.averageDuty, 0.75);
     assert.equal(mk1.totalKw, 31.5);
-    assert.equal(inserters.unverified.length, 1);
+    assert.equal(inserters.unverified.length, 0);
+    const white = inserters.byLevel.find((entry) => entry.itemId === 2014);
+    assert.equal(white.workKw, 144);
+    assert.equal(white.workTimeFactor, 1.667);
+});
+
+test('白抓工作时间按 5/3 计算并封顶：duty 0.3 → 0.5', () => {
+    const graph = {inserters: new Map([[1, {index: 1, itemId: 2014, invalid: false}]])};
+    const {inserters} = estimateInserterPower(graph, [{index: 1, utilization: 0.3}]);
+    // duty = min(1, 0.3 * 5/3) = 0.5 → 9 + (144-9)*0.5 = 76.5 kW
+    assert.equal(inserters.totalKw, 76.5);
+    assert.equal(inserters.byLevel[0].averageDuty, 0.5);
+});
+
+test('白抓 duty 超过 3/5 时按满载 144 kW', () => {
+    const graph = {inserters: new Map([[1, {index: 1, itemId: 2014, invalid: false}]])};
+    const {inserters} = estimateInserterPower(graph, [{index: 1, utilization: 0.8}]);
+    // 0.8*5/3 > 1 → 封顶 144 kW
+    assert.equal(inserters.totalKw, 144);
 });
 
 test('分拣器无流量时按待机功率计算', () => {

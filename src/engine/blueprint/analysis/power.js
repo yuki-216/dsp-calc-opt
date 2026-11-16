@@ -16,13 +16,17 @@ export const POWER_COVER_RADIUS = 10.5;
 export const POWER_CONNECT_DISTANCE = 22.5;
 
 /**
- * 分拣器功耗（kW，用户核对值）：Mk.I/II/III 工作 18/36/72，待机 9。
- * 白抓 2014 的原始功率未核对，暂按 72 kW 处理并在报告标注。
+ * 分拣器功耗（kW，用户核对值）：
+ *  - Mk.I/II/III 工作 18/36/72，待机 9；
+ *  - 白抓 2014 工作 144，待机 9。
+ * 白抓满科技速度来自堆叠 + 同时取货/卸货，按用户近似口径：工作时间 ×5/3 计算。
  * 原生 `PowerConsumerComponent.SetRequiredEnergy(bool)`：工作时取 work，待机取 idle；
- * 因此平均功率 = idle + (work - idle) × 工作占比。
+ * 平均功率 = idle + (work - idle) × 工作占比。
  */
 export const INSERTER_IDLE_KW = 9;
-export const INSERTER_WORK_KW = {2011: 18, 2012: 36, 2013: 72, 2014: 72};
+export const INSERTER_WORK_KW = {2011: 18, 2012: 36, 2013: 72, 2014: 144};
+/** 白抓工作时间近似系数（用户口径，设备端白抓场景） */
+export const WHITE_INSERTER_WORK_TIME_FACTOR = 5 / 3;
 const EPSILON = 1e-6;
 
 const CONSUMER_LABELS = {
@@ -162,17 +166,19 @@ export function estimateInserterPower(graph, utilization = [], options = {}) {
     let totalKw = 0;
     let idleKwTotal = 0;
     let workKwTotal = 0;
-    let unverifiedWhite = 0;
     for (const inserter of graph.inserters?.values?.() || []) {
         if (inserter.invalid) continue;
         const work = Number(workKw[inserter.itemId]);
         if (!(work > 0)) continue;
-        const duty = Math.max(0, Math.min(1, Number(dutyByIndex.get(inserter.index)) || 0));
+        let duty = Math.max(0, Math.min(1, Number(dutyByIndex.get(inserter.index)) || 0));
+        if (inserter.itemId === 2014) {
+            duty = Math.min(1, duty * WHITE_INSERTER_WORK_TIME_FACTOR);
+        }
         const average = idleKw + (work - idleKw) * duty;
         totalKw += average;
         idleKwTotal += idleKw;
         workKwTotal += work;
-        if (inserter.itemId === 2014) unverifiedWhite += 1;
+
         if (!byLevel.has(inserter.itemId)) {
             byLevel.set(inserter.itemId, {
                 itemId: inserter.itemId,
@@ -208,16 +214,15 @@ export function estimateInserterPower(graph, utilization = [], options = {}) {
                 workKw: entry.workKw,
                 averageKw: round2(entry.averageKw),
                 totalKw: round2(entry.totalKw),
+                workTimeFactor: entry.itemId === 2014 ? round3(WHITE_INSERTER_WORK_TIME_FACTOR) : 1,
             })),
             assumptions: {
                 idleKw,
                 workKw,
                 dutySource: 'static-flow utilization',
-                whiteInserter: '2014 工作功率未核对，暂按 72 kW',
+                whiteInserter: '2014 工作功率144kW；工作时间按5/3近似（设备端白抓）',
             },
-            unverified: unverifiedWhite > 0
-                ? [`${unverifiedWhite} 个白抓（2014）的工作功率未核对，暂按 72 kW`]
-                : [],
+            unverified: [],
         },
     };
 }
