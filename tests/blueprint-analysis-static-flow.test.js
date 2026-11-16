@@ -232,3 +232,45 @@ test('并带需求超过容量：实际流量封顶，报告需求/溢出而不�
     assert.ok(Math.abs(entry.demandUtilization - 2) < 1e-9);
     assert.equal(entry.overflow, 1800);
 });
+
+test('堆叠研究站按层数放大产能；带↔带输出末端计入最终产物', () => {
+    const DIAMOND = itemId('金刚石');
+    const TITANIUM_CRYSTAL = itemId('钛晶石');
+    const MATRIX = itemId('结构矩阵');
+    const buildings = [];
+    // 两条输入带：金刚石 / 钛晶石
+    const in1 = beltChain(1, 3, {x: 8, y: 0, parameters: [DIAMOND, 0]});
+    const in2 = beltChain(10, 3, {x: 8, y: 2, parameters: [TITANIUM_CRYSTAL, 0]});
+    buildings.push(...in1.buildings, ...in2.buildings);
+    // 两层研究站：下层 100，上层 101（inputObjIdx 指下层，槽位 15）
+    const lower = machine(100, {itemId: 2901, recipeId: 27, x: 10, y: 1, z: 0});
+    const upper = {
+        ...machine(101, {itemId: 2901, recipeId: 27, x: 10, y: 1, z: 3}),
+        inputObjIdx: 100,
+        inputFromSlot: 15,
+    };
+    buildings.push(lower, upper);
+    // 输入/输出分拣器只接下层
+    buildings.push(
+        inserter(200, {from: in1.last, to: 100, x: 10, y: 0, x2: 10, y2: 1}),
+        inserter(201, {from: in2.last, to: 100, x: 10, y: 2, x2: 10, y2: 1}),
+    );
+    // 输出带 A → 带↔带分拣器 → 输出带 B（B 末端无下游）
+    buildings.push(
+        belt(20, {x: 10, y: 5, output: 21}),
+        belt(21, {x: 11, y: 5}),
+        belt(30, {x: 12, y: 5}),
+        inserter(202, {from: 100, to: 20, x: 10, y: 2, x2: 10, y2: 4}),
+        inserter(203, {from: 21, to: 30, filterId: MATRIX, x: 11, y: 5, x2: 12, y2: 5}),
+    );
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const matrix = report.products.find((product) => product.itemId === MATRIX);
+    assert.ok(matrix, '应识别结构矩阵');
+    assert.equal(matrix.kind, 'final');
+    // 两层研究站 = 2 × 7.5 = 15/min；末端原始外部补料被钳到净产出
+    assert.ok(Math.abs(matrix.rate - 15) < 1e-6, `实际 ${matrix.rate}`);
+    const root = report.diagnostics.machineRates.find((machineRate) => machineRate.index === 100);
+    assert.equal(root.stackSize, 2);
+    assert.equal(root.rate, 1);
+});

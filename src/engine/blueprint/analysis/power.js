@@ -14,7 +14,7 @@
  *    连接槽 13/15 上溯到顶层）。堆叠建筑顶层的水平位置与底层相同，仍用建造原点近似。
  */
 
-import {ANALYSIS_WARNING} from './rules.js';
+import {ANALYSIS_WARNING, LAB_ITEM_IDS} from './rules.js';
 import {
     BLUEPRINT_GRID_METERS, BLUEPRINT_HEIGHT_METERS, POWER_SURFACE_RADIUS,
     planarToSurfaceChord,
@@ -62,14 +62,12 @@ export function analyzePower(graph, options = {}) {
         : POWER_CONNECT_DISTANCE;
     const consumption = estimateInserterPower(graph, options.sorterUtilization || [], options);
 
-    // v1：单 Area 用两种东西向格距各算一次：
-    //  - wide（最靠赤道行）→ 覆盖最难；未覆盖只作“提示”；
-    //  - narrow（最靠极行）→ 覆盖最容易；仍未覆盖才是“警告”。
-    // 多 Area 暂退回恒定格距，两种口径相同。
+    // v1：单 Area 用该 areaSegments 纬带的“最宽/最窄”东西格距做两个口径，
+    // 不要求用户输入粘贴基准。宽格距只覆盖不了的给提示；窄格距仍覆盖不了的给警告。
     const areas = graph.areas || [];
-    let placement = null;
-    let eastWestWide = BLUEPRINT_GRID_METERS;
-    let eastWestNarrow = BLUEPRINT_GRID_METERS;
+    let placement;
+    let eastWestMetersWide = BLUEPRINT_GRID_METERS;
+    let eastWestMetersNarrow = BLUEPRINT_GRID_METERS;
     if (areas.length === 1) {
         const area = areas[0];
         const band = widestBandForSegments(area.areaSegments);
@@ -78,22 +76,17 @@ export function analyzePower(graph, options = {}) {
                 ? 0
                 : (band.low > 0 ? band.low : band.high);
             const narrowRow = Math.abs(band.low) >= Math.abs(band.high) ? band.low : band.high;
-            const widestLatitude = wideRow * LATITUDE_STEP;
-            const narrowestLatitude = narrowRow * LATITUDE_STEP;
-            const lonStep = 2 * Math.PI / (band.seg * 5);
-            eastWestWide = 200 * Math.cos(widestLatitude) * lonStep;
-            eastWestNarrow = 200 * Math.cos(narrowestLatitude) * lonStep;
+            eastWestMetersWide = eastWestAtRow(band.seg, wideRow);
+            eastWestMetersNarrow = eastWestAtRow(band.seg, narrowRow);
             placement = {
                 mode: 'single-area-wide-narrow',
                 areaSegments: area.areaSegments,
                 band,
                 wideRow,
                 narrowRow,
-                widestLatitude,
-                narrowestLatitude,
-                eastWestMetersWide: eastWestWide,
-                eastWestMetersNarrow: eastWestNarrow,
-                eastWestMeters: eastWestWide,
+                widestLatitude: wideRow * LATITUDE_STEP,
+                eastWestMetersWide,
+                eastWestMetersNarrow,
                 northSouthMeters: BLUEPRINT_GRID_METERS,
                 heightMeters: BLUEPRINT_HEIGHT_METERS,
                 warnings: [],
@@ -101,135 +94,96 @@ export function analyzePower(graph, options = {}) {
         } else {
             placement = {
                 mode: 'fallback-constant',
-                eastWestMetersWide: eastWestWide,
-                eastWestMetersNarrow: eastWestNarrow,
+                eastWestMetersWide,
+                eastWestMetersNarrow,
+                northSouthMeters: BLUEPRINT_GRID_METERS,
                 warnings: [`Area 分段数 ${area.areaSegments} 未匹配纬带，按恒定格距近似`],
             };
         }
     } else {
         placement = {
             mode: 'fallback-constant',
-            eastWestMetersWide: eastWestWide,
-            eastWestMetersNarrow: eastWestNarrow,
-            warnings: [`蓝图有 ${areas.length} 个 Area；v1 仅对单 Area 做宽/窄口径，本次退回恒定格距`],
+            eastWestMetersWide,
+            eastWestMetersNarrow,
+            northSouthMeters: BLUEPRINT_GRID_METERS,
+            warnings: [`蓝图有 ${areas.length} 个 Area；v1 仅对单 Area 做纬向宽/窄近似，本次退回恒定格距`],
         };
     }
 
-    const evaluate = (eastWestMeters) => {
-        const positionFor = (building) => ({
-            x: (Number(building.localOffset?.x) || 0) * eastWestMeters,
-            y: (Number(building.localOffset?.y) || 0) * BLUEPRINT_GRID_METERS,
-            z: 0,
+    const wide = evaluateSpacing(graph, eastWestMetersWide, coverRadius, connectDistance);
+    const narrow = evaluateSpacing(graph, eastWestMetersNarrow, coverRadius, connectDistance);
+
+    const warningMap = new Map();
+    for (const entry of narrow.uncovered) {
+        warningMap.set(consumerKey(entry), {
+            ...entry,
+            severity: 'warning',
+            distanceWide: wide.uncoveredByKey.get(consumerKey(entry))?.nearestPoleDistance ?? null,
+            distanceNarrow: entry.nearestPoleDistance,
         });
-        const poles = [];
-        for (const building of graph.buildings) {
-            if (building.itemId === POWER_NODE_ITEM_ID) {
-                poles.push({index: building.index, position: positionFor(building)});
-            }
-        }
-        poles.sort((a, b) => a.index - b.index);
+    }
+    const hintMap = new Map();
+    for (const entry of wide.uncovered) {
+        const key = consumerKey(entry);
+        if (warningMap.has(key)) continue;
+        hintMap.set(key, {
+            ...entry,
+            severity: 'hint',
+            distanceWide: entry.nearestPoleDistance,
+            distanceNarrow: narrow.uncoveredByKey.get(key)?.nearestPoleDistance ?? null,
+        });
+    }
+    const uncoveredWarning = [...warningMap.values()];
+    const uncoveredHint = [...hintMap.values()];
+    const uncovered = [...uncoveredWarning, ...uncoveredHint].sort((a, b) => a.index - b.index);
 
-        const consumers = [];
-        const addConsumer = (kind, index, building) => {
-            consumers.push({kind, index, position: positionFor(building)});
-        };
-        for (const machine of graph.machines.values()) {
-            addConsumer('machine', machine.index, machine.record);
-        }
-        for (const inserter of graph.inserters.values()) {
-            addConsumer('inserter', inserter.index, inserter.record);
-        }
-        for (const station of graph.stations.values()) {
-            addConsumer('station', station.index, station.record);
-        }
-        for (const sprayer of graph.sprayers.values()) {
-            addConsumer('sprayer', sprayer.index, sprayer.record);
-        }
-        for (const building of graph.buildings) {
-            if (building.itemId === 2030) {
-                addConsumer('monitor', building.index, building);
-            }
-        }
-        consumers.sort((a, b) => a.index - b.index);
-
-        const uncovered = [];
-        for (const consumer of consumers) {
-            let nearest = Infinity;
-            for (const pole of poles) {
-                nearest = Math.min(nearest, distance(consumer.position, pole.position));
-            }
-            if (nearest > coverRadius + EPSILON) {
-                uncovered.push({
-                    kind: consumer.kind,
-                    index: consumer.index,
-                    distance: Number.isFinite(nearest) ? nearest : null,
-                    nearestPoleDistance: Number.isFinite(nearest) ? nearest : null,
-                });
-            }
-        }
-        return {poles, consumers, uncovered, networks: countNetworks(poles, connectDistance)};
-    };
-
-    const wide = evaluate(eastWestWide);
-    const narrow = evaluate(eastWestNarrow);
-    const narrowIndexes = new Set(narrow.uncovered.map((entry) => entry.index));
-    const uncovered = wide.uncovered.map((entry) => ({
-        ...entry,
-        severity: narrowIndexes.has(entry.index) ? 'warning' : 'hint',
-    }));
-    const uncoveredWarning = uncovered.filter((entry) => entry.severity === 'warning');
-    const uncoveredHint = uncovered.filter((entry) => entry.severity === 'hint');
-
-    const consumers = wide.consumers;
-    const counts = consumers.reduce((acc, consumer) => {
+    const counts = wide.consumers.reduce((acc, consumer) => {
         acc[consumer.kind] = (acc[consumer.kind] || 0) + 1;
         return acc;
     }, {});
 
     const warnings = [];
-    if (consumers.length > 0 && wide.poles.length === 0) {
+    if (wide.consumers.length > 0 && wide.poles.length === 0) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_UNCOVERED,
-            message: `蓝图有 ${consumers.length} 个用电建筑，但没有任何 2201 电力感应塔`,
+            message: `蓝图有 ${wide.consumers.length} 个用电建筑，但没有任何 2201 电力感应塔`,
         });
     } else if (uncoveredWarning.length > 0) {
-        const first = uncoveredWarning[0];
-        const byKind = summarizeKinds(uncoveredWarning);
+        const summary = summarizeUncovered(uncoveredWarning);
         warnings.push({
             code: ANALYSIS_WARNING.POWER_UNCOVERED,
-            message: `${uncoveredWarning.length} 个用电建筑在窄格距口径下仍未覆盖（${byKind}；` +
-                `首个：${CONSUMER_LABELS[first.kind] || first.kind} ${first.index}，最近电塔 ` +
-                `${first.nearestPoleDistance === null ? '无' : first.nearestPoleDistance.toFixed(2) + ' m'}）`,
+            message: `${uncoveredWarning.length} 个用电建筑在窄格距下仍未覆盖（${summary}；` +
+                `首个：${uncoveredWarning[0].kind} ${uncoveredWarning[0].index}）`,
         });
     }
     if (uncoveredHint.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_COVERAGE_HINT,
-            message: `${uncoveredHint.length} 个用电建筑仅在宽格距口径下未覆盖（${summarizeKinds(uncoveredHint)}）；` +
-                '实际是否有电取决于粘贴纬向/基准，属提示而非确定警告',
             severity: 'hint',
+            message: `${uncoveredHint.length} 个用电建筑仅在宽格距下未覆盖（${summarizeUncovered(uncoveredHint)}；` +
+                '实际是否通电取决于粘贴纬度，属提示而非确定错误）',
         });
     }
     if (narrow.networks > 1) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_MULTI_NETWORK,
-            message: `蓝图内 2201 电塔在窄格距口径下仍分成 ${narrow.networks} 个互不连通的电网（连接距离 ${connectDistance} m）`,
+            message: `蓝图内 2201 电塔在窄格距下仍分成 ${narrow.networks} 个互不连通的电网（连接距离 ${connectDistance} m）`,
         });
     } else if (wide.networks > 1) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_COVERAGE_HINT,
-            message: `蓝图内 2201 电塔仅在宽格距口径下分成 ${wide.networks} 个电网；` +
-                '实际连接取决于粘贴纬向/基准，属提示',
             severity: 'hint',
+            message: `宽格距下 2201 电塔分成 ${wide.networks} 个电网，窄格距下为 1 个；取决于粘贴纬度`,
         });
     }
 
     return {
-        ok: uncoveredWarning.length === 0 && (wide.poles.length > 0 ? narrow.networks === 1 : consumers.length === 0),
+        ok: uncoveredWarning.length === 0 &&
+            (wide.poles.length > 0 ? narrow.networks === 1 : wide.consumers.length === 0),
         coverRadius,
         connectDistance,
         poles: wide.poles.length,
-        consumers: consumers.length,
+        consumers: wide.consumers.length,
         counts,
         uncovered,
         uncoveredWarning,
@@ -241,6 +195,10 @@ export function analyzePower(graph, options = {}) {
         networksNarrow: narrow.networks,
         positionSource: placement.mode,
         placement,
+        assumption: placement.mode === 'single-area-wide-narrow'
+            ? `按单 Area 宽/窄格距双口径：东西宽 ${eastWestMetersWide.toFixed(3)} m、窄 ${eastWestMetersNarrow.toFixed(3)} m；` +
+                `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
+            : `按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度归一化忽略`,
         gridMeters: BLUEPRINT_GRID_METERS,
         surfaceRadius: POWER_SURFACE_RADIUS,
         consumption,
@@ -248,7 +206,80 @@ export function analyzePower(graph, options = {}) {
     };
 }
 
-function summarizeKinds(entries) {
+/**
+ * 按一个东西格距评估覆盖/电网；南北固定 1.256637 m，高度忽略。
+ * @param {Object} graph
+ * @param {number} eastWestMeters
+ * @returns {{poles: Array, consumers: Array, uncovered: Array, uncoveredByKey: Map<string, Object>, networks: number}}
+ */
+function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
+    const positionFor = (building) => ({
+        x: (Number(building.localOffset?.x) || 0) * eastWestMeters,
+        y: (Number(building.localOffset?.y) || 0) * BLUEPRINT_GRID_METERS,
+        z: 0,
+    });
+
+    const poles = [];
+    for (const building of graph.buildings) {
+        if (building.itemId === POWER_NODE_ITEM_ID) {
+            poles.push({index: building.index, position: positionFor(building)});
+        }
+    }
+    poles.sort((a, b) => a.index - b.index);
+
+    const consumers = [];
+    const addConsumer = (kind, index, building) => {
+        consumers.push({kind, index, position: positionFor(building)});
+    };
+    const machineIndexes = new Set(graph.machines.keys());
+    for (const machine of graph.machines.values()) addConsumer('machine', machine.index, machine.record);
+    // 堆叠实验室的根层已聚合进 graph.machines；其余层仍是用电实体，补回消费者计数。
+    for (const building of graph.buildings) {
+        if (LAB_ITEM_IDS.includes(building.itemId) && !machineIndexes.has(building.index)) {
+            addConsumer('machine', building.index, building);
+        }
+    }
+    for (const inserter of graph.inserters.values()) addConsumer('inserter', inserter.index, inserter.record);
+    for (const station of graph.stations.values()) addConsumer('station', station.index, station.record);
+    for (const sprayer of graph.sprayers.values()) addConsumer('sprayer', sprayer.index, sprayer.record);
+    for (const building of graph.buildings) {
+        if (building.itemId === 2030) addConsumer('monitor', building.index, building);
+    }
+    consumers.sort((a, b) => a.index - b.index);
+
+    const uncovered = [];
+    const uncoveredByKey = new Map();
+    for (const consumer of consumers) {
+        let nearest = Infinity;
+        for (const pole of poles) {
+            nearest = Math.min(nearest, distance(consumer.position, pole.position));
+        }
+        if (nearest > coverRadius + EPSILON) {
+            const entry = {
+                kind: consumer.kind,
+                index: consumer.index,
+                distance: nearest,
+                nearestPoleDistance: nearest,
+            };
+            uncovered.push(entry);
+            uncoveredByKey.set(consumerKey(entry), entry);
+        }
+    }
+
+    return {
+        poles,
+        consumers,
+        uncovered,
+        uncoveredByKey,
+        networks: countNetworks(poles, connectDistance),
+    };
+}
+
+function consumerKey(entry) {
+    return `${entry.kind}|${entry.index}`;
+}
+
+function summarizeUncovered(entries) {
     const byKind = entries.reduce((acc, entry) => {
         const label = CONSUMER_LABELS[entry.kind] || entry.kind;
         acc[label] = (acc[label] || 0) + 1;
@@ -369,6 +400,11 @@ function widestBandForSegments(segments) {
     if (candidates.length === 0) return null;
     return candidates.sort((a, b) => Math.min(Math.abs(a.low), Math.abs(a.high)) -
         Math.min(Math.abs(b.low), Math.abs(b.high)))[0];
+}
+
+function eastWestAtRow(segments, row) {
+    const latitude = row * LATITUDE_STEP;
+    return 200 * Math.cos(latitude) * (2 * Math.PI / (segments * 5));
 }
 
 function countNetworks(poles, connectDistance) {

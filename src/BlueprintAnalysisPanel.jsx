@@ -267,7 +267,9 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                             <div className="d-flex flex-wrap gap-3 ssmall mb-1">
                                 <span>{report.stats.buildings} 建筑 / {report.stats.belts} 带 / {report.stats.sorters} 分拣器 / {report.stats.machines} 机器</span>
                                 <span>喷涂：{report.spray.level ? `Mk.${report.spray.level}` : '无'}</span>
-                                <span className={report.power?.uncoveredWarning?.length > 0 ? 'text-danger' : 'text-success'}>
+                                <span className={report.power?.uncoveredWarning?.length > 0
+                                    ? 'text-danger'
+                                    : (report.power?.uncoveredHint?.length > 0 ? 'text-warning' : 'text-success')}>
                                     供电：{report.power
                                         ? `${report.power.poles} 塔 / ${report.power.networks} 网 / 确定未覆盖 ${report.power.uncoveredWarning?.length ?? 0}` +
                                           ` / 提示 ${report.power.uncoveredHint?.length ?? 0}`
@@ -288,7 +290,11 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                     </span>
                                 ))}
                             </div>
-                            <details className="ssmall mt-1" open={allProducts.length > 0 && products.length === 0}>
+                            <div className="ssmall text-muted mt-1">
+                                理论产量 {allProducts.length} 项；带流 {runs.length} 条 run / {machineRates.length} 台设备 / {beltUsage.length} 个带格
+                                {report.power?.assumption && `；供电口径：${report.power.assumption}`}
+                            </div>
+                            <details className="ssmall mt-1" open>
                                 <summary className="text-muted">
                                     理论产量 {allProducts.length} 项（设备产出，未扣中间消耗）
                                 </summary>
@@ -319,7 +325,7 @@ export default function BlueprintAnalysisPanel({blueprint, onApplied, onReport})
                                     </table>
                                 </div>
                             </details>
-                            <details className="ssmall mt-1">
+                            <details className="ssmall mt-1" open>
                                 <summary className="text-muted">
                                     带流分析过程：{runs.length} 条带链 / {machineRates.length} 台设备 / {beltUsage.length} 个带格
                                 </summary>

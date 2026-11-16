@@ -74,6 +74,8 @@ export function solveStaticFlow(graph, beltItems, sprayInfo) {
                 recipeId: machine.recipeId,
                 itemId: machine.itemId,
                 rate: machine.rate,
+                stackSize: machine.stackSize || 1,
+                stackIndexes: machine.stackIndexes || [machine.index],
                 productionMode: machine.productionMode,
                 sprayEffected: effect?.sprayEffected ?? false,
                 inputs: effect?.fullInputs ?? new Map(),
@@ -162,6 +164,27 @@ function buildRuns(graph, beltItems) {
         if (ins.from.kind === 'machine' && ins.to.kind === 'belt') {
             const runId = runIdOfBelt.get(ins.to.index);
             if (runId !== undefined) runs[runId].hasProducer = true;
+        }
+    }
+    // 带↔带分拣器把“生产者供料”状态传下去，否则输出末端会被误判成外部输入链。
+    const transferEdges = [];
+    for (const ins of graph.inserters.values()) {
+        if (ins.invalid) continue;
+        if (ins.from.kind !== 'belt' || ins.to.kind !== 'belt') continue;
+        const source = runIdOfBelt.get(ins.from.index);
+        const target = runIdOfBelt.get(ins.to.index);
+        if (source !== undefined && target !== undefined && source !== target) {
+            transferEdges.push([source, target]);
+        }
+    }
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const [source, target] of transferEdges) {
+            if (runs[source]?.hasProducer && !runs[target]?.hasProducer) {
+                runs[target].hasProducer = true;
+                changed = true;
+            }
         }
     }
     return runs;
@@ -486,12 +509,14 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
 
     const push = (target, belt, event) => {
         const position = runOfBelt.get(belt.index);
-        if (!position) return;
-        target[position.runId][position.cellIndex].push({
+        if (!position) return null;
+        const pushed = {
             ...event,
             runId: position.runId,
             cellIndex: position.cellIndex,
-        });
+        };
+        target[position.runId][position.cellIndex].push(pushed);
+        return pushed;
     };
 
     // 机器端口（按带格聚合多个分拣器臂）
@@ -553,8 +578,8 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
         const toBelt = ins.to.kind === 'belt' ? graph.belts.get(ins.to.index) : null;
         const itemFromBelt = (belt) => (belt ? beltItems.get(belt.index) || 0 : 0);
         if (fromBelt && toBelt) {
-            // 带↔带分拣器：从源带搬到目标带（物品链已在 items.js 合并，模型按源端消耗、
-            // 目标端补料处理；不参与最终产物/塔仓结算）
+            // 带↔带分拣器：从源带搬到目标带；目标端按分拣器容量补料。
+            // 最终产物汇总会把被放大的地面出口钳到净产出，避免重复计量。
             const itemId = ins.filterId || itemFromBelt(fromBelt);
             push(removals, fromBelt, {
                 kind: 'sink-transfer',

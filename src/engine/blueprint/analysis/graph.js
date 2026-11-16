@@ -10,7 +10,7 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    PRODUCTION_MODE, STATION_ITEM_IDS, STORAGE_ITEM_IDS,
+    PRODUCTION_MODE, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS,
     beltLevelOfItem, buildingCategory, inserterDistance, inserterLevelOfItem, inserterCapacity,
     recipeFullRates,
 } from './rules.js';
@@ -377,12 +377,82 @@ export function buildAnalysisGraph(doc, ctx) {
         }
     }
 
+    aggregateLabStacks(graph);
+
     graph.stats.belts = graph.belts.size;
     graph.stats.sorters = graph.inserters.size;
     graph.stats.machines = graph.machines.size;
     graph.stats.stations = graph.stations.size;
     graph.stats.storages = graph.storages.size;
     return graph;
+}
+
+/**
+ * 研究站/矩阵研究站可垂直堆叠：上层记录的 inputObjIdx 指向下一层，槽位 15。
+ * 堆叠层共享输入/输出，游戏里整栈按层数放大产能。分析器把整栈聚合为一个虚拟机器：
+ *  - 根层保留在 graph.machines，baseInputs/baseOutputs/craftsPerMinute × 层数；
+ *  - 上层从 graph.machines 删除，所有分拣器/带端点重定向到根层；
+ *  - 供电分析仍按每层实体计数（power.js 会补回非根层实验室）。
+ * @param {Object} graph
+ */
+function aggregateLabStacks(graph) {
+    const labMachines = [...graph.machines.values()].filter((machine) =>
+        LAB_ITEM_IDS.includes(machine.itemId) && machine.recipeId > 0);
+    if (labMachines.length < 2) return;
+
+    const byIndex = graph.byIndex;
+    const parentOf = new Map();
+    for (const machine of labMachines) {
+        const parent = byIndex.get(machine.record.inputObjIdx);
+        if (!parent || !LAB_ITEM_IDS.includes(parent.itemId)) continue;
+        if (!graph.machines.has(parent.index)) continue;
+        const slot = machine.record.inputFromSlot;
+        if (slot === 15 || slot === 13) parentOf.set(machine.index, parent.index);
+    }
+    if (parentOf.size === 0) return;
+
+    const rootOf = new Map();
+    const findRoot = (index) => {
+        if (rootOf.has(index)) return rootOf.get(index);
+        const parent = parentOf.get(index);
+        const root = parent === undefined ? index : findRoot(parent);
+        rootOf.set(index, root);
+        return root;
+    };
+    const groups = new Map();
+    for (const machine of labMachines) {
+        const root = findRoot(machine.index);
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(machine.index);
+    }
+
+    for (const [rootIndex, members] of groups) {
+        if (members.length < 2) continue;
+        const root = graph.machines.get(rootIndex);
+        if (!root) continue;
+        const size = members.length;
+        // 每层仍按原配方 perCraft 生产；整栈只放大 craftsPerMinute，避免双重放大。
+        root.craftsPerMinute *= size;
+        root.stackSize = size;
+        root.stackIndexes = [...members].sort((a, b) => a - b);
+        for (const index of members) {
+            if (index !== rootIndex) graph.machines.delete(index);
+        }
+    }
+
+    const remapEndpoint = (endpoint) => {
+        if (endpoint?.kind !== 'machine') return;
+        const root = rootOf.get(endpoint.index);
+        if (root !== undefined && root !== endpoint.index) endpoint.index = root;
+    };
+    for (const inserter of graph.inserters.values()) {
+        remapEndpoint(inserter.from);
+        remapEndpoint(inserter.to);
+    }
+    for (const belt of graph.belts.values()) {
+        remapEndpoint(belt.headSource);
+        remapEndpoint(belt.downstream);
+    }
 }
 
 /**

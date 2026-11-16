@@ -51,9 +51,19 @@ export function buildProducts(flow, ctx, warnings) {
             });
         }
 
-        const finalRate = groundExit + independentSurplus;
+        // 带↔带分拣器在静态流里按容量补料，可能把末端出口放大；最终产量不能超过
+        // 本图机器的净产出（produced - consumed）。无生产者的外部输入不受此钳制。
+        const netProduced = Math.max(0, produced - consumed);
+        const rawFinal = groundExit + independentSurplus;
+        const finalRate = produced > RATE_EPSILON ? Math.min(rawFinal, netProduced) : rawFinal;
         const kind = finalRate > RATE_EPSILON ? 'final' : 'intermediate';
         if (produced <= RATE_EPSILON && finalRate <= RATE_EPSILON) continue;
+        const effectiveExit = produced > RATE_EPSILON
+            ? Math.min(groundExit, finalRate)
+            : groundExit;
+        const effectiveSurplus = produced > RATE_EPSILON
+            ? Math.min(independentSurplus, Math.max(0, finalRate - effectiveExit))
+            : independentSurplus;
         products.push({
             itemId,
             itemName: itemName(ctx, itemId),
@@ -62,12 +72,13 @@ export function buildProducts(flow, ctx, warnings) {
             evidence: {
                 produced,
                 consumed,
-                groundExit,
+                groundExit: effectiveExit,
+                rawGroundExit: groundExit,
                 stationReceived: flow.stationIn.get(itemId) || 0,
                 stationWithdrawn: flow.stationOut.get(itemId) || 0,
                 storageReceived: flow.storageIn.get(itemId) || 0,
                 storageWithdrawn: flow.storageOut.get(itemId) || 0,
-                surplus: independentSurplus,
+                surplus: effectiveSurplus,
             },
         });
     }
