@@ -42,7 +42,7 @@ test('buildMachineRows:混排同行——c=10.24 制造台 Mk.I compact → 1 �
     const {rows, warnings, excluded} = buildMachineRows(result, {
         gameData: makeGameData(),
         schemeData: {scheme_for_recipe: [{'建筑': 0}]},
-        settings: {factory_optimize_mode: 'compact'},
+        settings: {factory_optimize_mode: 'compact', is_time_unit_minute: true},
         rawRecipes: RAW_RECIPES,
     });
     assert.equal(rows.length, 1);
@@ -75,7 +75,7 @@ test('buildMachineRows:按档位拆行时每块仍是混排，产能按占比分
     const {rows} = buildMachineRows(result, {
         gameData: makeGameData(),
         schemeData: {scheme_for_recipe: [{'建筑': 0}]},
-        settings: {factory_optimize_mode: 'compact'},
+        settings: {factory_optimize_mode: 'compact', is_time_unit_minute: true},
         rawRecipes: RAW_RECIPES,
         maxRowSpan: 13, // 制造台 3 格 + 间距 4 → 每行 3 台
     });

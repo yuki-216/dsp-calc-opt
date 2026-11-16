@@ -35,6 +35,8 @@ import {arrangeMachineLevels, allocateMachineUnits} from './machine-levels.js';
 import {selectDensityPlan} from './density/index.js';
 import {ITEM_MODEL_INDEX} from '../preview/catalog.js';
 import {getDefaultColliderCatalog} from '../analysis/collision/catalog.js';
+import {poseToLocal} from '../analysis/collision/frame.js';
+import {BLUEPRINT_GRID_METERS} from '../analysis/coordinates.js';
 
 export {arrangeMachineLevels, allocateMachineUnits};
 
@@ -122,23 +124,23 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
         // 道按流量降序取 k（流量最大者离机器最近）；k 升序 = 离机器渐远
         const sortedIn = [...westEdges[r]].sort((a, b) => b.rate - a.rate);
         const sortedOut = [...eastEdges[r]].sort((a, b) => b.rate - a.rate);
-        const makeLane = (e, k, y) => {
+        const makeLane = (e, k, y, slotIndex) => {
             const level = beltLevelForRate(e.rate);
             if (level === null) {
                 return ERROR('GEN_E_BELT_OVERFLOW',
                     `${row.mainItem} 的 ${e.item} 流量 ${fmt(e.rate)}/min 超过极速传送带 1800/min，请拆分产线（并行带为后续版本）`);
             }
-            return {...e, k, y, dist: k + 1, level};
+            return {...e, k, y, dist: k + 1, level, slotIndex};
         };
         const inLanes = [];
         for (let k = 0; k < nIn; k += 1) {
-            const lane = makeLane(sortedIn[k], k, mY - halfAcross - 1 - k);
+            const lane = makeLane(sortedIn[k], k, mY - halfAcross - 1 - k, geo.slots[k] ?? geo.slots[0]);
             if (lane.code) return lane;
             inLanes.push(lane);
         }
         const outLanes = [];
         for (let k = 0; k < nOut; k += 1) {
-            const lane = makeLane(sortedOut[k], k, mY + halfAcross + 1 + k);
+            const lane = makeLane(sortedOut[k], k, mY + halfAcross + 1 + k, geo.slots[3 + k] ?? geo.slots[3]);
             if (lane.code) return lane;
             outLanes.push(lane);
         }
@@ -331,9 +333,6 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
         doubleRows: 0, singleRows: 0, pairedMachines: 0, inserterEscalations: 0,
         pitchCompressedRows, pitchMinSpacing: Number.isFinite(pitchMinSpacing) ? pitchMinSpacing : null,
     };
-    // 任一行被小数节距压缩后，带道锚点出现分数坐标 → 全局改用分数车道生成器
-    // （整数布局保持原 polyCells 逐格路径，产物字节不变）。
-    const fractionalLanes = pitchCompressedRows > 0;
 
     /** 单臂自动突破提示：同一产线同一物料只提示一次。 */
     const noteInserterEscalation = (row, item, arm) => {
@@ -388,25 +387,86 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
 
     const machineKeyOf = (r, side, i) => side ? `m:${r}:${side}:${i}` : `m:${r}:${i}`;
 
+    // 单排机器槽位精确端点（原生 slotPoses）：key `${r}:${i}:${slotIndex}` → {x,y}（格，分数）。
+    // 精炼厂等"槽位不在机器缘格"的机型（yaw270 槽位在 ±0.88 格）依赖它，否则
+    // checkInserterSlots 槽位修正 1.6+ 格超限 → GEN_E_INSERTER_GEOMETRY。
+    // 无碰撞目录/无 slotPoses 时返回 null（调用方退回机器缘格旧端点）。
+    const slotPointOf = new Map();
+    const machineSlotPoint = (plan, row, i, slotIndex) => {
+        const key = `${plan.row}:${i}:${slotIndex}`;
+        const cached = slotPointOf.get(key);
+        if (cached !== undefined) return cached;
+        let value = null;
+        const itemId = row.machineItemId;
+        const modelIndex = ITEM_MODEL_INDEX[itemId] ?? 0;
+        const model = densityCatalog.resolve(itemId, modelIndex);
+        const pose = model?.geometry?.slotPoses?.[slotIndex];
+        if (pose) {
+            const mx = 1 + i * plan.spacing;
+            const local = poseToLocal(
+                {itemId, modelIndex, localOffset: {x: mx, y: plan.mY, z: 0}, yaw: plan.geo.yaw},
+                pose,
+            );
+            value = {
+                x: local.center[0] / BLUEPRINT_GRID_METERS,
+                y: local.center[1] / BLUEPRINT_GRID_METERS,
+            };
+        }
+        slotPointOf.set(key, value);
+        return value;
+    };
+
     /**
      * 单排行某条车道上、分拣器带端锚点（每台机器一个，分数 x）。
-     * px 与 5c 的 inserter 端点公式完全一致（mx - floor(along/2) + k）。
+     * px 与 5c 的 inserter 端点 x 完全一致（槽位精确 x，退回机器缘格公式）。
      */
     const laneArmAnchors = (plan, lane) => {
         const xs = [];
         for (let i = 0; i < plan.count; i += 1) {
-            xs.push(1 + i * plan.spacing - Math.floor(plan.size.along / 2) + lane.k);
+            const slotPt = machineSlotPoint(plan, rows[plan.row], i, lane.slotIndex);
+            xs.push(slotPt ? slotPt.x : 1 + i * plan.spacing - Math.floor(plan.size.along / 2) + lane.k);
         }
         return xs;
     };
 
-    /** 把锚点 x 升序插进同一 y 的水平段（仅分数车道时调用） */
+    /** 把锚点 x 升序插进同一 y 的水平段（仅分数车道时调用）。
+     *  端点与相邻锚点 <0.3 格时并入锚点：极近的双带格会撞 0.2 m 合并桶，
+     *  且 polyCellsFractional 的 minStep 去重会吞掉分拣器锚点。 */
     const horizontalWithAnchors = (x0, x1, y, anchors) => {
-        const xs = [...anchors, x0, x1]
-            .filter((x) => x >= Math.min(x0, x1) - 1e-9 && x <= Math.max(x0, x1) + 1e-9)
+        const lo = Math.min(x0, x1);
+        const hi = Math.max(x0, x1);
+        const pts = anchors
+            .filter((x) => x >= lo - 1e-9 && x <= hi + 1e-9)
+            .sort((a, b) => a - b);
+        let start = x0;
+        let end = x1;
+        if (pts.length > 0) {
+            const forward = x1 >= x0;
+            const first = forward ? pts[0] : pts[pts.length - 1];
+            const last = forward ? pts[pts.length - 1] : pts[0];
+            if (Math.abs(start - first) < 0.3) start = first;
+            if (Math.abs(end - last) < 0.3) end = last;
+        }
+        const xs = [...new Set([start, end, ...pts])]
+            .filter((x) => x >= Math.min(start, end) - 1e-9 && x <= Math.max(start, end) + 1e-9)
             .sort((a, b) => a - b);
         return xs.map((x) => ({x, y}));
     };
+    // 带道锚点出现分数坐标（小数节距压缩，或槽位精确端点偏离旧整数公式）→
+    // 全局改用分数车道生成器；纯整数布局保持原 polyCells 逐格路径，产物字节不变。
+    const fractionalLanes = pitchCompressedRows > 0 || rowPlans.some((plan) => {
+        if (plan.double) return false;
+        const row = rows[plan.row];
+        return [...plan.inLanes, ...plan.outLanes].some((lane) => {
+            for (let i = 0; i < plan.count; i += 1) {
+                const slotPt = machineSlotPoint(plan, row, i, lane.slotIndex);
+                if (!slotPt) continue;
+                const legacy = 1 + i * plan.spacing - Math.floor(plan.size.along / 2) + lane.k;
+                if (Math.abs(slotPt.x - legacy) > 1e-9) return true;
+            }
+            return false;
+        });
+    });
 
     // 5a. 机器
     for (const r of rowOrderByY) {
@@ -478,7 +538,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                 }
                 const entry = westCol.get(laneKey(cr, 'in', lane.edgeIdx));
                 const trackY = -1 - trackIdxOf.get(laneKey(cr, 'in', lane.edgeIdx));
-                const producerRun = fractionalLanes
+                const producerRun = fractionalLanes && !plan.double
                     ? horizontalWithAnchors(plan.outputStartX, exit, lane.y, laneArmAnchors(plan, lane))
                     : [{x: plan.outputStartX, y: lane.y}, {x: exit, y: lane.y}];
                 const consumerRun = fractionalLanes
@@ -493,7 +553,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                 stats.links += 1;
             } else {
                 // leftover stub：道东行出块即止（带头 = 首格）
-                const outRun = fractionalLanes
+                const outRun = fractionalLanes && !plan.double
                     ? horizontalWithAnchors(plan.outputStartX, exit, lane.y, laneArmAnchors(plan, lane))
                     : [{x: plan.outputStartX, y: lane.y}, {x: exit, y: lane.y}];
                 layBeltPath(outRun, lane.level, {item: lane.item, rate: lane.rate, side: 'out'}, {item: lane.item});
@@ -522,7 +582,7 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                         throw new Error(`内部双排 link 输入缺少走廊列：${row.mainItem}:${lane.item}`);
                     }
                     const trackY = -1 - trackIdx;
-                    const producerRun = fractionalLanes
+                    const producerRun = fractionalLanes && !producerPlan.double
                         ? horizontalWithAnchors(producerPlan.outputStartX, exit, producerLane.y,
                             laneArmAnchors(producerPlan, producerLane))
                         : [{x: producerPlan.outputStartX, y: producerLane.y}, {x: exit, y: producerLane.y}];
@@ -633,11 +693,17 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             for (let i = 0; i < plan.count; i += 1) {
                 const mx = 1 + i * plan.spacing;
                 const share = lane.rate * (machinePlan.weights[i] ?? 1 / plan.count);
-                const arm = planSingleInserterArm(share, lane.dist, inserterLv);
+                const slotIndex = lane.slotIndex ?? slots[k] ?? slots[0];
+                const slotPt = machineSlotPoint(plan, row, i, slotIndex);
+                const px = slotPt ? slotPt.x : mx - Math.floor(plan.size.along / 2) + k;
+                const headY = slotPt ? slotPt.y : plan.mY - plan.halfAcross; // 机器南缘格
+                // 跨度按带格到槽位的实际距离取整（上限 3），容量按该跨度选型
+                const dist = slotPt
+                    ? Math.min(3, Math.max(1, Math.ceil(Math.abs(lane.y - slotPt.y) - 1e-9)))
+                    : lane.dist;
+                const arm = planSingleInserterArm(share, dist, inserterLv);
                 noteInserterEscalation(row, lane.item, arm);
                 if (!arm.level) continue;
-                const px = mx - Math.floor(plan.size.along / 2) + k;
-                const headY = plan.mY - plan.halfAcross; // 机器南缘格
                 const beltCell = requireBelt(px, lane.y, lane, 'single-in', i);
                 buildings.push({
                     type: 'inserter',
@@ -648,8 +714,8 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                     inputObjKey: beltCell ? beltCell.key : null,
                     outputObjKey: machineKeyOf(r, null, i),
                     inputFromSlot: DEFAULT_SLOTS.inserterInputFromSlot,
-                    outputToSlot: slots[k] ?? slots[0],
-                    parameters: [lane.dist],
+                    outputToSlot: slotIndex,
+                    parameters: [dist],
                     filterId: 0,
                 });
                 stats.inserters += 1;
@@ -659,11 +725,16 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
             for (let i = 0; i < plan.count; i += 1) {
                 const mx = 1 + i * plan.spacing;
                 const share = lane.rate * (machinePlan.weights[i] ?? 1 / plan.count);
-                const arm = planSingleInserterArm(share, lane.dist, inserterLv);
+                const slotIndex = lane.slotIndex ?? slots[3 + k] ?? slots[0];
+                const slotPt = machineSlotPoint(plan, row, i, slotIndex);
+                const px = slotPt ? slotPt.x : mx - Math.floor(plan.size.along / 2) + k;
+                const headY = slotPt ? slotPt.y : plan.mY + plan.halfAcross; // 机器北缘格
+                const dist = slotPt
+                    ? Math.min(3, Math.max(1, Math.ceil(Math.abs(lane.y - slotPt.y) - 1e-9)))
+                    : lane.dist;
+                const arm = planSingleInserterArm(share, dist, inserterLv);
                 noteInserterEscalation(row, lane.item, arm);
                 if (!arm.level) continue;
-                const px = mx - Math.floor(plan.size.along / 2) + k;
-                const headY = plan.mY + plan.halfAcross; // 机器北缘格
                 const beltCell = requireBelt(px, lane.y, lane, 'single-out', i);
                 buildings.push({
                     type: 'inserter',
@@ -673,9 +744,9 @@ export function layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName = new M
                     yaw: 0, yaw2: 0,
                     inputObjKey: machineKeyOf(r, null, i),
                     outputObjKey: beltCell ? beltCell.key : null,
-                    inputFromSlot: slots[3 + k] ?? slots[0],
+                    inputFromSlot: slotIndex,
                     outputToSlot: DEFAULT_SLOTS.inserterOutputToSlot,
-                    parameters: [lane.dist],
+                    parameters: [dist],
                     filterId: multiOutput ? (itemIdByName.get(lane.item) || 0) : 0,
                 });
                 stats.inserters += 1;
@@ -766,6 +837,16 @@ function polyCellsFractional(points, {maxStep = 1.75, minStep = 0.3} = {}) {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         if (Math.abs(dx) > 1e-9 && Math.abs(dy) > 1e-9) throw new Error('折线必须轴对齐');
+        const integral = Number.isInteger(a.x) && Number.isInteger(b.x)
+            && Number.isInteger(a.y) && Number.isInteger(b.y);
+        if (integral) {
+            // 纯整数段：逐格（与 polyCells 一致，双排/走廊路径字节不变）
+            const sx = Math.sign(dx);
+            const sy = Math.sign(dy);
+            const steps = Math.abs(dx) + Math.abs(dy);
+            for (let s = 0; s < steps; s += 1) push(a.x + sx * s, a.y + sy * s);
+            continue;
+        }
         const length = Math.abs(dx) + Math.abs(dy);
         const steps = Math.max(1, Math.ceil(length / maxStep - 1e-9));
         for (let s = 0; s < steps; s += 1) {

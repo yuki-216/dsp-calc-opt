@@ -137,14 +137,19 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             ? 1 / singleExec
             : (totalExact > 0 ? execCount / totalExact : 0);
 
-        /** 一块机器行的净流（件/min）：单次执行净量 × 该块实际执行量 */
+        /** 一块机器行的净流（件/min）：单次执行净量 × 该块实际执行量。
+         *  引擎的流量单位跟随 settings.is_time_unit_minute（个/分 或 个/秒），
+         *  而布局/容量表（带速、分拣器、stub 文案）固定按件/min——在此统一换算，
+         *  否则按"个/秒"口径调用时带级/分拣器会欠配 60 倍（分析面板表现为
+         *  入口带 100% 瓶颈、最终产量只有需求的 1/60×60=口径差）。 */
+        const timeScale = settings?.is_time_unit_minute ? 1 : 60;
         const makeRow = (chunk, units, capacity) => {
             const net = {};
             for (const [item, qty] of Object.entries(graphNode.outputs)) {
-                net[item] = (net[item] || 0) + qty * units * execPerUnit;
+                net[item] = (net[item] || 0) + qty * units * execPerUnit * timeScale;
             }
             for (const [item, qty] of Object.entries(graphNode.inputs)) {
-                net[item] = (net[item] || 0) - qty * units * execPerUnit;
+                net[item] = (net[item] || 0) - qty * units * execPerUnit * timeScale;
             }
             const outputs = {};
             const inputs = {};

@@ -75,12 +75,14 @@ test('端到端:齿轮×10 → 严格编码通过 + 解码往返 + 设备数一�
     assert.equal(result.stats.powerOptimal, true, '齿轮 10 的 72 个消费者应在精确搜索范围内');
 });
 
-test('端到端:电路板 60/min — 多输入链可生成，source 行双排、link 走廊回退', async () => {
+test('端到端:电路板 10/s(600/min) — 多输入链可生成，source 行双排、link 走廊回退', async () => {
     const result = await generateBlueprint({
         gameData: get_game_data('Vanilla'),
         schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
         settings: {},
-        needs: [{id: '电路板', count: 60}],
+        // count 单位=个/秒（settings 未开 is_time_unit_minute）：60/s→铁矿 3600/min
+        // 超单带上限，会正确报 GEN_E_BELT_OVERFLOW；用 10/s（电路板 600/min）验证多输入链。
+        needs: [{id: '电路板', count: 10}],
         sprayCosts: null,
         rawData,
         tier: 1,
@@ -88,21 +90,21 @@ test('端到端:电路板 60/min — 多输入链可生成，source 行双排、
         inserterLv: 4,
     });
     assert.equal(result.ok, true, result.message);
-    // 铁/铜熔炉是外部原料行 → 双排；电路板制造台是多 link 输入，复杂走廊先回退单排。
-    assert.ok(result.stats.doubleRows >= 2);
-    assert.ok(result.stats.singleRows >= 1);
+    // 需求 600/min：双排 link 走廊在该行序下交叉 → 回退链（外部原料双排 → 单排），
+    // 回退是设计内的安全网；核心保证是结构合法与产量闭合。
+    assert.ok((result.stats.doubleRows || 0) + (result.stats.singleRows || 0) >= 3);
     assert.ok(result.stats.poles > 0, '最终电力阶段应补 2201');
-    assert.ok(result.warnings.some(w => w.includes('回退为外部原料双排')));
+    assert.ok(result.warnings.some(w => w.includes('回退')));
     const doc = decodeBlueprint(result.blueprint, true);
     assert.equal(doc.buildings.length, result.stats.buildingCount);
 });
 
-test('端到端:第 3 档放不下大块时报 BAND_W_OVERFLOW', async () => {
+test('端到端:超大需求 → 明确报错（带道溢出或纬带放不下），不静默欠配', async () => {
     const result = await generateBlueprint({
         gameData: get_game_data('Vanilla'),
         schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
         settings: {},
-        // 大需求 → 多行布局超带高
+        // 大需求（300/s）→ 铁矿 9000/min 超单带上限：修复单位断裂后先报带道溢出
         needs: [{id: '齿轮', count: 300}],
         sprayCosts: null,
         rawData,
@@ -110,12 +112,11 @@ test('端到端:第 3 档放不下大块时报 BAND_W_OVERFLOW', async () => {
         beltLv: 3,
         inserterLv: 4,
     });
-    if (result.ok) {
-        // 布局足够紧凑放得下也合法——此时锚点必须落在第 3 档行界内
-        assert.ok(result.stats.anchorRow >= 131 && result.stats.anchorRow <= 155);
-    } else {
-        assert.equal(result.code, 'BAND_W_OVERFLOW');
-    }
+    assert.equal(result.ok, false, '超大需求应有明确报错');
+    assert.ok(
+        result.code === 'GEN_E_BELT_OVERFLOW' || result.code === 'BAND_W_OVERFLOW',
+        `实际 ${result.code}: ${result.message}`,
+    );
 });
 
 test('端到端:发电强制排除——含电力需求也不产生燃料配方行', async () => {

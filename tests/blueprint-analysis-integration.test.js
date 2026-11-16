@@ -72,8 +72,8 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     const gear = report.products.find((product) => product.itemName === '齿轮');
     assert.ok(gear, '应识别到最终产物齿轮');
     assert.equal(gear.kind, 'final');
-    // 分析器不读取源 stub 速率标记：无头原料带按满带速 360/min 供料。
-    assert.ok(Math.abs(gear.rate - 360) < 1e-6, `齿轮满带速产量应为 360/min，实际 ${gear.rate}`);
+    // 需求 10（/s 口径）= 600/min；生成器按需求配置带级与入口，分析产量应闭合到需求。
+    assert.ok(Math.abs(gear.rate - 600) < 1e-6, `齿轮产量应为需求 600/min，实际 ${gear.rate}`);
     const plate = report.products.find((product) => product.itemName === '铁块');
     assert.equal(plate.kind, 'intermediate');
 
@@ -154,7 +154,7 @@ test('集成：M2 蓝图不减产降级并严格回写', async () => {
     assert.ok(optimized.savings.delta > 0);
     const gear = optimized.after.products.find((product) => product.itemName === '齿轮');
     assert.ok(gear);
-    assert.ok(Math.abs(gear.rate - 360) < 1e-6, `降级后齿轮满带速产量应保持 360，实际 ${gear.rate}`);
+    assert.ok(Math.abs(gear.rate - 600) < 1e-6, `降级后齿轮产量应保持 600（需求口径），实际 ${gear.rate}`);
 
     const decoded = decodeBlueprint(optimized.blueprint, true);
     assert.equal(decoded.buildings.length, doc.buildings.length);

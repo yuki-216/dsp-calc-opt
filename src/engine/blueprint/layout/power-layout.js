@@ -41,7 +41,17 @@ function buildBlockedCells(placed) {
     };
     for (const building of placed.buildings) {
         if (building.type === 'belt') {
-            mark(building.x, building.y);
+            // 带格可能是分数坐标（槽位精确端点/小数节距）——floor/ceil 邻域全部禁占，
+            // 否则电杆候选整数格会贴着带节点（<0.3 m）造成粘贴碰撞
+            const x0 = Math.floor(building.x);
+            const x1 = Math.ceil(building.x);
+            const y0 = Math.floor(building.y);
+            const y1 = Math.ceil(building.y);
+            for (const x of new Set([x0, x1])) {
+                for (const y of new Set([y0, y1])) {
+                    mark(x, y);
+                }
+            }
             continue;
         }
         if (building.type === 'inserter') {
