@@ -113,36 +113,52 @@ export function inserterCapacityPerMinute(level, distance = 1) {
 /** 分拣器 itemId（2011..2014） */
 export const INSERTER_ITEM_ID = [null, 2011, 2012, 2013, 2014];
 
-/** 单台机器单端口最大并联臂数（受机器槽位数限制） */
-export const MAX_ARMS_PER_PORT = 3;
+/** 单侧最大物料道数（受机器每侧 3 个分拣器槽位限制）；每个道只放 1 臂 */
+export const MAX_LANES_PER_SIDE = 3;
 
 /**
- * 单台机器某端口的并联分拣器选型。
+ * 单臂分拣器选型（生成器只生成单臂）。
  *
- * 规则（低等级优先，先升级再增臂）：
- *  - 先尝试用“一个”分拣器覆盖需求，等级从 1 到 maxLevel 依次升级；
- *  - 单个最高级仍不足时，才增加一臂；新增臂同样从低到高为剩余运力选型；
- *  - 最多 MAX_ARMS_PER_PORT 臂，仍不足返回 null。
- * 返回按等级升序排列（低等级放在传送带来源方向一侧）。
+ * 在 1..preferredMax 内选最低够用等级；都不够时自动升到 2014 集装级，
+ * 并标记 escalated。这样不再生成并联多臂；调用方负责把升级写成提示。
+ * @returns {{level:number, escalated:boolean, overCapacity:boolean, preferredMax:number,
+ *            capacity:number, required:number}}
  */
-export function planInserterArms(rate, distance, maxLevel) {
-    if (!(rate > 1e-9)) return [];
-    const capacityOf = (level) => inserterCapacityPerMinute(level, distance);
-    const levels = [];
-    let remaining = rate;
-    while (remaining > 1e-9) {
-        if (levels.length >= MAX_ARMS_PER_PORT) return null;
-        let chosen = maxLevel;
-        for (let level = 1; level <= maxLevel; level += 1) {
-            if (capacityOf(level) + 1e-9 >= remaining) {
-                chosen = level;
-                break;
-            }
-        }
-        levels.push(chosen);
-        remaining -= capacityOf(chosen);
+export function planSingleInserterArm(rate, distance, preferredMax = 4) {
+    const max = Math.max(1, Math.min(4, Number(preferredMax) || 1));
+    if (!(rate > 1e-9)) {
+        return {level: 0, escalated: false, overCapacity: false, preferredMax: max, capacity: 0, required: rate || 0};
     }
-    return levels.sort((a, b) => a - b);
+    for (let level = 1; level <= max; level += 1) {
+        const capacity = inserterCapacityPerMinute(level, distance);
+        if (capacity + 1e-9 >= rate) {
+            return {level, escalated: false, overCapacity: false, preferredMax: max, capacity, required: rate};
+        }
+    }
+    const capacity = inserterCapacityPerMinute(4, distance);
+    return {
+        level: 4,
+        escalated: true,
+        overCapacity: capacity + 1e-9 < rate,
+        preferredMax: max,
+        capacity,
+        required: rate,
+    };
+}
+
+/**
+ * 机器 yaw 镜像后，按物理 X 偏移取分拣器槽位。
+ * slots 前 3 个是输入侧、后 3 个是输出侧（按原朝向的物理顺序）。
+ * @param {number[]} slots ROW_GEOMETRY[...].slots
+ * @param {'input'|'output'} group
+ * @param {-1|0|1} offset 机器中心到臂端的物理 X 偏移
+ * @param {boolean} mirrored 机器是否 yaw+180
+ */
+export function inserterSlotForOffset(slots, group, offset, mirrored) {
+    const base = group === 'output' ? 3 : 0;
+    let index = offset + 1;
+    if (mirrored) index = 2 - index;
+    return slots[base + index] ?? slots[base] ?? slots[0];
 }
 
 // ---- 供电 ----

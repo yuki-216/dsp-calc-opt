@@ -32,7 +32,8 @@ import {nativePreflight} from './preflight.js';
  * @param {Object} req.rawData data/<源>.json 原始数据（{items, recipes}）
  * @param {number} req.tier 纬带档位 1..4
  * @param {number} req.beltLv 传送带等级 1..3
- * @param {number} req.inserterLv 分拣器等级 1..4
+ * @param {number} req.inserterLv 分拣器首选上限 1..4（单臂不足自动升到 4 并提示）
+ * @param {Object} [req.density] 密度选项；默认 {doubleRow:true}，可关闭或只保留 source 双排
  * @param {string} [req.name] 蓝图名（缺省自动命名）
  * @param {Function} [req.onProgress] (stage, current, total) => void
  * @returns {Promise<{ok:true, blueprint:string, verified:boolean, stats:Object,
@@ -40,7 +41,8 @@ import {nativePreflight} from './preflight.js';
  *          | {ok:false, code:string, message:string}>}
  */
 export async function generateBlueprint(req) {
-    const {gameData, schemeData, settings, needs, sprayCosts, rawData, tier, beltLv, inserterLv, name, onProgress} = req;
+    const {gameData, schemeData, settings, needs, sprayCosts, rawData, tier, beltLv, inserterLv, name, onProgress,
+        density = {}} = req;
     const progress = (stage, current, total) => onProgress?.(stage, current, total);
 
     try {
@@ -75,14 +77,46 @@ export async function generateBlueprint(req) {
         const mineralize = new Set(Object.keys(settings?.mineralize_list || {}));
         const flow = buildFlowGraph(rows, {sourceItems: mineralize});
 
-        // ---- 4. 行装配/布线 ----
+        // ---- 4. 行装配/布线（双排优先）----
         progress('layout', 3, 5);
-        const placed = layoutRows(rows, flow, {beltLv, inserterLv, itemIdByName: itemNameToId});
+        const doubleEnabled = density?.doubleRow !== false;
+        const layoutWith = (densityOption) => layoutRows(rows, flow, {
+            beltLv, inserterLv, itemIdByName: itemNameToId, density: densityOption,
+        });
+        let placed;
+        if (!doubleEnabled) {
+            placed = layoutWith({doubleRow: false});
+        } else {
+            try {
+                placed = layoutWith({doubleRow: true, doubleRowLink: true});
+            } catch {
+                // link 输入双排的东侧 feeder 可能与既有走廊竖段交叉；先退回“只用外部原料双排”，
+                // 保留熔炉等 source 行的双排收益。
+                warnings.push('双排 link 输入走廊交叉，已回退为外部原料双排');
+                try {
+                    placed = layoutWith({doubleRow: true, doubleRowLink: false});
+                } catch {
+                    warnings.push('双排布线失败，已回退单排');
+                    placed = layoutWith({doubleRow: false});
+                }
+            }
+        }
         if (!placed.ok) return {ok: false, code: placed.code, message: placed.message, warnings};
+        warnings.push(...(placed.warnings || []));
 
-        // ---- 5. 纬带贴合 ----
+        // ---- 5. 纬带贴合（双排放不下时回退单排）----
         progress('band', 4, 5);
-        const fit = findBandPlacement(tier, placed.height, placed.width);
+        let fit = findBandPlacement(tier, placed.height, placed.width);
+        if (!fit.ok && placed.stats.doubleRows > 0) {
+            warnings.push(`双排布局无法放入第 ${tier} 档纬带，已回退单排`);
+            placed = layoutRows(rows, flow, {
+                beltLv, inserterLv, itemIdByName: itemNameToId,
+                density: {doubleRow: false},
+            });
+            if (!placed.ok) return {ok: false, code: placed.code, message: placed.message, warnings};
+            warnings.push(...(placed.warnings || []));
+            fit = findBandPlacement(tier, placed.height, placed.width);
+        }
         if (!fit.ok) return {ok: false, code: fit.code, message: fit.message, warnings};
         const {anchorRow, band} = fit;
 
@@ -105,7 +139,9 @@ export async function generateBlueprint(req) {
             `${s.kind === 'in' ? '入口' : '出口'}:${s.item}(${Math.ceil(s.rate)}/min)`);
         const excludeTexts = excluded.map(e => `${e.item}(${e.reason})`);
         const description = [
-            'DSP 量化计算器生成 v1（单带 compact）。',
+            'DSP 量化计算器生成 v1（双排优先 compact）。',
+            `布局：双排 ${placed.stats.doubleRows || 0} 行 / 单排 ${placed.stats.singleRows || 0} 行；`
+                + `分拣器单臂，自动升级 ${placed.stats.inserterEscalations || 0} 处。`,
             pasteHint,
             `带端接口 ${placed.stats.stubs.length} 处：${stubTexts.join('、') || '无'}。`,
             '未包含：发电/燃料（需自备电网）、喷涂网络（v2）'

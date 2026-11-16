@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 
 import {layoutRows, arrangeMachineLevels, allocateMachineUnits} from '../src/engine/blueprint/layout/row-layout.js';
 import {buildFlowGraph} from '../src/engine/blueprint/layout/flow-graph.js';
-import {BELT_ITEM_ID, planInserterArms} from '../src/engine/blueprint/layout/geometry.js';
+import {BELT_ITEM_ID, planSingleInserterArm} from '../src/engine/blueprint/layout/geometry.js';
 
 function row(idx, {outputs = {}, inputs = {}, count = 3, kind = 2, machineItemId = 2303, mainItem = '齿轮'}) {
     return {productionIndex: idx, outputs, inputs, count, kind, machineItemId, mainItem, gameRecipeId: 1};
 }
 
-const OPTS = {beltLv: 1, inserterLv: 1};
+// 旧单排用例固定关闭双排，避免几何断言随密度模块变化；双排用例单独开启。
+const OPTS = {beltLv: 1, inserterLv: 1, density: {doubleRow: false}};
 
 test('单行:source 入 + leftover 出 + 电网,实体占格互斥,坐标非负', () => {
     const rows = [row(0, {outputs: {齿轮: 60}, inputs: {铁块: 60, 电力: 30}})];
@@ -91,17 +92,22 @@ test('单侧道数 >3 报 GEN_E_LANES', () => {
     assert.equal(r.code, 'GEN_E_LANES');
 });
 
-test('低产率多臂:share 超过单臂容量时并联,超过 3 臂报 GEN_E_ARMS', () => {
-    // Mk.I 分拣器跨度1=90/min:单台 200/min 需 3 臂(可),500/min 需 6 臂(报错)
+test('单臂生成:超出所选等级自动升到集装，不再生成多臂', () => {
+    // Mk.I 所选上限下 200/min 单臂不够 → 自动升到 2014，仍只有进/出各 1 臂。
     const rows3 = [row(0, {outputs: {齿轮: 200}, inputs: {铁块: 200}, count: 1})];
     const r3 = layoutRows(rows3, buildFlowGraph(rows3), OPTS);
     assert.equal(r3.ok, true, r3.message);
-    assert.equal(r3.buildings.filter(b => b.type === 'inserter').length, 6); // 进3+出3
+    const inserters3 = r3.buildings.filter(b => b.type === 'inserter');
+    assert.equal(inserters3.length, 2); // 进1 + 出1
+    assert.ok(inserters3.every(b => b.itemId === 2014));
+    assert.ok(r3.stats.inserterEscalations > 0);
+    assert.ok(r3.warnings.some(w => w.includes('自动升到集装级')));
 
+    // 500/min 也仍是一臂，不报 GEN_E_ARMS。
     const rows6 = [row(0, {outputs: {齿轮: 500}, inputs: {铁块: 500}, count: 1})];
     const r6 = layoutRows(rows6, buildFlowGraph(rows6), OPTS);
-    assert.equal(r6.ok, false);
-    assert.equal(r6.code, 'GEN_E_ARMS');
+    assert.equal(r6.ok, true, r6.message);
+    assert.equal(r6.buildings.filter(b => b.type === 'inserter').length, 2);
 });
 
 test('交叉连接降级:出口列与轨道深度冲突的边拆为双 stub,其余照常连接', () => {
@@ -127,13 +133,19 @@ test('交叉连接降级:出口列与轨道深度冲突的边拆为双 stub,其�
     assert.ok(stubBelts.every(b => b.stub.rate === 10));
 });
 
-test('分拣器选型:先升级后增臂，返回的低等级排在前', () => {
-    assert.deepEqual(planInserterArms(60, 1, 4), [1]);       // Mk.I 90/min 已够
-    assert.deepEqual(planInserterArms(200, 1, 4), [3]);      // 单臂升到 Mk.III 360/min
-    assert.deepEqual(planInserterArms(1000, 1, 4), [2, 4]);  // Mk.IV 900 + Mk.II 180 → 低等级在前
-    assert.deepEqual(planInserterArms(200, 1, 1), [1, 1, 1]); // 最高只有 Mk.I → 三臂
-    assert.equal(planInserterArms(500, 1, 1), null);          // 三臂也不够
-    assert.deepEqual(planInserterArms(0, 1, 4), []);
+test('单臂选型:优先所选上限，不足自动升到集装', () => {
+    assert.deepEqual(planSingleInserterArm(60, 1, 4),
+        {level: 1, escalated: false, overCapacity: false, preferredMax: 4, capacity: 90, required: 60});
+    assert.equal(planSingleInserterArm(200, 1, 4).level, 3);   // Mk.III 360/min
+    const over = planSingleInserterArm(1000, 1, 4);            // Mk.IV 900/min 仍不足，但只出 1 臂
+    assert.equal(over.level, 4);
+    assert.equal(over.escalated, true);
+    assert.equal(over.overCapacity, true);
+    const escalated = planSingleInserterArm(200, 1, 1);        // 所选 Mk.I 不够 → 自动升到集装
+    assert.equal(escalated.level, 4);
+    assert.equal(escalated.escalated, true);
+    assert.equal(escalated.overCapacity, false);
+    assert.equal(planSingleInserterArm(0, 1, 4).level, 0);
 });
 
 test('混排调换:单侧供应不足→最高等级到远端；双侧相等→两端各一台；双侧不等→只动低供应侧', () => {
@@ -198,4 +210,69 @@ test('混排行机器按调换后的等级生成；东侧进料时最高等级�
     const machines = r.buildings.filter(b => b.type === 'machine');
     assert.deepEqual(machines.map(b => b.itemId), [2304, 2303, 2303, 2303]);
     assert.equal(r.buildings.filter(b => b.type === 'inserter').length, 8);
+});
+
+test('双排:单进单出 4 台 → 上下两排，共享输出带，输入 U 形回接', () => {
+    const rows = [row(0, {outputs: {齿轮: 120}, inputs: {铁块: 120}, count: 4})];
+    const r = layoutRows(rows, buildFlowGraph(rows), {beltLv: 1, inserterLv: 4, density: {doubleRow: true}});
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.stats.doubleRows, 1);
+    assert.equal(r.stats.singleRows, 0);
+    const machines = r.buildings.filter(b => b.type === 'machine');
+    assert.equal(machines.length, 4);
+    const ys = [...new Set(machines.map(b => b.y))];
+    assert.equal(ys.length, 2, '应拆成上下两排');
+    assert.equal(machines.filter(b => b.y === ys[0]).length, 2);
+    assert.equal(machines.filter(b => b.y === ys[1]).length, 2);
+    assert.equal(machines.filter(b => b.yaw === 180).length, 2, '上排机器 yaw=180');
+    assert.equal(r.buildings.filter(b => b.type === 'inserter').length, 8); // 每台进/出各 1 臂
+    const stubs = r.stats.stubs.map(s => `${s.item}:${s.kind}`).sort();
+    assert.deepEqual(stubs, ['铁块:in', '齿轮:out']);
+});
+
+test('双排:多输入/多输出 → 多条 U 形输入 + 多条共享输出带', () => {
+    const rows = [row(0, {
+        inputs: {甲: 60, 乙: 60},
+        outputs: {丙: 60, 丁: 60},
+        count: 4,
+        mainItem: '丙',
+    })];
+    const r = layoutRows(rows, buildFlowGraph(rows), {beltLv: 1, inserterLv: 4, density: {doubleRow: true}});
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.stats.doubleRows, 1);
+    const machines = r.buildings.filter(b => b.type === 'machine');
+    assert.equal(machines.length, 4);
+    assert.equal(new Set(machines.map(b => b.y)).size, 2);
+    const inserters = r.buildings.filter(b => b.type === 'inserter');
+    assert.equal(inserters.length, 16); // 4 台 × (2 进 + 2 出)
+    assert.equal(new Set(inserters.map(b => `${b.x},${b.y}`)).size, 16,
+        '上下排/多输出臂不能落在同一带格');
+    assert.ok(inserters.every(b => b.itemId >= 2011 && b.itemId <= 2014));
+    const stubs = r.stats.stubs.map(s => `${s.item}:${s.kind}`).sort();
+    assert.deepEqual(stubs, ['丁:out', '丙:out', '乙:in', '甲:in']);
+});
+
+test('双排:link 输入从东侧 feeder 接入 U 形带', () => {
+    const rows = [
+        row(0, {outputs: {铁块: 120}, count: 2, mainItem: '铁块'}),
+        row(1, {inputs: {铁块: 120}, outputs: {齿轮: 120}, count: 2, mainItem: '齿轮'}),
+    ];
+    const r = layoutRows(rows, buildFlowGraph(rows), {beltLv: 1, inserterLv: 4, density: {doubleRow: true}});
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.stats.doubleRows, 1);
+    assert.equal(r.stats.singleRows, 1);
+    assert.equal(r.stats.links, 1);
+    const consumerMachines = r.buildings
+        .filter(b => b.type === 'machine' && b.productionIndex === 1);
+    assert.equal(consumerMachines.length, 2);
+    assert.equal(new Set(consumerMachines.map(b => b.y)).size, 2, 'link 输入行仍应双排');
+});
+
+test('双排:不适用的机器类型保持单排', () => {
+    const rows = [row(0, {outputs: {精炼油: 60}, inputs: {原油: 60}, count: 4, kind: 3, mainItem: '精炼油'})];
+    const r = layoutRows(rows, buildFlowGraph(rows), {beltLv: 1, inserterLv: 4, density: {doubleRow: true}});
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.stats.doubleRows, 0);
+    assert.equal(r.stats.singleRows, 1);
+    assert.equal(new Set(r.buildings.filter(b => b.type === 'machine').map(b => b.y)).size, 1);
 });

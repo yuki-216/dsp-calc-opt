@@ -89,7 +89,7 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
         '生成器不应再写速率/信号代号');
 });
 
-test('集成：混排等级同带——齿轮 9.5/min 生成 Mk.I+Mk.II 同行，高等级在远端且分析闭合', async () => {
+test('集成：混排等级双排——齿轮 9.5/min 生成 Mk.I+Mk.II 上下两排，高等级在上排远端且分析闭合', async () => {
     const result = await generateBlueprint({
         gameData: get_game_data('Vanilla'),
         schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
@@ -105,12 +105,16 @@ test('集成：混排等级同带——齿轮 9.5/min 生成 Mk.I+Mk.II 同行�
 
     const doc = decodeBlueprint(result.blueprint, true);
     const gearMachines = doc.buildings
-        .filter((building) => building.itemId === 2303 || building.itemId === 2304)
+        .filter((building) => building.itemId === 2303 || building.itemId === 2304);
+    const gearYs = [...new Set(gearMachines.map((building) => building.localOffset.y))].sort((a, b) => a - b);
+    assert.equal(gearYs.length, 2, '混排设备应拆成上下两排');
+    const lower = gearMachines.filter((building) => building.localOffset.y === gearYs[0])
         .sort((a, b) => a.localOffset.x - b.localOffset.x);
-    assert.deepEqual(gearMachines.map((building) => building.itemId),
-        [2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2303, 2304, 2304]);
-    assert.ok(gearMachines.every((building) => building.localOffset.y === gearMachines[0].localOffset.y),
-        '混排设备应在同一条机器行（同一条带）上');
+    const upper = gearMachines.filter((building) => building.localOffset.y === gearYs[1])
+        .sort((a, b) => a.localOffset.x - b.localOffset.x);
+    assert.ok(lower.every((building) => building.itemId === 2303), '下排应全为 Mk.I');
+    assert.deepEqual(upper.map((building) => building.itemId),
+        [2303, 2303, 2303, 2303, 2304, 2304], '上排东端应是高等级设备');
 
     const report = analyzeBlueprint(doc, ctx);
     assert.equal(report.ok, true, report.message);

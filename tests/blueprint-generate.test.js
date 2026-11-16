@@ -69,6 +69,28 @@ test('端到端:齿轮×10 → 严格编码通过 + 解码往返 + 设备数一�
     assert.ok(doc.description.includes('建议粘贴'));
     assert.ok(doc.description.includes('第 1 档'));
     assert.ok(result.warnings.length === 0);
+    assert.ok(result.stats.doubleRows >= 2, '熔炉/制造台行应优先生成双排');
+});
+
+test('端到端:电路板 60/min — 多输入链可生成，source 行双排、link 走廊回退', async () => {
+    const result = await generateBlueprint({
+        gameData: get_game_data('Vanilla'),
+        schemeData: {item_recipe_choices: {}, scheme_for_recipe: [], selected_fuel: '无'},
+        settings: {},
+        needs: [{id: '电路板', count: 60}],
+        sprayCosts: null,
+        rawData,
+        tier: 1,
+        beltLv: 1,
+        inserterLv: 4,
+    });
+    assert.equal(result.ok, true, result.message);
+    // 铁/铜熔炉是外部原料行 → 双排；电路板制造台是多 link 输入，复杂走廊先回退单排。
+    assert.ok(result.stats.doubleRows >= 2);
+    assert.ok(result.stats.singleRows >= 1);
+    assert.ok(result.warnings.some(w => w.includes('回退为外部原料双排')));
+    const doc = decodeBlueprint(result.blueprint, true);
+    assert.equal(doc.buildings.length, result.stats.buildingCount);
 });
 
 test('端到端:第 3 档放不下大块时报 BAND_W_OVERFLOW', async () => {

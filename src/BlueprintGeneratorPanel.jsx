@@ -4,7 +4,7 @@ import {GlobalStateContext, GameInfoContext} from './contexts';
 import {BlueprintGeneratorClient, blueprintPlanFingerprint} from './blueprint_generator';
 
 /**
- * 蓝图生成面板（M2）：计算结果 → 单带 compact 蓝图串。
+ * 蓝图生成面板（M2）：计算结果 → 双排优先 compact 蓝图串。
  *
  * 参数为 M2 最小集：纬带档位（1~4，半球固定北）+ 传送带/分拣器等级；
  * objective 固定 compact（bandFill/容量预估属 M3，方案 §1）。
@@ -118,7 +118,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             >
                 <FaMagic className="text-primary"/>
                 <span className="fw-bold">从计算结果生成蓝图</span>
-                <span className="text-muted ssmall">单带 compact（M2）</span>
+                <span className="text-muted ssmall">双排优先 compact（M2）</span>
                 <span className="ms-auto text-muted ssmall">{open ? '收起 ▲' : '展开 ▼'}</span>
             </button>
             {open && (
@@ -176,8 +176,8 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                             </div>
                             <div className="text-muted ssmall mt-1">
                                 目标：{needsEntries.map(([id, count]) => `${id}×${count}`).join('、')}
-                                ；分拣器在所选上限内从低到高选型（先升级再增臂）；发电/燃料强制不含（需自备电网），
-                                喷涂网络与采矿设施不入图（v2）。
+                                ；分拣器只生成单臂，优先不超过所选上限，单臂不足时自动升到集装级并提示；
+                                发电/燃料强制不含（需自备电网），喷涂网络与采矿设施不入图（v2）。
                             </div>
                         </>
                     )}
@@ -188,6 +188,10 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                 <span className="fw-bold">{generated.name}</span>
                                 <span>{generated.stats.buildingCount} 建筑（机器 {generated.stats.machines} / 带 {generated.stats.belts} / 分拣器 {generated.stats.inserters} / 电杆 {generated.stats.poles}）</span>
                                 <span>块 {generated.stats.width}×{generated.stats.height} 格</span>
+                                <span>双排 {generated.stats.doubleRows || 0} 行 / 单排 {generated.stats.singleRows || 0} 行</span>
+                                {generated.stats.inserterEscalations > 0 && (
+                                    <span className="text-warning">分拣器自动升级 {generated.stats.inserterEscalations} 处</span>
+                                )}
                                 {generated.stats.degraded > 0 && (
                                     <span className="text-warning">交叉连接降级 {generated.stats.degraded} 条</span>
                                 )}
