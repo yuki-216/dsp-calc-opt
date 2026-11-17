@@ -48,6 +48,9 @@ export default function BlueprintViewerPage({needs_list}) {
     const [renderStats, set_renderStats] = useState(null);
     const [analysisReport, set_analysis_report] = useState(null);
     const [error, set_error] = useState(null);
+    const [buildAnim, set_build_anim] = useState({playing: false});
+    const [buildAnimSpeed, set_build_anim_speed] = useState(1);
+    const [autoPlayToken, set_auto_play_token] = useState(0);
     const panelRef = useRef(null);
     const fileInputRef = useRef(null);
 
@@ -134,6 +137,7 @@ export default function BlueprintViewerPage({needs_list}) {
     // 生成面板产出蓝图串 → 自动载入预览
     const handle_generated = useCallback((blueprint) => {
         load_text(blueprint, '生成蓝图');
+        set_auto_play_token((token) => token + 1); // 生成完成自动播放一次回放动画
     }, [load_text]);
 
     // dev 专用测试钩子（生产构建剔除）：自动化验证用
@@ -270,6 +274,9 @@ export default function BlueprintViewerPage({needs_list}) {
                         iconsVisible={showIcons}
                         gridVisible={showGrid}
                         beltItems={analysisReport?.diagnostics?.beltItems || []}
+                        buildSequenceDoc={doc.buildings}
+                        autoPlayToken={autoPlayToken}
+                        onBuildAnimChange={set_build_anim}
                         issueMarkers={issueMarkers}
                         onError={handle_render_error}
                         onReady={set_renderStats}
@@ -311,6 +318,37 @@ export default function BlueprintViewerPage({needs_list}) {
                             />
                             <span>格点</span>
                         </label>
+                        <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
+                            <button
+                                type="button"
+                                className={`btn btn-sm ${buildAnim.playing ? 'btn-outline-warning' : 'btn-outline-info'} d-inline-flex align-items-center`}
+                                style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
+                                title={buildAnim.playing ? '跳过回放动画' : '按施工顺序回放生成过程'}
+                                onClick={() => {
+                                    if (buildAnim.playing) {
+                                        panelRef.current?.stopBuildSequence();
+                                        set_build_anim({playing: false});
+                                    } else {
+                                        panelRef.current?.setBuildAnimSpeed(buildAnimSpeed);
+                                        panelRef.current?.playBuildSequence();
+                                    }
+                                }}
+                            >
+                                {buildAnim.playing ? '跳过' : '播放动画'}
+                            </button>
+                            <select
+                                className="form-select form-select-sm"
+                                style={{height: 24, width: 62, fontSize: 11, padding: '0 4px'}}
+                                value={buildAnimSpeed}
+                                onChange={(e) => {
+                                    const speed = Number(e.target.value);
+                                    set_build_anim_speed(speed);
+                                    panelRef.current?.setBuildAnimSpeed(speed);
+                                }}
+                            >
+                                {[0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+                            </select>
+                        </span>
                         <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
                             <span style={{color: '#8fa3bf'}}>视角</span>
                             <span className="btn-group" role="group" aria-label="预览视角" style={{height: 24}}>

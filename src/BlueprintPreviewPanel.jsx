@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, gridVisible = true, beltItems = [], issueMarkers = []},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, gridVisible = true, beltItems = [], issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -27,11 +27,15 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const onReadyRef = useRef(onReady);
     const issueMarkersRef = useRef(issueMarkers);
     const beltItemsRef = useRef(beltItems);
+    const buildSequenceRef = useRef(null);
+    const autoPlayTokenRef = useRef(0);
+    const onBuildAnimChangeRef = useRef(onBuildAnimChange);
     useEffect(() => {
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
         issueMarkersRef.current = issueMarkers;
         beltItemsRef.current = beltItems;
+        onBuildAnimChangeRef.current = onBuildAnimChange;
     });
 
     const [error, setError] = useState(null);
@@ -89,6 +93,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 instance.setIssueMarkers(issueMarkersRef.current);
                 setModelProgress(null);
                 onReadyRef.current?.(result);
+                if (autoPlayTokenRef.current > 0) playSequence(instance);
             } catch (err) {
                 if (!cancelled) {
                     setError(describeLoadError(err));
@@ -105,12 +110,40 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         };
     }, [code, icons, projection]);
 
+    const playSequence = async (instance) => {
+        const target = instance || previewRef.current;
+        if (!target || !buildSequenceRef.current?.length) return false;
+        try {
+            const {buildBuildSequence} = await import('./engine/blueprint/preview/build-sequence.js');
+            const sequence = buildBuildSequence({buildings: buildSequenceRef.current});
+            const started = target.playBuildSequence(sequence, {
+                onDone: () => onBuildAnimChangeRef.current?.({playing: false}),
+            });
+            if (started) onBuildAnimChangeRef.current?.({playing: true, total: sequence.steps.length});
+            return started;
+        } catch {
+            return false;
+        }
+    };
+
+    useEffect(() => {
+        autoPlayTokenRef.current = autoPlayToken;
+    }, [autoPlayToken]);
+
+    useEffect(() => {
+        buildSequenceRef.current = buildSequenceDoc;
+    }, [buildSequenceDoc]);
+
     useImperativeHandle(ref, () => ({
         resetView: () => previewRef.current?.resetView(),
         setIconsVisible: (v) => previewRef.current?.setIconsVisible(v),
         setGridVisible: (v) => previewRef.current?.setGridVisible(v),
         setBeltItemMap: (items) => previewRef.current?.setBeltItemMap(items),
         setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
+        playBuildSequence: () => playSequence(),
+        stopBuildSequence: () => previewRef.current?.stopBuildSequence(),
+        setBuildAnimSpeed: (v) => previewRef.current?.setBuildAnimSpeed(v),
+        setBuildAnimPaused: (v) => previewRef.current?.setBuildAnimPaused(v),
     }));
 
     return (

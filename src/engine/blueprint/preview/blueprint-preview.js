@@ -97,6 +97,13 @@ void main() {
 `;
 
 /** 模型坐标约定修正：GLB 为 Y-up，本渲染器局部 +Z 为天顶，绕 X 轴 +90° 对齐 */
+/** 回放动画速度倍率（0.25~8） */
+function clampBuildAnimSpeed(value) {
+    const speed = Number(value);
+    if (!Number.isFinite(speed) || speed <= 0) return 1;
+    return Math.min(8, Math.max(0.25, speed));
+}
+
 const MODEL_UP_FIX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
 const PLANET_RADIUS = 200;
@@ -732,6 +739,7 @@ export class BlueprintPreview {
      * @returns {Promise<{buildingCount: number, areaCount: number, warnings: string[]}>}
      */
     async load(doc, {onProgress, icons} = {}) {
+        this.stopBuildSequence();
         this._doc = doc;
         this._icons = icons;
         this._clearBuildingGroup();
@@ -872,6 +880,7 @@ export class BlueprintPreview {
             }
             mesh.instanceMatrix.needsUpdate = true;
             mesh.userData.buildingKey = entry.key;
+            mesh.userData.buildingIndexes = bucket.map((item) => item.index);
             this.buildingGroup.add(mesh);
             this.meshes.push(mesh);
         }
@@ -899,6 +908,7 @@ export class BlueprintPreview {
         }
         mesh.instanceMatrix.needsUpdate = true;
         mesh.userData.buildingKey = key;
+        mesh.userData.buildingIndexes = bucket.map((item) => item.index);
         this.buildingGroup.add(mesh);
         this.meshes.push(mesh);
     }
@@ -1001,6 +1011,7 @@ export class BlueprintPreview {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.frustumCulled = false;
         mesh.userData.buildingKey = 'belt';
+        mesh.userData.buildingIndexes = nodes.map((node) => node.index);
         this.buildingGroup.add(mesh);
         this.meshes.push(mesh);
         this._beltMesh = mesh;
@@ -1031,6 +1042,7 @@ export class BlueprintPreview {
                     mesh.setMatrixAt(k, matrices[k]);
                 }
                 mesh.instanceMatrix.needsUpdate = true;
+                mesh.userData.buildingIndexes = bucket.map((item) => item.index);
                 this.buildingGroup.add(mesh);
                 this.meshes.push(mesh);
                 continue;
@@ -1041,6 +1053,7 @@ export class BlueprintPreview {
                     mesh.setMatrixAt(k, matrices[k]);
                 }
                 mesh.instanceMatrix.needsUpdate = true;
+                mesh.userData.buildingIndexes = bucket.map((item) => item.index);
                 this.buildingGroup.add(mesh);
                 this.meshes.push(mesh);
             }
@@ -1206,6 +1219,258 @@ export class BlueprintPreview {
         this._updateCamera();
     }
 
+    // -----------------------------------------------------------------------
+    // 生成过程回放动画（参考 dspbox algorithm-viz：逐建筑落位 + 带链生长观感）
+    // -----------------------------------------------------------------------
+
+    /**
+     * 播放生成过程动画：按施工序列逐实例揭示 + 落下回弹。
+     * @param {{steps: Array, chapters: Array}} sequence buildBuildSequence 结果
+     * @param {{speed?: number, onChapter?: (title: string) => void, onDone?: () => void}} [options]
+     * @returns {boolean} 是否开始播放
+     */
+    playBuildSequence(sequence, options = {}) {
+        if (!sequence?.steps?.length || !this.meshes?.length) return false;
+        this.stopBuildSequence();
+        const rank = new Map();
+        sequence.steps.forEach((step, stepIndex) => rank.set(step.index, stepIndex));
+        const lastRank = sequence.steps.length;
+
+        const animated = [];
+        for (const mesh of this.meshes) {
+            const indexes = mesh.userData.buildingIndexes;
+            if (!Array.isArray(indexes) || !indexes.length) continue;
+            const order = indexes.map((index, slot) => ({
+                slot,
+                rank: rank.has(index) ? rank.get(index) : lastRank,
+            }));
+            order.sort((a, b) => a.rank - b.rank || a.slot - b.slot);
+            this._reorderInstances(mesh, order.map((entry) => entry.slot));
+            if (mesh === this._beltMesh) {
+                // 带拾取映射与实例顺序保持一致
+                this._beltNodes = order.map((entry) => this._beltNodes[entry.slot]);
+            }
+            animated.push({
+                mesh,
+                ranks: order.map((entry) => entry.rank),
+                pointer: 0,
+                falling: [],
+                dropHeight: mesh === this._beltMesh ? 0.55 : 1.1,
+            });
+            mesh.count = 0;
+        }
+        if (!animated.length) return false;
+
+        const iconsWereVisible = this._iconsVisible;
+        for (const layer of this._iconLayers) layer.setVisible(false);
+        this._buildAnim = {
+            animated,
+            revealed: 0,
+            total: sequence.steps.length,
+            speed: clampBuildAnimSpeed(options.speed),
+            paused: false,
+            chapters: sequence.chapters || [],
+            chapterEl: this._ensureChapterEl(),
+            lastTs: performance.now(),
+            onChapter: options.onChapter || null,
+            onDone: options.onDone || null,
+            iconsWereVisible,
+        };
+        if (this._buildAnim.chapterEl) this._buildAnim.chapterEl.style.opacity = '0';
+        this._needsRender = true;
+        return true;
+    }
+
+    /** 停止回放并恢复完整显示（不留残缺场景） */
+    stopBuildSequence() {
+        const anim = this._buildAnim;
+        if (!anim) return;
+        this._buildAnim = null;
+        for (const entry of anim.animated) {
+            for (const drop of entry.falling) {
+                tmpMatrix.fromArray(drop.base);
+                entry.mesh.setMatrixAt(drop.slot, tmpMatrix);
+            }
+            entry.falling.length = 0;
+            entry.mesh.instanceMatrix.needsUpdate = true;
+            entry.mesh.count = entry.ranks.length;
+        }
+        for (const layer of this._iconLayers) layer.setVisible(anim.iconsWereVisible);
+        if (anim.chapterEl) anim.chapterEl.style.opacity = '0';
+        this._needsRender = true;
+    }
+
+    setBuildAnimSpeed(speed) {
+        if (this._buildAnim) this._buildAnim.speed = clampBuildAnimSpeed(speed);
+    }
+
+    setBuildAnimPaused(paused) {
+        if (this._buildAnim) this._buildAnim.paused = Boolean(paused);
+    }
+
+    getBuildAnimState() {
+        const anim = this._buildAnim;
+        if (!anim) return {playing: false};
+        return {playing: true, revealed: Math.floor(anim.revealed), total: anim.total, paused: anim.paused};
+    }
+
+    /** 按新实例顺序重排网格（instanceMatrix + 全部 InstancedBufferAttribute + 映射） */
+    _reorderInstances(mesh, order) {
+        const count = order.length;
+        const matrixCopy = new Float32Array(mesh.instanceMatrix.array);
+        for (let newSlot = 0; newSlot < count; newSlot += 1) {
+            tmpMatrix.fromArray(matrixCopy, order[newSlot] * 16);
+            mesh.setMatrixAt(newSlot, tmpMatrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        for (const attribute of Object.values(mesh.geometry.attributes || {})) {
+            if (!attribute?.isInstancedBufferAttribute) continue;
+            const stride = attribute.itemSize;
+            const copy = attribute.array.slice();
+            for (let newSlot = 0; newSlot < count; newSlot += 1) {
+                const oldSlot = order[newSlot];
+                for (let k = 0; k < stride; k += 1) {
+                    attribute.array[newSlot * stride + k] = copy[oldSlot * stride + k];
+                }
+            }
+            attribute.needsUpdate = true;
+        }
+        const indexes = mesh.userData.buildingIndexes;
+        if (Array.isArray(indexes)) {
+            mesh.userData.buildingIndexes = order.map((oldSlot) => indexes[oldSlot]);
+        }
+        mesh.count = count;
+    }
+
+    /** 每帧推进揭示进度、章节标题与落下动画 */
+    _stepBuildAnim(now) {
+        const anim = this._buildAnim;
+        if (!anim) return;
+        const dt = Math.min(0.12, Math.max(0, (now - anim.lastTs) / 1000));
+        anim.lastTs = now;
+        let active = false;
+        if (!anim.paused && anim.revealed < anim.total) {
+            // 目标约 8 秒播完；最低 24 项/秒，速度倍率叠加
+            const rate = Math.max(24, anim.total / 8) * anim.speed;
+            anim.revealed = Math.min(anim.total, anim.revealed + rate * dt);
+            active = true;
+        }
+        const revealed = Math.floor(anim.revealed);
+
+        if (anim.chapters.length && anim.chapterEl) {
+            let chapter = anim.chapters[anim.chapters.length - 1];
+            for (const entry of anim.chapters) {
+                if (revealed >= entry.from && revealed < entry.to) {
+                    chapter = entry;
+                    break;
+                }
+            }
+            if (chapter && anim.chapterEl.textContent !== chapter.title) {
+                anim.chapterEl.textContent = chapter.title;
+                anim.chapterEl.style.opacity = '1';
+                anim.onChapter?.(chapter.title);
+            }
+        }
+
+        for (const entry of anim.animated) {
+            const {mesh, ranks} = entry;
+            while (entry.pointer < ranks.length && ranks[entry.pointer] <= revealed) {
+                this._startBuildDrop(entry, entry.pointer, now);
+                entry.pointer += 1;
+                active = true;
+            }
+            if (mesh.count !== entry.pointer) {
+                mesh.count = entry.pointer;
+                active = true;
+            }
+            if (entry.falling.length) {
+                this._updateBuildDrops(entry, now);
+                active = true;
+            }
+        }
+        if (active) this._needsRender = true;
+
+        const allRevealed = anim.revealed >= anim.total
+            && anim.animated.every((entry) => entry.pointer >= entry.ranks.length);
+        const anyFalling = anim.animated.some((entry) => entry.falling.length > 0);
+        if (allRevealed && !anyFalling) this._finishBuildAnim();
+    }
+
+    /** 新揭示实例：记录目标矩阵并加入落下队列（每网格并发上限 48，超出直接落位） */
+    _startBuildDrop(entry, slot, now) {
+        const {mesh} = entry;
+        if (entry.falling.length >= 48) return;
+        const base = new Float32Array(16);
+        mesh.getMatrixAt(slot, tmpMatrix);
+        base.set(tmpMatrix.elements);
+        const up = this.projection === 'flat'
+            ? [0, 0, 1]
+            : (() => {
+                const length = Math.hypot(base[12], base[13], base[14]) || 1;
+                return [base[12] / length, base[13] / length, base[14] / length];
+            })();
+        entry.falling.push({
+            slot,
+            base,
+            up,
+            start: now,
+            duration: mesh === this._beltMesh ? 0.22 : 0.34,
+            height: entry.dropHeight,
+        });
+    }
+
+    _updateBuildDrops(entry, now) {
+        const remaining = [];
+        for (const drop of entry.falling) {
+            const t = Math.min(1, (now - drop.start) / 1000 / drop.duration);
+            const eased = 1 - (1 - t) ** 3; // easeOutCubic
+            const offset = drop.height * (1 - eased);
+            tmpMatrix.fromArray(drop.base);
+            tmpMatrix.elements[12] += drop.up[0] * offset;
+            tmpMatrix.elements[13] += drop.up[1] * offset;
+            tmpMatrix.elements[14] += drop.up[2] * offset;
+            entry.mesh.setMatrixAt(drop.slot, tmpMatrix);
+            if (t < 1) remaining.push(drop);
+            else {
+                tmpMatrix.fromArray(drop.base);
+                entry.mesh.setMatrixAt(drop.slot, tmpMatrix);
+            }
+        }
+        entry.falling = remaining;
+        entry.mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    _finishBuildAnim() {
+        const anim = this._buildAnim;
+        if (!anim) return;
+        this._buildAnim = null;
+        for (const entry of anim.animated) {
+            entry.pointer = entry.ranks.length;
+            entry.mesh.count = entry.ranks.length;
+            entry.mesh.instanceMatrix.needsUpdate = true;
+        }
+        for (const layer of this._iconLayers) layer.setVisible(anim.iconsWereVisible);
+        if (anim.chapterEl) anim.chapterEl.style.opacity = '0';
+        this._needsRender = true;
+        anim.onDone?.();
+    }
+
+    /** 章节标题覆盖层（懒建） */
+    _ensureChapterEl() {
+        if (this._chapterEl) return this._chapterEl;
+        const el = document.createElement('div');
+        el.style.cssText = [
+            'position:absolute', 'left:12px', 'bottom:14px', 'z-index:6',
+            'padding:6px 12px', 'border-radius:8px', 'pointer-events:none',
+            'background:rgba(10,14,22,0.72)', 'border:1px solid rgba(120,160,220,0.25)',
+            'color:#bfd4f5', 'font-size:12px', 'letter-spacing:0.5px',
+            'opacity:0', 'transition:opacity 0.25s ease',
+        ].join(';');
+        this.container.appendChild(el);
+        this._chapterEl = el;
+        return el;
+    }
+
     _applySize() {
         const width = this.container.clientWidth || 1;
         const height = this.container.clientHeight || 1;
@@ -1223,6 +1488,7 @@ export class BlueprintPreview {
         if (this.disposed) return;
         this._frameId = requestAnimationFrame(this._renderLoop);
         if (this._contextLost) return;
+        this._stepBuildAnim(performance.now());
         // 按需渲染：画面内容不变就不重绘（拖拽期间由 _needsRender 持续置位，此处 30fps 节流兜底）
         const now = performance.now();
         if (!this._needsRender || now - this._lastRender < 33) return;
@@ -1279,5 +1545,6 @@ export class BlueprintPreview {
         lose?.getExtension('WEBGL_lose_context')?.loseContext();
         this.renderer.domElement.remove();
         this._hintEl?.remove();
+        this._chapterEl?.remove();
     }
 }
