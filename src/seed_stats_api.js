@@ -1,6 +1,6 @@
 /**
  * 统计面板 - 数据绑定
- * browser 模式读取公开 stats.json，backend 模式连接本地 API。
+ * browser 模式读取公开的按档统计文件，backend 模式连接本地 API。
  */
 
 import { getSeedQueryMode } from './seed_query.js';
@@ -29,24 +29,49 @@ async function _request(url, options = {}) {
     return data;
 }
 
-let publishedStatsPromise;
+// 公开统计按恒星数分档存放（public/stats/<star_num>.json + index.json）：
+// 整份数据约 3 MB，而任一页面只用到当前档位（≤71 KB），故按需单独取。
+// 分档文件由 scripts/split_stats_json.cjs 从后端 stats.json 生成。
+const PUBLISHED_STATS_DIR = `${import.meta.env.BASE_URL}stats/`;
 
-async function loadPublishedStats() {
-    if (!publishedStatsPromise) {
-        publishedStatsPromise = fetch(`${import.meta.env.BASE_URL}stats.json`).then(async response => {
-            if (!response.ok) throw new Error(`公开统计数据请求失败 (${response.status})`);
+let publishedIndexPromise;
+/** 各档概览（star_num → {seed_count, star_count}），约 1 KB */
+function loadPublishedIndex() {
+    if (!publishedIndexPromise) {
+        publishedIndexPromise = fetch(`${PUBLISHED_STATS_DIR}index.json`).then(async response => {
+            if (!response.ok) throw new Error(`公开统计索引请求失败 (${response.status})`);
             return response.json();
+        }).catch((err) => {
+            // 失败不缓存 rejected Promise，否则该会话内永远无法重试
+            publishedIndexPromise = undefined;
+            throw err;
         });
     }
-    return publishedStatsPromise;
+    return publishedIndexPromise;
+}
+
+const publishedStatsPromises = new Map();
+/** 单档完整统计，按 star_num 缓存（同一会话内重复切换档位不重复下载） */
+function loadPublishedStats(starNum) {
+    const key = String(starNum);
+    if (!publishedStatsPromises.has(key)) {
+        const promise = fetch(`${PUBLISHED_STATS_DIR}${key}.json`).then(async response => {
+            if (response.status === 404) {
+                throw new Error(`没有${starNum}恒星的公开统计数据`);
+            }
+            if (!response.ok) throw new Error(`公开统计数据请求失败 (${response.status})`);
+            return response.json();
+        }).catch((err) => {
+            publishedStatsPromises.delete(key);
+            throw err;
+        });
+        publishedStatsPromises.set(key, promise);
+    }
+    return publishedStatsPromises.get(key);
 }
 
 function getPublishedStats(starNum) {
-    return loadPublishedStats().then(data => {
-        const stats = data[String(starNum)];
-        if (!stats) throw new Error(`没有${starNum}恒星的公开统计数据`);
-        return stats;
-    });
+    return loadPublishedStats(starNum);
 }
 
 function ciInfo(mean, m2, n) {
@@ -114,7 +139,7 @@ export async function getStatsStatus() {
 /** 获取统计概览（各恒星数已有数据的 seed_count） */
 export async function getStatsOverview() {
     if (getSeedQueryMode() !== 'backend') {
-        const data = await loadPublishedStats();
+        const data = await loadPublishedIndex();
         return {
             stats: Object.entries(data).map(([starNum, value]) => ({
                 star_num: Number(starNum),

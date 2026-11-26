@@ -5,7 +5,8 @@
     display: flex;
     gap: 20px;
     padding: 20px;
-    height: calc(100vh - 60px);
+    height: calc(100vh - 60px); /* 回退:不支持 dvh 的旧浏览器 */
+    height: calc(100dvh - 60px);
     background: var(--bs-body-bg);
     overflow: hidden;
 }
@@ -106,9 +107,15 @@
     cursor: not-allowed;
 }
 
-/* 加载动画 */
+/* 加载动画
+   减弱动效下不停转：持续旋转属于前庭敏感触发项，改为 3s 慢转（保留「任务在跑」的语义） */
 .spinner {
     animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation-duration: 3s;
+    }
 }
 
 @keyframes spin {
@@ -579,23 +586,37 @@
 
 
 
-/* 滚动条样式 */
-.result-panel::-webkit-scrollbar {
-    width: 8px;
+/* 滚动条样式
+   标准属性优先（Firefox/Chromium 121+/Safari 26.2+），::-webkit-* 只作为旧 WebKit 回退。
+   两者同时生效时浏览器会禁用 ::-webkit-scrollbar，故用 @supports not 隔开。 */
+.result-panel {
+    scrollbar-width: thin;
+    scrollbar-color: var(--bs-border-color) var(--bs-body-bg);
 }
 
-.result-panel::-webkit-scrollbar-track {
-    background: var(--bs-body-bg);
-    border-radius: 4px;
-}
+@supports not (scrollbar-color: auto) {
+    .result-panel {
+        /* 复位 thin：否则支持 scrollbar-width 但不支持 scrollbar-color 的浏览器会禁用 ::-webkit-scrollbar */
+        scrollbar-width: auto;
+    }
 
-.result-panel::-webkit-scrollbar-thumb {
-    background: var(--bs-border-color);
-    border-radius: 4px;
-}
+    .result-panel::-webkit-scrollbar {
+        width: 8px;
+    }
 
-.result-panel::-webkit-scrollbar-thumb:hover {
-    background: var(--bs-secondary-color);
+    .result-panel::-webkit-scrollbar-track {
+        background: var(--bs-body-bg);
+        border-radius: 4px;
+    }
+
+    .result-panel::-webkit-scrollbar-thumb {
+        background: var(--bs-border-color);
+        border-radius: 4px;
+    }
+
+    .result-panel::-webkit-scrollbar-thumb:hover {
+        background: var(--bs-secondary-color);
+    }
 }
 
 /* 统计分析面板 */
@@ -741,6 +762,12 @@
     background: var(--bs-success);
     animation: stats-pulse 1s infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+    /* 呼吸脉冲属于闪烁类效果，减弱动效下直接常亮 */
+    .stats-status-main .dot.running {
+        animation: none;
+    }
+}
 
 @keyframes stats-pulse {
     0%, 100% { opacity: 1; }
@@ -883,6 +910,7 @@
         flex-direction: column;
         height: auto;
         min-height: calc(100vh - 60px);
+        min-height: calc(100dvh - 60px);
     }
 
     .input-panel {

@@ -17,7 +17,8 @@
     "generate:recipes:genesisbook": "node scripts/generate_allowed_recipes.cjs GenesisBook.json allowed_recipes_GenesisBook.json",
     "generate:recipes:orbitalring": "node scripts/generate_allowed_recipes.cjs OrbitalRing.json allowed_recipes_OrbitalRing.json",
     "download:genesisbook": "node scripts/download_genesisbook.cjs",
-    "download:orbitalring": "node scripts/download_orbitalring.cjs"
+    "download:orbitalring": "node scripts/download_orbitalring.cjs",
+    "split:stats": "node scripts/split_stats_json.cjs"
   },
   "dependencies": {
     "@popperjs/core": "^2.11.8",

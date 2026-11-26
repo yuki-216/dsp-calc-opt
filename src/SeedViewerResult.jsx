@@ -1,6 +1,5 @@
-import { useState, useContext } from 'react';
+import { useState } from 'react';
 import { VEIN_NAMES, STAR_TYPES, formatAmount, formatOilRate } from './seed_viewer_binding';
-import { CompactModeContext } from './contexts.jsx';
 
 // 恒星颜色
 const STAR_COLORS = {
@@ -29,9 +28,6 @@ export default function SeedViewerResult({
 }) {
     const [expandedStars, setExpandedStars] = useState(new Set());
     const [selectedItem, setSelectedItem] = useState(null);
-    // mobile:隐藏星球树与轨道采集器(轨道采集器移到 SeedViewerPage 致谢位置)
-    const compact_mode = useContext(CompactModeContext);
-    const is_mobile = compact_mode === 'mobile';
 
     // 切换恒星展开状态
     const toggleStar = (starIndex) => {
@@ -344,18 +340,14 @@ export default function SeedViewerResult({
 
     return (
         <div className="result-panel">
-            {!is_mobile && (
-                <div className="tree-panel">
-                    {renderTree()}
-                </div>
-            )}
-            {/* 右侧:星球详情(mobile 隐藏;轨道采集器已移到 SeedViewerPage 左面板) */}
+            <div className="tree-panel">
+                {renderTree()}
+            </div>
+            {/* 右侧:星球详情(轨道采集器已移到 SeedViewerPage 左面板) */}
             <div className="result-right">
-                {!is_mobile && (
-                    <div className="detail-panel">
-                        {renderDetail()}
-                    </div>
-                )}
+                <div className="detail-panel">
+                    {renderDetail()}
+                </div>
                 {/* 致谢:右下角,星球详情面板下方 */}
                 <div className="source-info">
                     <h4>致谢</h4>
