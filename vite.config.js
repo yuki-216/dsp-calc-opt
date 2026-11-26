@@ -9,6 +9,9 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 const require = createRequire(import.meta.url);
 
+/** B 站 Toy 机审对任一维度 ≥10000px 的图片会永久拒绝,图集宽度留足余量 */
+const MAX_ATLAS_WIDTH = 8192;
+
 /** Generate a sprite sheet from an array of PNG files using sharp.
  *  Returns {image: Buffer, coordinates: {[file]: {x, y, width, height}}, properties: {width, height}} */
 async function generateSpriteSheet(pngFiles) {
@@ -23,9 +26,14 @@ async function generateSpriteSheet(pngFiles) {
     }
 
     // Row-based packing: place images left-to-right, wrap to next row
-    // For uniform-sized game icons this produces a compact grid layout
-    const maxRowWidth = Math.ceil(Math.sqrt(imageInfos.length)) *
-        Math.max(...imageInfos.map(i => i.width));
+    // For uniform-sized game icons this produces a compact grid layout.
+    // 宽度封顶:图集按图标数开方排布,单张 1024px 大图会把行宽放大到 14336px,
+    // 原版图集曾达 14000px;超过 B 站 Toy 机审 10000px 硬限会被永久拒绝。
+    const maxRowWidth = Math.min(
+        Math.ceil(Math.sqrt(imageInfos.length)) *
+        Math.max(...imageInfos.map(i => i.width)),
+        MAX_ATLAS_WIDTH,
+    );
 
     let x = 0, y = 0, rowHeight = 0, totalWidth = 0;
     const placements = [];
