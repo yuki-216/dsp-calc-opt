@@ -1,4 +1,4 @@
-import {useContext, useMemo, useRef, useState} from 'react';
+import {useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {FaMagic} from 'react-icons/fa';
 import {GlobalStateContext, GameInfoContext} from './contexts';
 import {BlueprintGeneratorClient, blueprintPlanFingerprint} from './blueprint_generator';
@@ -6,16 +6,17 @@ import {BlueprintGeneratorClient, blueprintPlanFingerprint} from './blueprint_ge
 /**
  * 蓝图生成面板（M2）：计算结果 → 双排优先 compact 蓝图串。
  *
- * 参数为 M2 最小集：纬带档位（1~4，半球固定北）+ 传送带/分拣器等级；
- * objective 固定 compact（bandFill/容量预估属 M3，docs/蓝图生成与布局.md §3）。
+ * 参数为 M2 最小集：纬带档位（1~4，半球固定北）+ 密铺模块；
+ * 允许带级/允许分拣器/安全线来自 BlueprintSharedSettings。
+ * 生成时所有设备按满速需求 / 安全线选最低允许等级；末台残余由生成后的优化器处理。
  * 生成在 Worker 中进行（重算+布局+编码），主线程只做状态与预览。
  */
 
 const TIER_LABELS = {
-    1: '第 1 档（跨赤道，容量最大）',
-    2: '第 2 档（北纬 29°~47°）',
-    3: '第 3 档（北纬 47°~56°）',
-    4: '第 4 档（北纬 56°~65°）',
+    1: '第 1 档 · 跨赤道（容量最大）',
+    2: '第 2 档 · 北纬 29°~47°',
+    3: '第 3 档 · 北纬 47°~56°',
+    4: '第 4 档 · 北纬 56°~65°',
 };
 
 const STAGE_LABELS = {
@@ -27,13 +28,13 @@ const STAGE_LABELS = {
     encode: '编码自检',
 };
 
-export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
+export default function BlueprintGeneratorPanel({
+    needs_list, settings, onSettingsChange, autoGenerateToken = 0, onGenerated,
+}) {
     const game_info = useContext(GameInfoContext);
     const global_state = useContext(GlobalStateContext);
     const [open, set_open] = useState(false);
     const [tier, set_tier] = useState(1);
-    const [beltLv, set_beltLv] = useState(1);
-    const [inserterLv, set_inserterLv] = useState(1);
     const [busy, set_busy] = useState(false);
     const [stage, set_stage] = useState(null);
     const [error, set_error] = useState(null);
@@ -42,6 +43,8 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
     const [densityModules, set_densityModules] = useState({fractionalPitch: false, anchorBasis: false});
     const clientRef = useRef(null);
     const fingerprintRef = useRef(null);
+    const autoGenerateRef = useRef(0);
+    const generateRef = useRef(null);
 
     const needsEntries = useMemo(
         () => Object.entries(needs_list || {}).filter(([, count]) => Number(count) > 0),
@@ -55,6 +58,16 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
 
     const handle_generate = async () => {
         if (busy || !needsEntries.length) return;
+        const beltLevels = settings?.beltLevels || [];
+        const inserterLevels = settings?.inserterLevels || [];
+        if (!beltLevels.length) {
+            set_error('至少选择一种允许带级');
+            return;
+        }
+        if (!inserterLevels.length) {
+            set_error('至少选择一种允许分拣器');
+            return;
+        }
         set_busy(true);
         set_error(null);
         set_generated(null);
@@ -67,8 +80,9 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             settings: global_state?.settings,
             sprayCosts: global_state?.sprayCosts,
             tier,
-            beltLv,
-            inserterLv,
+            beltLevels: [...beltLevels].sort((a, b) => a - b),
+            inserterLevels: [...inserterLevels].sort((a, b) => a - b),
+            safety: Number(settings?.safety) || 0.85,
             density: {...densityModules},
         };
         fingerprintRef.current = blueprintPlanFingerprint(payload);
@@ -87,6 +101,21 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             set_stage(null);
         }
     };
+    generateRef.current = handle_generate;
+
+    // 主页面「生成蓝图」入口：展开面板并自动生成一次
+    useEffect(() => {
+        if (!autoGenerateToken || autoGenerateRef.current === autoGenerateToken) return;
+        if (!needsEntries.length) {
+            set_open(true);
+            autoGenerateRef.current = autoGenerateToken;
+            return;
+        }
+        if (busy) return;
+        autoGenerateRef.current = autoGenerateToken;
+        set_open(true);
+        generateRef.current?.();
+    }, [autoGenerateToken, needsEntries.length, busy]);
 
     const handle_copy = async () => {
         if (!generated) return;
@@ -95,8 +124,20 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             set_copied(true);
             setTimeout(() => set_copied(false), 2000);
         } catch {
-            // 剪贴板不可用时退化为选中文本
-            document.getElementById('bp-generate-output')?.select();
+            // 剪贴板不可用时用临时 textarea 复制，不依赖已移除的蓝图串展示区
+            const textarea = document.createElement('textarea');
+            textarea.value = generated.blueprint;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                set_copied(true);
+                setTimeout(() => set_copied(false), 2000);
+            } finally {
+                document.body.removeChild(textarea);
+            }
         }
     };
 
@@ -105,14 +146,18 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
         window.__bpGenerate = {
             generate: handle_generate,
             setTier: set_tier,
-            setBeltLv: set_beltLv,
-            setInserterLv: set_inserterLv,
+            setBeltLevels: (levels) => onSettingsChange?.({beltLevels: levels}),
+            setInserterLevels: (levels) => onSettingsChange?.({inserterLevels: levels}),
+            // 兼容旧调试脚本：单值 = 只允许该等级
+            setBeltLv: (level) => onSettingsChange?.({beltLevels: [level]}),
+            setInserterLv: (level) => onSettingsChange?.({inserterLevels: [level]}),
+            setSafety: (safety) => onSettingsChange?.({safety: String(safety)}),
             set_densityModules,
         };
     }
 
     return (
-        <div className="border rounded mb-2" style={{background: 'var(--bs-body-tertiary-bg)'}}>
+        <div className="border rounded mb-2" style={{background: 'var(--bs-tertiary-bg)'}}>
             <button
                 type="button"
                 className="btn btn-sm w-100 d-flex align-items-center gap-2 text-start px-2 py-1"
@@ -121,7 +166,7 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
             >
                 <FaMagic className="text-primary"/>
                 <span className="fw-bold">从计算结果生成蓝图</span>
-                <span className="text-muted ssmall">双排优先 compact（M2）</span>
+                <span className="text-muted ssmall">双排优先</span>
                 <span className="ms-auto text-muted ssmall">{open ? '收起 ▲' : '展开 ▼'}</span>
             </button>
             {open && (
@@ -131,42 +176,18 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                     )}
                     {needsEntries.length > 0 && (
                         <>
-                            <div className="d-flex flex-wrap gap-3 align-items-end ssmall">
-                                <div>
-                                    <label className="form-label mb-0 text-muted">纬带档位</label>
+                            <div className="d-flex flex-wrap gap-3 align-items-center ssmall">
+                                <label className="d-inline-flex align-items-center gap-1 mb-0">
+                                    <span className="text-muted">纬带</span>
                                     <select
                                         className="form-select form-select-sm"
+                                        style={{width: 250}}
                                         value={tier}
                                         onChange={(e) => set_tier(Number(e.target.value))}
                                     >
                                         {[1, 2, 3, 4].map(t => <option key={t} value={t}>{TIER_LABELS[t]}</option>)}
                                     </select>
-                                </div>
-                                <div>
-                                    <label className="form-label mb-0 text-muted">传送带</label>
-                                    <select
-                                        className="form-select form-select-sm"
-                                        value={beltLv}
-                                        onChange={(e) => set_beltLv(Number(e.target.value))}
-                                    >
-                                        <option value={1}>Mk.I（360/min）</option>
-                                        <option value={2}>Mk.II（720/min）</option>
-                                        <option value={3}>Mk.III（1800/min）</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="form-label mb-0 text-muted">分拣器上限</label>
-                                    <select
-                                        className="form-select form-select-sm"
-                                        value={inserterLv}
-                                        onChange={(e) => set_inserterLv(Number(e.target.value))}
-                                    >
-                                        <option value={1}>Mk.I</option>
-                                        <option value={2}>Mk.II</option>
-                                        <option value={3}>Mk.III</option>
-                                        <option value={4}>集装</option>
-                                    </select>
-                                </div>
+                                </label>
                                 <button
                                     type="button"
                                     className="btn btn-sm btn-primary"
@@ -178,12 +199,12 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                                 {busy && stage && <span className="text-muted">{stage}</span>}
                             </div>
                             <div className="d-flex flex-wrap gap-3 align-items-center ssmall mt-1">
-                                <span className="text-muted">密铺模块（默认关，预检失败自动回退）</span>
+                                <span className="text-muted" title="默认关闭；预检失败会自动回退">密铺</span>
                                 {[
-                                    ['fractionalPitch', '小数节距（压缩机器行间距）'],
-                                    ['anchorBasis', '按推荐基准生成（电力/碰撞按粘贴纬度）'],
-                                ].map(([key, label]) => (
-                                    <label key={key} className="form-check form-check-inline mb-0">
+                                    ['fractionalPitch', '小数节距', '压缩机器行间距'],
+                                    ['anchorBasis', '推荐纬度', '电力/碰撞按该纬度的逐行实际格距计算'],
+                                ].map(([key, label, hint]) => (
+                                    <label key={key} className="form-check form-check-inline mb-0" title={hint}>
                                         <input
                                             className="form-check-input"
                                             type="checkbox"
@@ -199,54 +220,54 @@ export default function BlueprintGeneratorPanel({needs_list, onGenerated}) {
                             </div>
                             <div className="text-muted ssmall mt-1">
                                 目标：{needsEntries.map(([id, count]) => `${id}×${count}`).join('、')}
-                                ；分拣器只生成单臂，优先不超过所选上限，单臂不足时自动升到集装级并提示；
-                                发电/燃料强制不含（需自备电网），喷涂网络与采矿设施不入图（v2）。
+                                <span title="带级按每条流选满足流量的最低允许等级；分拣器每个臂同理，单臂不足时自动升到集装级。发电/燃料、喷涂网络不入图。">
+                                    ；按允许等级自动选级
+                                </span>
                             </div>
                         </>
                     )}
                     {error && <div className="alert alert-danger py-1 px-2 ssmall mt-2 mb-0">{error}</div>}
-                    {generated && (
-                        <div className="mt-2">
-                            <div className="d-flex flex-wrap gap-2 align-items-center ssmall mb-1">
-                                <span className="fw-bold">{generated.name}</span>
-                                <span>{generated.stats.buildingCount} 建筑（机器 {generated.stats.machines} / 带 {generated.stats.belts} / 分拣器 {generated.stats.inserters} / 电杆 {generated.stats.poles}）</span>
-                                <span>块 {generated.stats.width}×{generated.stats.height} 格</span>
-                                <span>电力最小覆盖{generated.stats.powerOptimal === true ? '（已证明最优）' : (generated.stats.powerOptimal === false ? '（近优）' : '')}</span>
-                                <span>双排 {generated.stats.doubleRows || 0} 行 / 单排 {generated.stats.singleRows || 0} 行</span>
-                                {generated.stats.inserterEscalations > 0 && (
-                                    <span className="text-warning">分拣器自动升级 {generated.stats.inserterEscalations} 处</span>
-                                )}
-                                {generated.stats.degraded > 0 && (
-                                    <span className="text-warning">交叉连接降级 {generated.stats.degraded} 条</span>
-                                )}
-                                {generated.preflight && (
-                                    <span className="text-success">
-                                        原生预检：重叠 {generated.preflight.denseCandidates} / 碰撞 {generated.preflight.collisionConflicts}
-                                    </span>
-                                )}
-                                <button type="button" className="btn btn-sm btn-outline-primary ms-auto" onClick={handle_copy}>
-                                    {copied ? '已复制 ✓' : '复制蓝图串'}
-                                </button>
-                            </div>
-                            {generated.warnings.length > 0 && (
-                                <div className="text-warning ssmall">{generated.warnings.join('；')}</div>
-                            )}
-                            {generated.excluded.length > 0 && (
-                                <div className="text-warning ssmall">
-                                    不入图：{generated.excluded.map(e => `${e.item}（${e.reason}）`).join('、')}
+                    {generated && (() => {
+                        const pasteLat = /块中心约\s*([-\d.]+)°/.exec(generated.pasteHint || '')?.[1];
+                        const warningText = generated.warnings.join('；');
+                        const excludedByReason = new Map();
+                        for (const entry of generated.excluded) {
+                            // 外部输入（采矿/分馏等按外部供给接入）不需要提示
+                            if (/外部供给/.test(entry.reason || '')) continue;
+                            const reason = entry.reason || '未说明';
+                            if (!excludedByReason.has(reason)) excludedByReason.set(reason, []);
+                            excludedByReason.get(reason).push(entry.item);
+                        }
+                        const hasExcluded = excludedByReason.size > 0;
+                        const anchorBasis = generated.stats.densityModules?.anchorBasis === true;
+                        return (
+                            <div className="mt-2">
+                                <div className="d-flex flex-wrap gap-2 align-items-center ssmall">
+                                    <span className="text-muted">{generated.stats.width}×{generated.stats.height} 格</span>
+                                    {anchorBasis && pasteLat && (
+                                        <span className="text-info" title={generated.pasteHint}>建议纬度 {pasteLat}°</span>
+                                    )}
+                                    <button type="button" className="btn btn-sm btn-outline-primary ms-auto" onClick={handle_copy}>
+                                        {copied ? '已复制 ✓' : '复制蓝图串'}
+                                    </button>
                                 </div>
-                            )}
-                            <div className="text-info ssmall">{generated.pasteHint}</div>
-                            <textarea
-                                id="bp-generate-output"
-                                className="form-control form-control-sm font-monospace mt-1"
-                                style={{fontSize: 11, minHeight: 72, resize: 'vertical'}}
-                                readOnly
-                                value={generated.blueprint}
-                                onFocus={(e) => e.target.select()}
-                            />
-                        </div>
-                    )}
+                                {(generated.warnings.length > 0 || hasExcluded) && (
+                                    <div className="ssmall text-warning mt-1">
+                                        {generated.warnings.length > 0 && (
+                                            <div title={warningText}>警告：{generated.warnings.join('；')}</div>
+                                        )}
+                                        {hasExcluded && (
+                                            <div className="mt-1">
+                                                不入图：{[...excludedByReason.entries()]
+                                                    .map(([reason, items]) => `${items.join('、')}（${reason}）`)
+                                                    .join('；')}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })()}
                 </div>
             )}
         </div>

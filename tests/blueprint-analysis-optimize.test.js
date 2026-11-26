@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
+import {optimizeBlueprint, optimizePartialMachineInserters} from '../src/engine/blueprint/analysis/optimize.js';
+import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
+import {finalRates} from '../src/engine/blueprint/analysis/optimize-utils.js';
 import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
@@ -140,6 +142,46 @@ test('分拣器按排降级并保持同排等级一致', () => {
     assert.ok(result.diff.every((entry) => entry.kind === 'inserter'));
     assert.ok(result.savings.inserterPowerKwBefore > result.savings.inserterPowerKwAfter,
         `分拣器功耗应下降：${result.savings.inserterPowerKwBefore} → ${result.savings.inserterPowerKwAfter}`);
+});
+
+test('末台定向降级:只按真实残余效率降该台的分拣器', () => {
+    const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = chain(10, 2, {y: 5});
+    const doc = makeDoc([
+        ...input.buildings, ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE}),
+        inserter(200, {level: 2, from: input.last, to: 100}),
+        inserter(201, {level: 2, from: 100, to: output.first, filterId: IRON_PLATE}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    // 构造“真实末台 60% 效率、分析平均份额 90%”的报告：按平均流量 30/min 看，
+    // 末台应能降到黄抓；如果不按残余缩放，会误判为不能降。
+    const fakeReport = {
+        ...report,
+        diagnostics: {
+            ...report.diagnostics,
+            machineRates: report.diagnostics.machineRates.map((entry) => (entry.index === 100
+                ? {...entry, rate: 0.6}
+                : entry)),
+            sorterUtilization: report.diagnostics.sorterUtilization.map((entry) => ({
+                ...entry,
+                flow: 30,
+                utilization: entry.capacity > 0 ? 30 / entry.capacity : 0,
+            })),
+        },
+    };
+    const result = optimizePartialMachineInserters(doc, fakeReport, ctx, finalRates(report), {
+        includeInserters: true,
+        inserterLevels: [1, 2, 3],
+        safety: 0.85,
+        partialTargets: [{machineIndex: 100, residualRate: 0.6}],
+        sizingCache: new Map(),
+    });
+    assert.ok(result.doc, '应产生降级后的文档');
+    const inserters = result.doc.buildings.filter((building) => building.itemId >= 2011 && building.itemId <= 2014);
+    assert.equal(inserters.length, 2);
+    assert.ok(inserters.every((building) => building.itemId === 2011), '30/min 末台应降到黄抓');
 });
 
 test('无最终产物时拒绝优化', () => {

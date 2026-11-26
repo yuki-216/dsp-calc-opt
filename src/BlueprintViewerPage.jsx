@@ -1,8 +1,9 @@
 import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {FaCubes} from 'react-icons/fa';
+import {FaArrowLeft, FaCubes} from 'react-icons/fa';
 import BlueprintPreviewPanel from './BlueprintPreviewPanel';
-import BlueprintGeneratorPanel from './BlueprintGeneratorPanel';
 import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
+import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
+import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
@@ -10,9 +11,13 @@ import atlasGenesisBook from '../icon/GenesisBook.json';
 import atlasOrbitalRing from '../icon/OrbitalRing.json';
 
 /**
- * 蓝图查看器页：粘贴/导入蓝图串 → 摘要 + 行星球面预览。
+ * 蓝图查看器页：粘贴/导入蓝图串 → 摘要 + 行星球面预览 → 分析 / 优化。
  *
- * M1.5 独立入口；M2 生成器完成后，生成结果可直接复用本页预览。
+ * M1.5 独立入口。生成器（BlueprintGeneratorPanel）当前未达到发布质量，已暂时屏蔽：
+ * 不在本页渲染，也不 import —— 生成器通过 new Worker(new URL(...)) 产生 756 KB 的
+ * blueprintWorker chunk，且会被 PWA 预缓存，只有断开 import 才能让它彻底不进产物。
+ * 源码与 workers/blueprintWorker.js 均保留，恢复时重新接回本页即可。
+ *
  * 预览落位是"建议纬带"语义（按区域分段数推导），不代表游戏粘贴校验。
  * 编解码层体积小直接进主包；three 在预览面板内动态 import 成独立 chunk。
  */
@@ -36,7 +41,7 @@ const rawDataBySource = Object.fromEntries(
 /** 大蓝图提示阈值：纯展示策略，不限制预览打开（docs/蓝图生成与布局.md §8） */
 const SLOW_PREVIEW_THRESHOLD = 10000;
 
-export default function BlueprintViewerPage({needs_list}) {
+export default function BlueprintViewerPage({onBack}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
     const [showGrid, set_showGrid] = useState(true);
@@ -51,6 +56,7 @@ export default function BlueprintViewerPage({needs_list}) {
     const [buildAnim, set_build_anim] = useState({playing: false});
     const [buildAnimSpeed, set_build_anim_speed] = useState(1);
     const [autoPlayToken, set_auto_play_token] = useState(0);
+    const [blueprintSettings, set_blueprint_settings] = useState(DEFAULT_BLUEPRINT_SETTINGS);
     const panelRef = useRef(null);
     const fileInputRef = useRef(null);
 
@@ -134,10 +140,15 @@ export default function BlueprintViewerPage({needs_list}) {
         set_error(err?.message || String(err));
     }, []);
 
-    // 生成面板产出蓝图串 → 自动载入预览
-    const handle_generated = useCallback((blueprint) => {
-        load_text(blueprint, '生成蓝图');
-        set_auto_play_token((token) => token + 1); // 生成完成自动播放一次回放动画
+    const update_blueprint_settings = useCallback((patch) => {
+        set_blueprint_settings((previous) => ({...previous, ...patch}));
+    }, []);
+
+    // 优化结果应用到预览：只重新载入，不触发自动优化（避免循环）。
+    // 回放动画原本只由生成流程自动触发；生成器屏蔽后仍保留"应用优化结果后回放一次"的观感。
+    const handle_applied = useCallback((blueprint) => {
+        load_text(blueprint, '优化蓝图');
+        set_auto_play_token((token) => token + 1);
     }, [load_text]);
 
     // dev 专用测试钩子（生产构建剔除）：自动化验证用
@@ -165,15 +176,43 @@ export default function BlueprintViewerPage({needs_list}) {
     );
 
     return (
-        // flex:1 填满 #root 剩余视口（全局布局已是纵向 flex）：标题/输入/摘要固定，预览面板吸收剩余高度
-        <div className="container-fluid px-4 py-3" style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
+        // flex:1 填满 #root 剩余视口；overflowY 让面板展开后整页可滚动，
+        // 预览器保留最小高度（flex-basis），避免被上方内容挤没。
+        <div
+            className="container-fluid px-4 py-3"
+            style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto', overflowX: 'hidden'}}
+        >
             <div className="d-flex align-items-center gap-2 mb-2">
+                {onBack && (
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                        onClick={onBack}
+                    >
+                        <FaArrowLeft/>
+                        <span>返回计算器</span>
+                    </button>
+                )}
                 <FaCubes className="text-secondary"/>
                 <h5 className="mb-0">蓝图查看器</h5>
-                <span className="text-muted ssmall">粘贴蓝图串或导入 .txt / .dspbp 文件，在行星上预览布局（预览落位为建议纬带，仅原版 200 分段行星）</span>
+                <span
+                    className="text-muted ssmall"
+                    title="预览落位为建议纬带，仅原版 200 分段行星"
+                >
+                    粘贴或导入蓝图串，预览行星布局
+                </span>
             </div>
-            <BlueprintGeneratorPanel needs_list={needs_list} onGenerated={handle_generated}/>
-            <BlueprintAnalysisPanel blueprint={doc?.rawText} onApplied={handle_generated} onReport={set_analysis_report}/>
+            <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
+            <BlueprintAnalysisPanel
+                blueprint={doc?.rawText}
+                onReport={set_analysis_report}
+            />
+            <BlueprintOptimizerPanel
+                blueprint={doc?.rawText}
+                settings={blueprintSettings}
+                onSettingsChange={update_blueprint_settings}
+                onApplied={handle_applied}
+            />
             <div className="d-flex gap-2 mb-2 align-items-stretch" style={{position: 'relative'}}>
                 <div style={{position: 'relative', flex: 1, minWidth: 0, height: 44}}>
                     <textarea
@@ -183,6 +222,8 @@ export default function BlueprintViewerPage({needs_list}) {
                             height: editing_input ? 220 : 44,
                             minHeight: editing_input ? 220 : 44,
                             resize: editing_input ? 'vertical' : 'none',
+                            overflow: editing_input ? 'auto' : 'hidden',
+                            whiteSpace: editing_input ? 'pre-wrap' : 'nowrap',
                             fontSize: 11,
                             position: editing_input ? 'absolute' : 'relative',
                             top: 0,
@@ -190,7 +231,8 @@ export default function BlueprintViewerPage({needs_list}) {
                             zIndex: editing_input ? 20 : 'auto',
                             boxShadow: editing_input ? '0 8px 24px rgba(0,0,0,0.35)' : 'none',
                         }}
-                        placeholder="粘贴 BLUEPRINT:... 蓝图串（点击展开完整文本）"
+                        placeholder="粘贴蓝图串…"
+                        wrap={editing_input ? 'soft' : 'off'}
                         title={editing_input ? '失焦收起' : '点击展开完整蓝图串'}
                         value={editing_input ? input : (input.length > 400 ? `${input.slice(0, 400)}…` : input)}
                         onFocus={() => set_editing_input(true)}
@@ -236,17 +278,22 @@ export default function BlueprintViewerPage({needs_list}) {
             {error && <div className="alert alert-danger py-1 px-2 ssmall mb-2">{error}</div>}
             {doc && (
                 <div
-                    className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-3 align-items-center"
-                    style={{background: 'var(--bs-body-tertiary-bg)'}}
+                    className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-2 align-items-center"
+                    style={{background: 'var(--bs-tertiary-bg)'}}
                 >
-                    <span className="fw-bold">{doc.name || '(未命名)'}</span>
-                    <span>游戏版本 {doc.gameVersion || '未知'}</span>
+                    <span className="fw-bold" title={`游戏版本 ${doc.gameVersion || '未知'}`}>
+                        {doc.name || '(未命名)'}
+                    </span>
                     <span>{doc.summary.buildingCount} 建筑</span>
                     {doc.summary.buildingCount > SLOW_PREVIEW_THRESHOLD && (
-                        <span className="text-warning">建筑超过 {SLOW_PREVIEW_THRESHOLD}，渲染可能较慢</span>
+                        <span className="text-warning">建筑较多，渲染可能较慢</span>
                     )}
                     {itemCounts.length > 0 && (
-                        <span className="text-muted">
+                        <span
+                            className="text-muted text-truncate"
+                            style={{maxWidth: '56%'}}
+                            title={itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}
+                        >
                             构成：{itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}
                         </span>
                     )}
@@ -254,17 +301,15 @@ export default function BlueprintViewerPage({needs_list}) {
                         <span className="text-warning">{renderStats.warnings.join('；')}</span>
                     )}
                     {issueMarkers.length > 0 && (
-                        <span className="text-muted">
-                            预览标记：<span className="text-danger">红=确定未覆盖</span>
-                            {' / '}
-                            <span className="text-warning">黄=宽格距提示</span>
-                            （{issueMarkers.length} 处）
+                        <span className="text-muted" title="红=确定未覆盖 / 黄=宽格距提示">
+                            标记 {issueMarkers.length} 处
                         </span>
                     )}
                 </div>
             )}
             {doc && (
-                <div style={{position: 'relative', flex: 1, minHeight: 240, display: 'flex'}}>
+                // 预览最小 360px；上方面板展开后整页滚动，而不是把预览挤到视口外
+                <div style={{position: 'relative', flex: '1 0 360px', minHeight: 360, display: 'flex'}}>
                     <BlueprintPreviewPanel
                         ref={panelRef}
                         code={doc.rawText}

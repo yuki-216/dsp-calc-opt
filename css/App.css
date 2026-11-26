@@ -1,15 +1,31 @@
+/* 配色方案：index.html 的 <meta name="color-scheme" content="light dark"> 只说明「两种都支持」，
+   Bootstrap 也只为 [data-bs-theme=dark] 设了 color-scheme: dark。用户在系统深色下切到浅色主题时，
+   原生滚动条/表单控件会仍按深色绘制，所以这里按 attribute 显式锁定两种值。 */
+:root,
+[data-bs-theme="light"] {
+    color-scheme: light;
+}
+
+[data-bs-theme="dark"] {
+    color-scheme: dark;
+}
+
 .recipe-item:hover {
     background-color: var(--bs-secondary-bg);
     color: var(--bs-body-color);
 }
 
+/* 配色按下表压暗至 WCAG AA 4.5:1（白字）：
+   #60a363→#43794a 5.16 | #3a9de8→#1f6fbf 5.14 | #e8943a→#b25f00 4.64
+   #888→#6b6b6b 5.33 | #AAA 底→#6b6b6b 5.33（hover #767676 4.54，仍达标）
+   保持色相不变，只降明度，视觉仍是同一套戴森球主题色。 */
 .recipe-item.selected {
-    background-color: #60a363 !important;
+    background-color: #43794a !important;
     color: white !important;
 }
 
 .bg-selected {
-    background-color: #60a363 !important;
+    background-color: #43794a !important;
     color: white !important;
 }
 
@@ -45,30 +61,30 @@
 .pro-mode-option {
     padding: 2px 8px;
     cursor: pointer;
-    background-color: #AAA;
+    background-color: #6b6b6b;
     color: white;
     white-space: nowrap;
     user-select: none;
     transition: background-color 0.15s;
 }
 .pro-mode-option:hover {
-    background-color: #CCC;
+    background-color: #767676;
 }
 .pro-mode-option.pro-mode-active {
-    background-color: #60a363 !important;
+    background-color: #43794a !important;
     color: white !important;
 }
 .pro-mode-option.pro-mode-speedup.pro-mode-active {
-    background-color: #e8943a !important;
+    background-color: #b25f00 !important;
 }
 .pro-mode-option.pro-mode-extra-products.pro-mode-active {
-    background-color: #3a9de8 !important;
+    background-color: #1f6fbf !important;
 }
 .pro-mode-option.pro-mode-lens.pro-mode-active {
-    background-color: #a03ae8 !important;
+    background-color: #8f2fd6 !important;
 }
 .pro-mode-option.pro-mode-none.pro-mode-active {
-    background-color: #888 !important;
+    background-color: #6b6b6b !important;
 }
 .pro-mode-single {
     width: fit-content;
@@ -82,7 +98,7 @@
     background-color: #555;
 }
 [data-bs-theme="dark"] .pro-mode-option:hover {
-    background-color: #777;
+    background-color: #757575; /* #777 对白字仅 4.48，压到 4.61 */
 }
 
 .text-recipe-time {
@@ -98,16 +114,16 @@
 }
 
 .bg-unselected {
-    background-color: #AAA !important;
+    background-color: #6b6b6b !important;
     color: white !important;
 }
 
 .bg-unselected:hover {
-    background-color: #CCC !important;
+    background-color: #767676 !important;
 }
 
 .bg-transparent:hover {
-    background-color: #CCC !important;
+    background-color: #767676 !important;
 }
 
 .w-fit {
@@ -148,7 +164,8 @@
 }
 
 .hover-bg-opacity-50 {
-    transition: 0.05s linear all;
+    /* 只过渡背景透明度：`all` 会让布局属性（width/height 等）也进入过渡，触发无谓重排 */
+    transition: background-color 0.05s linear;
 }
 
 .fast-tooltip {
@@ -187,6 +204,8 @@ legend {
 
 .result-table {
     table-layout: fixed; /* 列宽由 th 固定,宇宙矩阵7项配方不再撑开配方选取列(左移借整数优化列) */
+    /* 数字列等宽：产能/设备/电力等数值刷新时字符不横向跳动（中文表格里比例数字默认会抖） */
+    font-variant-numeric: tabular-nums;
 }
 .result-table tr td {
     padding-left: 0.75em;
@@ -298,7 +317,7 @@ body > .p-3 {
     display: none !important;
 }
 
-/* 弹出面板按钮：默认隐藏，仅 narrow/mobile 下显示 */
+/* 弹出面板按钮：默认隐藏，仅 narrow 下显示 */
 .summary-popup-btn {
     display: none !important;
 }
@@ -368,7 +387,7 @@ body > .p-3 {
     display: inline;
 }
 
-/* 弹出面板(narrow/mobile 布局) Modal 底部的预估电力：
+/* 弹出面板(narrow 布局) Modal 底部的预估电力：
    响应式会把 .energy-cost-display 改成三行竖排，但 modal-footer 空间有限，
    这里用更高特异性覆盖回单行格式 "预估电力 x / y MW"，并略微缩小字体，
    避免在移动设备上占据过高的底部空间 */
@@ -652,14 +671,23 @@ body > .p-3 {
     border: 1px solid var(--bs-border-color);
 }
 
-/* 结果表"轨道采集器精确值"提示链接 */
+/* 结果表"轨道采集器精确值"提示链接
+   原色 #7a5cff 在浅色底 4.37:1 略低于 AA，压到 #6b4ce0(5.62)、hover #5a3ce0(6.65)；
+   深色底另给更亮的 #a68fff(5.87)，否则 #7a5cff 对 #212529 只有 3.53 */
 .orbital-hint-link {
-    color: #7a5cff;
+    color: #6b4ce0;
     cursor: pointer;
     text-decoration: underline;
 }
 .orbital-hint-link:hover {
     color: #5a3ce0;
+}
+
+[data-bs-theme="dark"] .orbital-hint-link {
+    color: #a68fff;
+}
+[data-bs-theme="dark"] .orbital-hint-link:hover {
+    color: #b0a0ff;
 }
 
 /* Dark theme fixes for mineralized rows and selected buttons */

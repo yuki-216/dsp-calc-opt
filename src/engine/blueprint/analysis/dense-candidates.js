@@ -72,13 +72,16 @@ function inserterMergePoint(record, ew = {}) {
 
 /**
  * @param {Object} graph
+ * @param {{eastWestMeters?: number, eastWestAt?: (y:number)=>number}} [options]
  * @returns {{candidates: Array, unverifiedBelts: Array}}
  */
 export function findDenseMergeCandidates(graph, options = {}) {
-    // 东西向格距覆盖（按粘贴基准纬度）；缺省固定 1.256637 m 口径
-    const ew = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
-        ? {eastWestMeters: options.eastWestMeters}
-        : {};
+    // 东西向格距：eastWestAt(y) 为逐行口径；标量为档内极值/旧调用。
+    const ew = typeof options.eastWestAt === 'function'
+        ? {eastWestAt: options.eastWestAt}
+        : (Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+            ? {eastWestMeters: options.eastWestMeters}
+            : {});
     const candidates = [];
     const unverifiedBelts = [];
     const buckets = [new Map(), new Map()];

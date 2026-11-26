@@ -11,13 +11,14 @@
  * 输入是一条连续 U 形带：下排东端进 → 西行 → 西侧 U 桥 → 上排东行。
  * 输出每条物料一条共享带，位于两排之间；上下排输出臂错位，避免同格。
  *
- * 首版范围：机器类型 1/2/4（沿行 3 格、每侧 3 槽），1~3 输入/输出道。
+ * 首版范围：机器类型 1/2/4/6（研究站 5×5、每侧 3 槽），1~3 输入/输出道。
  * 每个物料每台机器只放 1 臂；容量不足由分拣器选型自动升级并提示。
+ * 研究站只接底层端口，双排上层机器的堆叠层由 row-layout 的栈发射器补齐。
  */
 
 import {allocateMachineUnits} from '../machine-levels.js';
 
-const SUPPORTED_KINDS = new Set([1, 2, 4]);
+const SUPPORTED_KINDS = new Set([1, 2, 4, 6]);
 
 // 输入道在机器侧面的物理 X 偏移（相对中心）。1/2/3 道时居中排开。
 const INPUT_OFFSETS = {
@@ -70,6 +71,9 @@ export function planDoubleRow(row, basePlan, {specs, actualUnits, density = {}})
     const {halfAcross, spacing, size, geo} = basePlan;
     const nIn = basePlan.inLanes.length;
     const nOut = basePlan.outLanes.length;
+    // 宽机器（研究站 5 格）的左缘比 3 格机器更靠西，U 形回程列需要再外扩，
+    // 否则 x=-1 的竖段会穿过机器占格。
+    const uExtra = Math.max(0, Math.floor(size.along / 2) - 1);
     const lowerCount = Math.ceil(row.count / 2);
     const upperCount = row.count - lowerCount;
     const maxCount = Math.max(lowerCount, upperCount);
@@ -91,7 +95,7 @@ export function planDoubleRow(row, basePlan, {specs, actualUnits, density = {}})
         ...lane,
         lowerY: mYLower - halfAcross - 1 - k,
         upperY: mYUpper + halfAcross + 1 + k,
-        uCol: -1 - k,
+        uCol: -1 - k - uExtra,
         armOffset: inputOffsets[k],
     }));
     const outputs = basePlan.outLanes.map((lane, k) => ({
@@ -144,6 +148,7 @@ export function planDoubleRow(row, basePlan, {specs, actualUnits, density = {}})
         rowSpan,
         laneEnd,
         halfAcross,
+        uExtra,
         inputs,
         outputs,
         machines,

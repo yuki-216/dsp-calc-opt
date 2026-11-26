@@ -242,24 +242,26 @@ export class BlueprintPreview {
         this._frameId = requestAnimationFrame(this._renderLoop);
     }
 
-    /** 左上角交互提示内容（按视角模式） */
+    /** 左上角交互提示内容（按视角模式；压成一行，避免遮住预览） */
     _hintContent() {
-        const row = (key, text) => `<div><b style="color:#8fb8dd">${key}</b>&ensp;${text}</div>`;
+        const line = (parts) => `<div>${parts
+            .map(([key, text]) => `<b style="color:#8fb8dd">${key}</b>&ensp;${text}`)
+            .join('&emsp;·&emsp;')}</div>`;
         if (this.projection === 'flat') {
-            return [
-                row('左键水平拖', '旋转视角（松手吸附 90°）'),
-                row('Ctrl / 中键拖', '平移'),
-                row('滚轮', '以光标为中心缩放'),
-                row('双击', '复位视角'),
-            ].join('');
+            return line([
+                ['左键拖', '旋转'],
+                ['Ctrl / 中键拖', '平移'],
+                ['滚轮', '缩放'],
+                ['双击', '复位'],
+            ]);
         }
-        return [
-            row('左键拖动', '平移视角'),
-            row('Alt 拖动', '俯仰角度'),
-            row('Ctrl / 中键拖', '旋转视角'),
-            row('滚轮', '缩放悬停高度'),
-            row('双击', '复位视角'),
-        ].join('');
+        return line([
+            ['左键拖', '平移'],
+            ['Alt 拖', '俯仰'],
+            ['Ctrl / 中键拖', '旋转'],
+            ['滚轮', '缩放'],
+            ['双击', '复位'],
+        ]);
     }
 
     /** 环境底座：球面=行星球体+纬带界线；平面=按内容包围盒重建（_rebuildFlatEnvironment） */

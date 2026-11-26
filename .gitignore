@@ -72,3 +72,10 @@ docs/面试项目介绍-*.md
 
 # ZCode 会话/工具数据
 .zcode/
+
+# 本机 Agent 工具与 skill 安装内容（不是项目依赖，不进版本库）
+.agents/
+skills-lock.json
+
+# Graphify 知识图谱产物（工具派生数据，可由源码重建）
+graphify-out/

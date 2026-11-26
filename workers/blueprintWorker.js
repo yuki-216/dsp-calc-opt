@@ -2,7 +2,8 @@
  * 蓝图生成 Worker（M2）：重算 + 布局 + 编码全部离主线程（docs/蓝图生成与布局.md §1）。
  *
  * 协议：
- *   主线程 → {type:'generate', id, payload:{gameSource, needs, schemeData, settings, tier, beltLv, inserterLv, name}}
+ *   主线程 → {type:'generate', id, payload:{gameSource, needs, schemeData, settings, tier,
+ *              beltLevels, inserterLevels, density, name}}（旧 beltLv/inserterLv 兼容）
  *   Worker → {type:'progress', id, stage, current, total}
  *          | {type:'done', id, result}          // result = generateBlueprint 的 ok 结果
  *          | {type:'error', id, code, message}
@@ -35,6 +36,10 @@ self.onmessage = async (event) => {
             sprayCosts: payload.sprayCosts ?? null,
             rawData: rawData || {items: [], recipes: []},
             tier: payload.tier,
+            beltLevels: payload.beltLevels,
+            inserterLevels: payload.inserterLevels,
+            safety: payload.safety,
+            // 旧字段兼容：调用方仍传 beltLv/inserterLv 时由 generateBlueprint 展开
             beltLv: payload.beltLv,
             inserterLv: payload.inserterLv,
             density: payload.density ?? {},

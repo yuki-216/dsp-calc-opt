@@ -73,7 +73,16 @@ export function analyzePower(graph, options = {}) {
     const anchorEastWest = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
         ? options.eastWestMeters
         : null;
-    if (anchorEastWest) {
+    const anchorEastWestAt = typeof options.eastWestAt === 'function' ? options.eastWestAt : null;
+    if (anchorEastWestAt) {
+        placement = {
+            mode: 'anchor-east-west-per-row',
+            eastWestMetersWide: null,
+            eastWestMetersNarrow: null,
+            northSouthMeters: BLUEPRINT_GRID_METERS,
+            warnings: [],
+        };
+    } else if (anchorEastWest) {
         eastWestMetersWide = anchorEastWest;
         eastWestMetersNarrow = anchorEastWest;
         placement = {
@@ -125,8 +134,8 @@ export function analyzePower(graph, options = {}) {
         };
     }
 
-    const wide = evaluateSpacing(graph, eastWestMetersWide, coverRadius, connectDistance);
-    const narrow = evaluateSpacing(graph, eastWestMetersNarrow, coverRadius, connectDistance);
+    const wide = evaluateSpacing(graph, anchorEastWestAt || eastWestMetersWide, coverRadius, connectDistance);
+    const narrow = evaluateSpacing(graph, anchorEastWestAt || eastWestMetersNarrow, coverRadius, connectDistance);
 
     const warningMap = new Map();
     for (const entry of narrow.uncovered) {
@@ -210,13 +219,16 @@ export function analyzePower(graph, options = {}) {
         networksNarrow: narrow.networks,
         positionSource: placement.mode,
         placement,
-        assumption: placement.mode === 'anchor-east-west'
-            ? `按推荐基准纬度的东西格距 ${eastWestMetersWide.toFixed(3)} m 单口径（生成器按基准生成）；` +
+        assumption: placement.mode === 'anchor-east-west-per-row'
+            ? '按推荐纬度的逐行东西格距（cos(lat)·1.256637 m，逐格取实际行）；' +
                 `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
-            : placement.mode === 'single-area-wide-narrow'
-                ? `按单 Area 宽/窄格距双口径：东西宽 ${eastWestMetersWide.toFixed(3)} m、窄 ${eastWestMetersNarrow.toFixed(3)} m；` +
+            : placement.mode === 'anchor-east-west'
+                ? `按推荐基准纬度的东西格距 ${eastWestMetersWide.toFixed(3)} m 单口径（生成器按基准生成）；` +
                     `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
-                : `按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度归一化忽略`,
+                : placement.mode === 'single-area-wide-narrow'
+                    ? `按单 Area 宽/窄格距双口径：东西宽 ${eastWestMetersWide.toFixed(3)} m、窄 ${eastWestMetersNarrow.toFixed(3)} m；` +
+                        `南北 ${BLUEPRINT_GRID_METERS.toFixed(3)} m；高度归一化忽略`
+                    : `按恒定网格 ${BLUEPRINT_GRID_METERS.toFixed(3)} m/格近似；高度归一化忽略`,
         gridMeters: BLUEPRINT_GRID_METERS,
         surfaceRadius: POWER_SURFACE_RADIUS,
         consumption,
@@ -227,15 +239,27 @@ export function analyzePower(graph, options = {}) {
 /**
  * 按一个东西格距评估覆盖/电网；南北固定 1.256637 m，高度忽略。
  * @param {Object} graph
- * @param {number} eastWestMeters
+ * @param {number|((y:number)=>number)} eastWestMeters 标量或逐行函数
  * @returns {{poles: Array, consumers: Array, uncovered: Array, uncoveredByKey: Map<string, Object>, networks: number}}
  */
 function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
-    const positionFor = (building) => ({
-        x: (Number(building.localOffset?.x) || 0) * eastWestMeters,
-        y: (Number(building.localOffset?.y) || 0) * BLUEPRINT_GRID_METERS,
-        z: 0,
-    });
+    const ewAt = (y) => {
+        if (typeof eastWestMeters === 'function') {
+            const value = Number(eastWestMeters(y));
+            if (Number.isFinite(value) && value > 0) return value;
+        }
+        return Number.isFinite(eastWestMeters) && eastWestMeters > 0
+            ? eastWestMeters
+            : BLUEPRINT_GRID_METERS;
+    };
+    const positionFor = (building) => {
+        const y = Number(building.localOffset?.y) || 0;
+        return {
+            x: (Number(building.localOffset?.x) || 0) * ewAt(y),
+            y: y * BLUEPRINT_GRID_METERS,
+            z: 0,
+        };
+    };
 
     const poles = [];
     for (const building of graph.buildings) {

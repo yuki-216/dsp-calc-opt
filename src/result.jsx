@@ -42,9 +42,9 @@ export function mkShort(name) {
     return n ? `Mk${n}` : name;
 }
 // 设备等级列下拉:semi 及更窄触发(compact 仍保持按钮)。设置面板也用它,故导出
-export const isSemiOrNarrower = (m) => m === 'semi' || m === 'mid' || m === 'slender' || m === 'narrow' || m === 'mobile';
+export const isSemiOrNarrower = (m) => m === 'semi' || m === 'mid' || m === 'slender' || m === 'narrow';
 // 增产等级列下拉:mid 及更窄触发(semi/compact 仍保持按钮)
-export const isMidOrNarrower = (m) => m === 'mid' || m === 'slender' || m === 'narrow' || m === 'mobile';
+export const isMidOrNarrower = (m) => m === 'mid' || m === 'slender' || m === 'narrow';
 
 // 面板显示阈值：LP 数值噪声（引擎相对容差已尽力）残留 < 0.01 的条目不显示，UI 兜底
 const PANEL_DISPLAY_EPS = 0.01;
@@ -361,10 +361,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
     const compact_mode = useContext(CompactModeContext);
     const selectedFuel = useContext(FuelContext);
     const is_compact = compact_mode !== "full";
-    const is_mobile = compact_mode === "mobile";
-    // 更窄(narrow/mobile)时隐藏合并列内的整数建议,改在设备列悬浮提示
+    // narrow 起隐藏合并列内的整数建议,改在设备列悬浮提示
     const hideIntHint = compact_mode === 'narrow';
-    const mob_icon = is_mobile ? 20 : undefined;   // 总结面板/主图标
 
     // Refs for Bootstrap Modal instances
     const ore_modal_ref = useRef(null);
@@ -413,14 +411,13 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         }
     }, [show_building_popup]);
 
-    // Auto-close both modals when exiting narrow/mobile mode
+    // Auto-close both modals when exiting narrow mode
     useEffect(() => {
-        if (compact_mode !== "narrow" && compact_mode !== "mobile") {
+        if (compact_mode !== "narrow") {
             set_show_ore_popup(false);
             set_show_building_popup(false);
         }
     }, [compact_mode, set_show_ore_popup, set_show_building_popup]);
-    const mob_btn_icon = is_mobile ? 18 : undefined; // 表格内按钮图标
     let game_data = global_state.game_data;
     let scheme_data = global_state.scheme_data;
     let settings = global_state.settings;
@@ -585,7 +582,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
     }
 
     let mineralize_doms = Object.keys(mineralize_list).map(item => (
-        <a key={item} className="m-1 cursor-pointer" onClick={() => unmineralize(item)}><ItemIcon item={item} size={mob_icon}/></a>
+        <a key={item} className="m-1 cursor-pointer" onClick={() => unmineralize(item)}><ItemIcon item={item}/></a>
     ));
 
     let result_table_rows = [];
@@ -658,7 +655,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     <td></td>
                     <td>
                         <div className="d-flex align-items-center text-nowrap">
-                            <ItemIcon item="电力" tooltip={is_compact} size={mob_icon}/>
+                            <ItemIcon item="电力" tooltip={is_compact}/>
                         </div>
                     </td>
                     <td className="text-center">
@@ -667,7 +664,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     <td className="text-nowrap">
                         {fuelScheme && (
                             <div className="d-inline-flex align-items-center gap-1">
-                                <ItemIcon item={deviceName} size={is_mobile ? 18 : 30}/>
+                                <ItemIcon item={deviceName} size={30}/>
                                 <RatioAdjustInput value={deviceCount} ceil={true}/>
                             </div>
                         )}
@@ -690,13 +687,13 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     <td>
                         {fuelRecipeIndex >= 0 && (
                             <ProNumSelect recipe_id={fuelRecipeIndex} onChange={changeFuelProNum}
-                                          choice={fuelScheme?.增产剂等级 || 0} icon_size={mob_btn_icon}/>
+                                          choice={fuelScheme?.增产剂等级 || 0}/>
                         )}
                     </td>
                     <td>
                         {fuelRecipeIndex >= 0 && (
                             <FactorySelect recipe_id={fuelRecipeIndex} onChange={changeFuelFactory}
-                                           choice={fuelScheme?.建筑 || 0} icon_size={mob_btn_icon}/>
+                                           choice={fuelScheme?.建筑 || 0}/>
                         )}
                     </td>
                 </tr>
@@ -727,7 +724,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         let building_detail = building_details[i];
         let factory_number = get_factory_number(own_production, i);
         let from_side_products = Object.entries(side_products[i]).map(([from, amount]) =>
-            <div key={from} className="text-nowrap">+{amount.toFixed(fixed_num)} (<ItemIcon item={from} size={is_mobile ? 18 : 26}/>)
+            <div key={from} className="text-nowrap">+{amount.toFixed(fixed_num)} (<ItemIcon item={from} size={26}/>)
             </div>
         );
         let factory_name = game_data.factory_data[recipe["设施"]][scheme_recipe["建筑"]]["名称"];
@@ -751,8 +748,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             }
             return totalCap > 0 ? (factory_number / totalCap) : null;
         })() : null;
-        // 整数优化列图标尺寸：与"设备"列一致(30/18)；合并列宽为动态测量值，无需缩小
-        const mixIconSize = mixSuggestion ? (is_mobile ? 18 : 30) : 0;
+        // 整数优化列图标尺寸：与"设备"列一致(30)；合并列宽为动态测量值，无需缩小
+        const mixIconSize = mixSuggestion ? 30 : 0;
         // 整数建议文本(隐藏图标列时作为设备列悬浮提示)
         const mixText = mixSuggestion
             ? `${mixSuggestion.type === 'compact' ? '紧凑' : '省料'}: ${mixSuggestion.mix.map(m => `${m.count}×${factoryGroup[m.levelIndex]['名称']}`).join(' + ')}` +
@@ -786,7 +783,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             <div>原矿</div>
                         </button>
                     )}
-                    <button className="btn btn-sm btn-outline-secondary ssmall mobile-hide"
+                    <button className="btn btn-sm btn-outline-secondary ssmall"
                             onClick={() => openInNewTab(i, get_gross_output(own_production, i) + side_sum)}
                             title="在新窗口计算（视为原矿）">
                         <FaExternalLinkAlt/>
@@ -796,7 +793,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             {/* 目标物品（仅图标，名称靠悬停） */}
             <td>
                 <div className="d-flex align-items-center text-nowrap">
-                    <ItemIcon item={i} tooltip={is_compact} size={mob_icon}/>
+                    <ItemIcon item={i} tooltip={is_compact}/>
                 </div>
             </td>
             {/* 分钟毛产出 */}
@@ -814,7 +811,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                  data-tooltip={hideIntHint ? mixText : undefined}>
                                 {/* hideIntHint 时禁用子元素 tooltip，让整数建议悬浮生效 */}
                                 <ItemIcon item={normalizeFactoryName(factory_name)} tooltip={hideIntHint ? false : undefined}
-                                          size={is_mobile ? 18 : 30}/>
+                                          size={30}/>
                                 {HIDDEN_DEVICE_BUILDINGS.has(normalizeFactoryName(factory_name))
                                     ? <span className="text-muted" title={DEVICE_HIDDEN_TIPS[normalizeFactoryName(factory_name)]}>×?</span>
                                     : <RatioAdjustInput value={factory_number} trimZeros={true} ceil={true} noTooltip={hideIntHint}/>}
@@ -829,7 +826,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             {/* 整数建议+配方选取 合并列：列宽=逐行测量(建议宽+配方宽)取最大值，行内整数建议居左、配方居右(space-between) */}
             <td className="text-nowrap">
                 <div className="recipe-col-cell d-flex justify-content-between">
-                    {/* 左：整数优化建议（混合工厂等级凑偶数台，仅提示不改算）；narrow/mobile 隐藏，改设备列悬浮 */}
+                    {/* 左：整数优化建议（混合工厂等级凑偶数台，仅提示不改算）；narrow 隐藏，改设备列悬浮 */}
                     {!hideIntHint && (
                         <div className="d-inline-flex align-items-center" style={{flexShrink: 0}}>
                             {!is_mineralized && mixSuggestion && (
@@ -858,11 +855,11 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             {/* 所选增产剂 */}
             <td><ProNumSelect recipe_id={recipe_id} onChange={change_pro_num}
                               choice={scheme_data.scheme_for_recipe[recipe_id]["增产剂等级"]}
-                              icon_size={mob_btn_icon}/></td>
+                             /></td>
             {/* 所选工厂种类 */}
             <td><FactorySelect recipe_id={recipe_id} onChange={change_factory}
                                choice={scheme_data.scheme_for_recipe[recipe_id]["建筑"]}
-                               icon_size={mob_btn_icon}/></td>
+                              /></td>
         </tr>);
     }
 
@@ -878,7 +875,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             return (
             <tr key={building}>
                 <td className="d-flex align-items-center text-nowrap">
-                    <ItemIcon item={building} tooltip={false} size={mob_icon}/>
+                    <ItemIcon item={building} tooltip={false}/>
                     <div className="d-flex flex-column ms-1">
                         {isCollector ? (
                             <a className="orbital-hint-link" title={collectorTip}
@@ -1070,10 +1067,10 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         </div>
         {/* 右侧：总结面板独立滚动区域 */}
         <div className="result-summary-scroll">
-        {compact_mode !== "narrow" && compact_mode !== "mobile" &&
+        {compact_mode !== "narrow" &&
         <div className="d-flex flex-column gap-2 summary-panel-content">
 
-            {/* 第一列：原矿化列表 + 多余产物（mobile 时还包含预估电力） */}
+            {/* 第一列：原矿化列表 + 多余产物 */}
             <div className="d-flex flex-column gap-2 summary-col-1">
                 {mineralize_doms.length > 0 &&
                     <fieldset className="w-fit">
@@ -1087,37 +1084,6 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     </fieldset>
                 }
 
-                {/* 预估电力：仅 mobile 布局时显示在第一列 */}
-                {is_mobile && building_rows.length > 0 &&
-                    <fieldset className="w-fit">
-                        <legend><small>预估电力 (MW)</small></legend>
-                        <div className="d-flex flex-column gap-1">
-                            <div className="d-flex align-items-center gap-1 text-nowrap">
-                                <span className="text-muted">总计：</span>
-                                <span className="fast-tooltip" data-tooltip="总发电量=净输出需求+设备自耗">
-                                    <ValueWithDifference
-                                        currentValue={total_power_demand}
-                                        previousValue={historyValues?.[1]?.totalPowerDemand}
-                                        key="total-power-demand"
-                                    />
-                                </span>
-                            </div>
-                        </div>
-                    </fieldset>}
-
-                {/* 预估占地：仅 mobile 布局时显示 */}
-                {is_mobile && total_footprint > 0 &&
-                    <fieldset className="w-fit">
-                        <legend><small>预估占地</small></legend>
-                        <div className="d-flex flex-column">
-                            <span>{formatValue(total_footprint, fixed_num)} 格</span>
-                            {historyValues?.[1]?.totalFootprint !== undefined && Math.abs(total_footprint - historyValues[1].totalFootprint) > 1e-6 && (
-                                <span style={{fontSize: '0.85em', color: total_footprint > historyValues[1].totalFootprint ? 'red' : 'green'}}>
-                                    {total_footprint > historyValues[1].totalFootprint ? '+' : ''}{formatValue(total_footprint - historyValues[1].totalFootprint, fixed_num)} 格
-                                </span>
-                            )}
-                        </div>
-                    </fieldset>}
             </div>
 
             {/* 两列布局：左列多余产物+原矿+电力，右列建筑统计 */}
@@ -1133,7 +1099,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                     {surplusDisplayEntries.map(([item, amount]) => (
                                         <tr key={item}>
                                             <td className="d-flex align-items-center text-nowrap">
-                                                <ItemIcon item={item} tooltip={false} size={mob_icon}/>
+                                                <ItemIcon item={item} tooltip={false}/>
                                                 <div className="d-flex flex-column ms-1">
                                                     <span>{'×'}{formatValue(amount, fixed_num)}</span>
                                                     {historyValues?.[1]?.surplusByproducts?.[item] !== undefined && Math.abs(amount - historyValues[1].surplusByproducts[item]) > 1e-6 && (
@@ -1159,7 +1125,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                     {rawMaterialDisplayEntries.map(([item, amount]) => (
                                         <tr key={item}>
                                             <td className="d-flex align-items-center text-nowrap">
-                                                <ItemIcon item={item} tooltip={false} size={mob_icon}/>
+                                                <ItemIcon item={item} tooltip={false}/>
                                                 <div className="d-flex flex-column ms-1">
                                                     <span>{'×'}{formatValue(amount, fixed_num)}</span>
                                                     {historyValues?.[1]?.rawMaterials?.[item] !== undefined && Math.abs(amount - historyValues[1].rawMaterials[item]) > 1e-6 && (
@@ -1176,8 +1142,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         </fieldset>
                     )}
 
-                    {/* 预估电力：非 mobile 布局时显示 */}
-                    {!is_mobile && building_rows.length > 0 &&
+                    {building_rows.length > 0 &&
                         <fieldset className="w-fit">
                             <legend><small>预估电力 (MW)</small></legend>
                             <div className="d-flex flex-column gap-2">
@@ -1196,7 +1161,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         </fieldset>}
 
                     {/* 预估占地 */}
-                    {!is_mobile && total_footprint > 0 &&
+                    {total_footprint > 0 &&
                         <fieldset className="w-fit">
                             <legend><small>预估占地</small></legend>
                             <div className="d-flex flex-column">
@@ -1214,18 +1179,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <div className="d-flex flex-column gap-2 summary-right-col">
                     {building_rows.length > 0 &&
                         <fieldset className="w-fit">
-                            <legend>
-                                <small>建筑统计</small>
-                                <small> · </small>
-                                <a
-                                    className="ssmall"
-                                    role="button"
-                                    title="按当前计算结果生成单带蓝图（蓝图查看页）"
-                                    onClick={() => onNavigate?.('blueprint-viewer')}
-                                >
-                                    <small>生成蓝图 →</small>
-                                </a>
-                            </legend>
+                            <legend><small>建筑统计</small></legend>
                             <table>
                                 <tbody>{building_rows}</tbody>
                             </table>
@@ -1286,7 +1240,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                             {surplusDisplayEntries.map(([item, amount]) => (
                                                 <tr key={item}>
                                                     <td className="d-flex align-items-center text-nowrap">
-                                                        <ItemIcon item={item} tooltip={false} size={mob_icon}/>
+                                                        <ItemIcon item={item} tooltip={false}/>
                                                         <span className="ms-1">{item}</span>
                                                     </td>
                                                     <td className="ps-2 text-nowrap">
@@ -1320,7 +1274,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                                     <tr key={item}>
                                                         <td className="d-flex align-items-center text-nowrap">
                                                             <span className="ms-auto me-1 compact-hide-text">{item}</span>
-                                                            <ItemIcon item={item} tooltip={false} size={mob_icon}/>
+                                                            <ItemIcon item={item} tooltip={false}/>
                                                         </td>
                                                         <td className="ps-2 text-nowrap">
                                                             {'x '}

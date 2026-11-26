@@ -186,6 +186,18 @@ test('layout：TB 与 LR 方向互换 along/cross 轴', () => {
     // TB：层级沿 y 增长；LR：层级沿 x 增长
     assert.ok(tb.positions.get(2).y > tb.positions.get(1).y, 'TB 下游应在下方');
     assert.ok(lr.positions.get(2).x > lr.positions.get(1).x, 'LR 下游应在右方');
+    // 横向布局的层内间距按卡片高度（76）而不是宽度（168），整体应更扁更宽
+    assert.ok(lr.width > tb.width);
+    assert.ok(lr.height < tb.height);
+});
+
+test('layout：无邻居节点保持层内位置，不被推到层尾', () => {
+    // 1 无后继，2 有后继；初始顺序按 id 为 [1, 2]，反向重心扫描不应把 1 挤到 2 后面
+    const nodes = [{id: 1}, {id: 2}, {id: 3}];
+    const edges = [{from: 2, to: 3, kind: 'machine'}];
+    const cross = assignRunGraphCrossOrder(nodes, edges, assignRunGraphLayers(nodes, edges).layerOf);
+    assert.equal(cross.get(1), 0);
+    assert.equal(cross.get(2), 1);
 });
 
 test('layout：重心排序把共享前驱的节点排在一起（确定性平局按 id）', () => {

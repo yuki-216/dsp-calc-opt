@@ -189,7 +189,13 @@ export function buildAnalysisGraph(doc, ctx) {
                 });
             }
             const full = recipeFullRates(recipe, machineSpeed);
-            const mode = Number.isInteger(b.parameters?.[0]) ? b.parameters[0] : 0;
+            // 研究站参数是 [mode0, mode1]：mode0=1 表示生产模式（不是增产模式），
+            // mode1=forceAccMode（1=强制加速，0=默认增产）。制造设备仍是 [生产模式]。
+            const isLab = LAB_ITEM_IDS.includes(b.itemId);
+            const labAccelerate = Number(b.parameters?.[1]) === 1;
+            const mode = isLab
+                ? (labAccelerate ? PRODUCTION_MODE.SPEED : PRODUCTION_MODE.PRODUCT)
+                : (Number.isInteger(b.parameters?.[0]) ? b.parameters[0] : 0);
             graph.machines.set(b.index, {
                 index: b.index,
                 record: b,

@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ItemIcon} from './ui_components';
 import {
-    GRAPH_DIRECTIONS, GRAPH_DIRECTION_LABELS, is_horizontal_direction,
+    GRAPH_DIRECTIONS, GRAPH_DIRECTION_LABELS,
     normalize_graph_direction,
 } from './dependency-graph-orientation.js';
 import {layoutRunGraph, RUN_GRAPH_CARD} from './blueprint-run-graph-layout.js';
@@ -46,27 +46,47 @@ function fmtRate(value) {
     return value.toFixed(1);
 }
 
-function edgePath(x1, y1, x2, y2, horizontal) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    // 同层/近距连线（回路组）加一个垂直偏移的弧，避免与卡片重叠成直线
-    if (Math.abs((horizontal ? dy : dx)) < 24) {
-        const bend = horizontal ? 46 : 40;
-        const sign = dx >= 0 ? 1 : -1;
-        if (horizontal) {
-            const midX = (x1 + x2) / 2;
-            return `M ${x1} ${y1} C ${midX} ${y1} ${midX} ${y1 + bend * sign} ${x2} ${y2}`;
-        }
-        const midY = (y1 + y2) / 2;
-        return `M ${x1} ${y1} C ${x1} ${midY} ${x1 + bend * sign} ${midY} ${x2} ${y2}`;
-    }
-    if (horizontal) {
-        return `M ${x1} ${y1} C ${x1 + dx * 0.45} ${y1} ${x2 - dx * 0.45} ${y2} ${x2} ${y2}`;
-    }
-    return `M ${x1} ${y1} C ${x1} ${y1 + dy * 0.45} ${x2} ${y2 - dy * 0.45} ${x2} ${y2}`;
+const CARD_HALF_W = RUN_GRAPH_CARD.w / 2;
+const CARD_HALF_H = RUN_GRAPH_CARD.h / 2;
+
+/**
+ * 从卡片中心朝目标方向的射线与卡片边框的交点。
+ * 连线必须从卡片边缘出发：从中心画会被卡片盖住，箭头也看不到。
+ */
+function cardBoundaryPoint(cx, cy, tx, ty) {
+    const dx = tx - cx;
+    const dy = ty - cy;
+    if (dx === 0 && dy === 0) return {x: cx, y: cy};
+    const scale = Math.min(
+        dx === 0 ? Number.POSITIVE_INFINITY : CARD_HALF_W / Math.abs(dx),
+        dy === 0 ? Number.POSITIVE_INFINITY : CARD_HALF_H / Math.abs(dy),
+    );
+    return {x: cx + dx * scale, y: cy + dy * scale};
 }
 
-export default function BlueprintRunGraph({runGraph, height = 420}) {
+/** 卡片中心坐标 → 边缘到边缘的三次贝塞尔（主方向决定控制点走向） */
+function edgePath(from, to) {
+    const start = cardBoundaryPoint(from.x, from.y, to.x, to.y);
+    const end = cardBoundaryPoint(to.x, to.y, from.x, from.y);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const labelX = (start.x + end.x) / 2;
+    const labelY = (start.y + end.y) / 2;
+    if (Math.abs(dy) >= Math.abs(dx)) {
+        return {
+            d: `M ${start.x} ${start.y} C ${start.x} ${start.y + dy * 0.45}, ${end.x} ${end.y - dy * 0.45}, ${end.x} ${end.y}`,
+            labelX,
+            labelY,
+        };
+    }
+    return {
+        d: `M ${start.x} ${start.y} C ${start.x + dx * 0.45} ${start.y}, ${end.x - dx * 0.45} ${end.y}, ${end.x} ${end.y}`,
+        labelX,
+        labelY,
+    };
+}
+
+export default function BlueprintRunGraph({runGraph, height = 480}) {
     const containerRef = useRef(null);
     const [direction, set_direction] = useState(() => {
         try {
@@ -95,7 +115,6 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
         () => layoutRunGraph(nodes, edges, {direction}),
         [nodes, edges, direction],
     );
-    const horizontal = is_horizontal_direction(direction);
 
     // 容器尺寸（缩放适配用）
     useEffect(() => {
@@ -112,6 +131,21 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
         return () => window.removeEventListener('resize', update);
     }, []);
 
+    // 复位 = 1:1 并回到内容起点（与依赖图一致）；大图不再默认缩到看不清。
+    const resetView = useCallback(() => {
+        if (!containerSize.width || !layout.width) return;
+        set_view({
+            k: 1,
+            tx: layout.width <= containerSize.width
+                ? (containerSize.width - layout.width) / 2
+                : 16,
+            ty: layout.height <= containerSize.height
+                ? (containerSize.height - layout.height) / 2
+                : 16,
+        });
+    }, [containerSize, layout]);
+
+    // 全览 = 缩放到能看见整张图（大图会很小，需要时再滚轮放大）。
     const fitView = useCallback(() => {
         if (!containerSize.width || !layout.width) return;
         const k = Math.min(
@@ -126,9 +160,15 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
         });
     }, [containerSize, layout]);
 
+    // 只在布局本身变化时复位；页面滚动条出现导致的容器宽度变化不打断用户平移。
+    const layoutKeyRef = useRef(null);
     useEffect(() => {
-        fitView();
-    }, [fitView]);
+        if (!containerSize.width || !layout.width) return;
+        const key = `${direction}|${nodes.length}|${edges.length}|${Math.round(layout.width)}x${Math.round(layout.height)}`;
+        if (layoutKeyRef.current === key) return;
+        layoutKeyRef.current = key;
+        resetView();
+    }, [containerSize, layout, direction, nodes.length, edges.length, resetView]);
 
     // 滚轮缩放：原生非 passive 监听才能 preventDefault
     useEffect(() => {
@@ -217,8 +257,11 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
                         <option key={value} value={value}>{GRAPH_DIRECTION_LABELS[value]}</option>
                     ))}
                 </select>
-                <button type="button" className="btn btn-outline-secondary btn-sm py-0" onClick={fitView}>
-                    复位视角
+                <button type="button" className="btn btn-outline-secondary btn-sm py-0" onClick={fitView} title="缩放到整张图">
+                    全览
+                </button>
+                <button type="button" className="btn btn-outline-secondary btn-sm py-0" onClick={resetView} title="1:1 并回到内容起点">
+                    复位
                 </button>
                 {Object.entries(EDGE_STYLES).map(([kind, style]) => (
                     <span key={kind} className="d-inline-flex align-items-center gap-1 text-muted">
@@ -229,8 +272,8 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
                         {style.label}
                     </span>
                 ))}
-                <span className="d-inline-flex align-items-center gap-1 text-muted">
-                    卡片边框：
+                <span className="d-inline-flex align-items-center gap-1 text-muted" title="卡片边框颜色 = 峰值利用率">
+                    利用率
                     <span style={{display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#40c057'}}/>
                     &lt;70%
                     <span style={{display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#f59f00'}}/>
@@ -249,41 +292,48 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
             <div
                 ref={containerRef}
                 className="position-relative border rounded mt-1"
-                style={{height, overflow: 'hidden', background: 'var(--bs-body-tertiary-bg)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
+                style={{height, overflow: 'hidden', background: 'var(--bs-tertiary-bg)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerLeave={onPointerUp}
-                onDoubleClick={fitView}
+                onDoubleClick={resetView}
             >
-                <svg width="100%" height="100%" style={{display: 'block'}}>
-                    <defs>
-                        {Object.entries(EDGE_STYLES).map(([kind, style]) => (
-                            <marker
-                                key={kind}
-                                id={`bp-run-arrow-${kind}`}
-                                viewBox="0 0 10 10"
-                                refX="9"
-                                refY="5"
-                                markerWidth="7"
-                                markerHeight="7"
-                                orient="auto-start-reverse"
-                            >
-                                <path d="M 0 0 L 10 5 L 0 10 z" fill={style.color}/>
-                            </marker>
-                        ))}
-                    </defs>
-                    <g transform={`translate(${view.tx},${view.ty}) scale(${view.k})`}>
+                {/* 卡片和 SVG 必须在同一个变换容器里：只给 SVG 加 transform 会让连线与卡片错位。 */}
+                <div
+                    style={{
+                        position: 'absolute', top: 0, left: 0, width: 1, height: 1,
+                        transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.k})`,
+                        transformOrigin: '0 0',
+                    }}
+                >
+                    <svg width="1" height="1" style={{position: 'absolute', top: 0, left: 0, overflow: 'visible', pointerEvents: 'none'}}>
+                        <defs>
+                            {Object.entries(EDGE_STYLES).map(([kind, style]) => (
+                                <marker
+                                    key={kind}
+                                    id={`bp-run-arrow-${kind}`}
+                                    viewBox="0 0 10 10"
+                                    refX="9"
+                                    refY="5"
+                                    markerWidth="7"
+                                    markerHeight="7"
+                                    orient="auto-start-reverse"
+                                >
+                                    <path d="M 0 0 L 10 5 L 0 10 z" fill={style.color}/>
+                                </marker>
+                            ))}
+                        </defs>
                         {edges.map((edge, index) => {
                             const from = layout.positions.get(edge.from);
                             const to = layout.positions.get(edge.to);
                             if (!from || !to) return null;
                             const style = EDGE_STYLES[edge.kind] || EDGE_STYLES.machine;
-                            const d = edgePath(from.x, from.y, to.x, to.y, horizontal);
+                            const path = edgePath(from, to);
                             return (
                                 <g key={`${edge.kind}-${edge.from}-${edge.to}-${index}`} opacity={edgeOpacity(edge)}>
                                     <path
-                                        d={d}
+                                        d={path.d}
                                         fill="none"
                                         stroke={style.color}
                                         strokeWidth={2}
@@ -296,8 +346,8 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
                                     </path>
                                     {edge.count > 1 && (
                                         <text
-                                            x={(from.x + to.x) / 2}
-                                            y={(from.y + to.y) / 2 - 4}
+                                            x={path.labelX}
+                                            y={path.labelY - 4}
                                             textAnchor="middle"
                                             fontSize={11}
                                             fill={style.color}
@@ -309,55 +359,55 @@ export default function BlueprintRunGraph({runGraph, height = 420}) {
                                 </g>
                             );
                         })}
-                    </g>
-                </svg>
-                {[...nodes].map((node) => {
-                    const position = layout.positions.get(node.id);
-                    if (!position) return null;
-                    const color = utilizationColor(node.utilization, node.capacity);
-                    return (
-                        <div
-                            key={node.id}
-                            className="position-absolute border rounded px-1 py-1"
-                            style={{
-                                left: position.x,
-                                top: position.y,
-                                width: RUN_GRAPH_CARD.w,
-                                // 卡片中心对齐布局坐标
-                                transform: `translate(-50%, -50%)`,
-                                borderWidth: 2,
-                                borderColor: color,
-                                background: 'var(--bs-body-bg)',
-                                opacity: cardOpacity(node.id),
-                                fontSize: 12,
-                                lineHeight: 1.15,
-                                pointerEvents: 'auto',
-                                userSelect: 'none',
-                            }}
-                            onMouseEnter={(event) => handleCardEnter(event, node)}
-                            onMouseLeave={handleCardLeave}
-                        >
-                            <div className="d-flex align-items-center gap-1">
-                                <ItemIcon item={node.itemName} size={26} tooltip={false}/>
-                                <span className="text-truncate flex-grow-1" style={{maxWidth: RUN_GRAPH_CARD.w - 60}}>
-                                    {node.itemName}
-                                </span>
-                                <span className="text-muted" style={{fontSize: 10}}>
-                                    {HEAD_LABELS[node.headKind] || node.headKind}
-                                </span>
+                    </svg>
+                    {[...nodes].map((node) => {
+                        const position = layout.positions.get(node.id);
+                        if (!position) return null;
+                        const color = utilizationColor(node.utilization, node.capacity);
+                        return (
+                            <div
+                                key={node.id}
+                                className="position-absolute border rounded px-1 py-1"
+                                style={{
+                                    left: position.x,
+                                    top: position.y,
+                                    width: RUN_GRAPH_CARD.w,
+                                    // 卡片中心对齐布局坐标
+                                    transform: `translate(-50%, -50%)`,
+                                    borderWidth: 2,
+                                    borderColor: color,
+                                    background: 'var(--bs-body-bg)',
+                                    opacity: cardOpacity(node.id),
+                                    fontSize: 12,
+                                    lineHeight: 1.15,
+                                    pointerEvents: 'auto',
+                                    userSelect: 'none',
+                                }}
+                                onMouseEnter={(event) => handleCardEnter(event, node)}
+                                onMouseLeave={handleCardLeave}
+                            >
+                                <div className="d-flex align-items-center gap-1">
+                                    <ItemIcon item={node.itemName} size={26} tooltip={false}/>
+                                    <span className="text-truncate flex-grow-1" style={{maxWidth: RUN_GRAPH_CARD.w - 60}}>
+                                        {node.itemName}
+                                    </span>
+                                    <span className="text-muted" style={{fontSize: 10}}>
+                                        {HEAD_LABELS[node.headKind] || node.headKind}
+                                    </span>
+                                </div>
+                                <div className="d-flex justify-content-between" style={{fontSize: 11}}>
+                                    <span className="text-muted">#{node.id} · {node.cells}格</span>
+                                    <span style={{color, fontWeight: node.utilization >= 0.85 ? 700 : 400}}>
+                                        {Math.round(node.utilization * 100)}%
+                                    </span>
+                                </div>
+                                <div style={{fontSize: 11}}>
+                                    {fmtRate(node.flow)} / {fmtRate(node.capacity)}/min
+                                </div>
                             </div>
-                            <div className="d-flex justify-content-between" style={{fontSize: 11}}>
-                                <span className="text-muted">#{node.id} · {node.cells}格</span>
-                                <span style={{color, fontWeight: node.utilization >= 0.85 ? 700 : 400}}>
-                                    {Math.round(node.utilization * 100)}%
-                                </span>
-                            </div>
-                            <div style={{fontSize: 11}}>
-                                {fmtRate(node.flow)} / {fmtRate(node.capacity)}/min
-                            </div>
-                        </div>
-                    );
-                })}
+                        );
+                    })}
+                </div>
                 {tooltip && (
                     <div
                         className="position-absolute border rounded px-2 py-1"

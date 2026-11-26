@@ -11,7 +11,8 @@
 3. 多游戏数据源：除原版外支持切换 mod 数据（如创世之书 GenesisBook），数据源由顶部导航栏下拉切换。
 
 公开版是静态网站，默认不依赖 Python 后端。单个种子查询由浏览器 WASM Worker 完成，统计结果由
-`public/stats.json` 提供。本地 FastAPI 后端仍保留，用于个人调试种子查询和运行全量统计。
+`public/stats/` 按恒星数分档提供（`<star_num>.json` 单档数据 + `index.json` 概览）。本地 FastAPI
+后端仍保留，用于个人调试种子查询和运行全量统计。
 
 ## 2. 总体结构
 
@@ -36,7 +37,7 @@ src/main.jsx
 
 本地调试：SeedViewerPage → seed_viewer_binding → FastAPI /api/seed
 统计计算：FastAPI → run_stats_calc.py 子进程 → CApi.GetDataManager
-公开统计：seed_stats_api → public/stats.json
+公开统计：seed_stats_api → public/stats/<star_num>.json（概览 index.json）
 ```
 
 ## 3. 游戏数据源与 mod 机制
@@ -199,11 +200,12 @@ Worker 通过页面 `baseURI` 计算资源根路径，支持 GitHub Pages 子路
 
 ## 7. 统计系统
 
-- 前端：`src/seed_stats_api.js` 按模式读 `public/stats.json`（Welford M2 计算 CI95）或请求后端。
+- 前端：`src/seed_stats_api.js` 按模式读 `public/stats/<star_num>.json`（Welford M2 计算 CI95）或请求后端。
+  单档数据约 36–71 KB，概览用 `public/stats/index.json`（约 1 KB）；按档缓存，切换档位不重复下载。
 - 后端：`backend/main.py`（FastAPI）、`stats_api.py`、`run_stats_calc.py`、`batch_calculator.py`、
   `stats_calculator.py`（Welford）、`stats_storage.py`；`dsp_search_seed/CApi/` 内置 Python CApi。
 - 统计状态文件 `backend/data/seed_stats/` 为运行时数据，不提交；公开发布用筛选后的
-  `public/stats.json`。
+  `public/stats/`（由 `npm run split:stats` 从后端合并数据拆分生成，不重算）。
 - 收敛判据：星区汇总相对误差阈值 3%，所有参与停止判断的指标都达到才停止。
 
 ## 8. 构建和验证

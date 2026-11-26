@@ -62,7 +62,7 @@ const DEFAULT_SETTINGS = {
 };
 export const DefaultSettingsContext = createContext(DEFAULT_SETTINGS);
 
-// 基于整个视口宽度(window.innerWidth):full≥1440 | compact 1350-1439 | semi 1150-1349(设备等级列下拉) | mid 1024-1149(增产等级列下拉) | slender 900-1023(整数建议悬浮+右列收纳) | narrow 720-899 | mobile<720
+// 基于整个视口宽度(window.innerWidth):full≥1440 | compact 1350-1439 | semi 1150-1349(设备等级列下拉) | mid 1024-1149(增产等级列下拉) | slender 900-1023(整数建议悬浮+右列收纳) | narrow<820
 function get_compact_mode(width) {
     if (width >= 1440) return "full";
     if (width >= 1350) return "compact";
@@ -185,13 +185,11 @@ export function ContextProvider({children}) {
     }, [scheme_data, settings.pro_layout, game_info, set_scheme_data]);
 
     const global_state = useMemo(() => {
-        console.log("[+] new GlobalState");
         return new GlobalState(game_info, scheme_data, settings);
     }, [game_info, scheme_data, settings]);
 
     // 主引擎（CoreEngine）
     const engine = useMemo(() => {
-        console.log("[+] new CoreEngine (primary)");
         return new CoreEngine(game_info.game_data, scheme_data, settings, global_state.sprayCosts);
     }, [game_info, scheme_data, settings, global_state.sprayCosts]);
 

@@ -1,4 +1,4 @@
-import {useState, useEffect} from 'react';
+import {useState, useEffect, useCallback} from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import {Header, IconStyles, ThemeProvider} from './ui_components.jsx';
@@ -56,22 +56,27 @@ function RootApp() {
         persistSet(STORAGE_KEY_NEEDS, JSON.stringify(needs_list));
     }, [needs_list]);
 
+    // 页面切换（注：蓝图生成器已暂时屏蔽，navigate 不再接受 generate 选项）
+    const navigate = useCallback((next_page) => {
+        setPage(next_page);
+    }, []);
+
     // 使用 CSS display 切换而非条件渲染，避免切换页面时卸载/重挂组件导致 useMemo 重复计算
     // display: contents 让子组件像直接子元素一样布局，display: none 保持挂载但隐藏
     return <ThemeProvider>
         <ContextProvider>
-            <Header onNavigate={setPage} currentPage={page}/>
+            <Header onNavigate={navigate} currentPage={page}/>
             <div style={{display: page === 'calculator' ? 'contents' : 'none'}}>
-                <App needs_list={needs_list} set_needs_list={set_needs_list} newTabData={newTabData} onNavigate={setPage}/>
+                <App needs_list={needs_list} set_needs_list={set_needs_list} newTabData={newTabData} onNavigate={navigate}/>
             </div>
             <div style={{display: page === 'dependency-graph' ? 'contents' : 'none'}}>
-                <DependencyGraphPage onBack={() => setPage('calculator')} needs_list={needs_list} isActive={page === 'dependency-graph'}/>
+                <DependencyGraphPage onBack={() => navigate('calculator')} needs_list={needs_list} isActive={page === 'dependency-graph'}/>
             </div>
             <div style={{display: page === 'seed-viewer' ? 'contents' : 'none'}}>
-                <SeedViewerPage onNavigate={setPage} isActive={page === 'seed-viewer'}/>
+                <SeedViewerPage onNavigate={navigate} isActive={page === 'seed-viewer'}/>
             </div>
             <div style={{display: page === 'blueprint-viewer' ? 'contents' : 'none'}}>
-                <BlueprintViewerPage needs_list={needs_list}/>
+                <BlueprintViewerPage onBack={() => navigate('calculator')}/>
             </div>
         </ContextProvider>
     </ThemeProvider>;

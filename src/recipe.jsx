@@ -35,9 +35,9 @@ export function Recipe({recipe, compact}) {
     //时间向上取整，因为工厂也是向上取整
     const time = Math.ceil(recipe["时间"] * 100) / 100;
 
-    // 精简模式(mobile/narrow/compact)统一:第一个原料图标 + 配方时间(裸数字,无 +N、无括号/秒)
+    // 精简模式(narrow/compact)统一:第一个原料图标 + 配方时间(裸数字,无 +N、无括号/秒)
     if (compact !== "full") {
-        const icon_size = compact === "mobile" ? 20 : compact === "narrow" ? 22 : 24;
+        const icon_size = compact === "narrow" ? 22 : 24;
         if (input_entries.length === 0) {
             return <small className="text-recipe-time">{time}</small>;
         }

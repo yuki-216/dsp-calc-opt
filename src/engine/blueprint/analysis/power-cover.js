@@ -27,10 +27,38 @@ const DEFAULT_MAX_POLES = 400;
 export const cellKey = (x, y) => `${x},${y}`;
 export const nearestCell = (value) => Math.round(Number(value) || 0);
 
+/**
+ * 东西向格距解析：函数按纬向格 y 取逐行实际值，数字为标量（档内极值/旧调用）。
+ * @param {number|((y:number)=>number)} eastWestMeters
+ * @param {number} y 蓝图局部 y（纬向格）
+ * @returns {number}
+ */
+export function eastWestMetersFor(eastWestMeters, y) {
+    if (typeof eastWestMeters === 'function') {
+        const value = Number(eastWestMeters(y));
+        if (Number.isFinite(value) && value > 0) return value;
+    }
+    return Number.isFinite(eastWestMeters) && eastWestMeters > 0
+        ? eastWestMeters
+        : BLUEPRINT_GRID_METERS;
+}
+
+/** 给定纬向区间内的最小东西格距（候选枚举步长用，保证不遗漏）。 */
+function minEastWestMeters(eastWestMeters, minY, maxY) {
+    if (typeof eastWestMeters !== 'function') return eastWestMetersFor(eastWestMeters, minY);
+    let min = Infinity;
+    for (let y = Math.ceil(minY); y <= Math.floor(maxY); y += 1) {
+        min = Math.min(min, eastWestMetersFor(eastWestMeters, y));
+    }
+    if (!Number.isFinite(min)) min = eastWestMetersFor(eastWestMeters, minY);
+    return min;
+}
+
 export function powerPoint(localOffset, eastWestMeters) {
+    const y = Number(localOffset?.y) || 0;
     return {
-        x: (Number(localOffset?.x) || 0) * eastWestMeters,
-        y: (Number(localOffset?.y) || 0) * BLUEPRINT_GRID_METERS,
+        x: (Number(localOffset?.x) || 0) * eastWestMetersFor(eastWestMeters, y),
+        y: y * BLUEPRINT_GRID_METERS,
     };
 }
 
@@ -40,7 +68,7 @@ export function powerDistance(a, b) {
 }
 
 function pointOfCell(x, y, eastWestMeters) {
-    return {x: x * eastWestMeters, y: y * BLUEPRINT_GRID_METERS};
+    return {x: x * eastWestMetersFor(eastWestMeters, y), y: y * BLUEPRINT_GRID_METERS};
 }
 
 function popcount(value) {
@@ -105,13 +133,13 @@ function componentsOf(points, connectDistance) {
  * @param {Array<{key?:string,index:number,kind?:string,x:number,y:number,point?:Object}>} targets
  * @param {Set<string>} blocked
  * @param {{minX:number,minY:number,maxX:number,maxY:number}} bounds
- * @param {number} eastWestMeters
+ * @param {number|((y:number)=>number)} eastWestMeters 东西格距（标量或逐行函数）
  * @param {number} coverRadius
  * @param {number} [maxCandidates]
  */
 export function buildCandidateCoverage(targets, blocked, bounds, eastWestMeters, coverRadius, maxCandidates = DEFAULT_MAX_CANDIDATES) {
     const cells = new Set();
-    const maxStepX = Math.ceil(coverRadius / eastWestMeters) + 1;
+    const maxStepX = Math.ceil(coverRadius / minEastWestMeters(eastWestMeters, bounds.minY, bounds.maxY)) + 1;
     const maxStepY = Math.ceil(coverRadius / BLUEPRINT_GRID_METERS) + 1;
     for (const target of targets) {
         const cx = nearestCell(target.x);
@@ -381,8 +409,8 @@ function bridgeSelection(selected, existingPoles, blocked, bounds, eastWestMeter
             const py = bestPair.a.y + (bestPair.b.y - bestPair.a.y) * ratio;
             let placed = false;
             for (const [dx, dy] of offsets) {
-                const x = nearestCell(px / eastWestMeters) + dx;
                 const y = nearestCell(py / BLUEPRINT_GRID_METERS) + dy;
+                const x = nearestCell(px / eastWestMetersFor(eastWestMeters, y)) + dx;
                 if (!freeCell(x, y)) continue;
                 const candidate = makeCandidate(x, y);
                 selected.push(candidate);
@@ -405,7 +433,7 @@ function bridgeSelection(selected, existingPoles, blocked, bounds, eastWestMeter
  * @param {Array} options.targets
  * @param {Set<string>} options.blocked
  * @param {{minX,minY,maxX,maxY}} options.bounds
- * @param {number} options.eastWestMeters
+ * @param {number|((y:number)=>number)} options.eastWestMeters
  * @param {number} [options.coverRadius]
  * @param {number} [options.connectDistance]
  * @param {Array} [options.existingPoles] {x,y,point}

@@ -28,6 +28,7 @@ export function optimizeMachineSwaps(doc, report, ctx, baselineFinals, options =
     const maxGroups = Number.isInteger(options.maxGroups) && options.maxGroups > 0
         ? options.maxGroups
         : 200;
+    const dryRun = options.dryRun === true;
     const byIndex = new Map(doc.buildings.map((building) => [building.index, building]));
     const rateByIndex = new Map((report.diagnostics?.machineRates || [])
         .map((entry) => [entry.index, entry]));
@@ -94,6 +95,7 @@ export function optimizeMachineSwaps(doc, report, ctx, baselineFinals, options =
     let iterations = 0;
     let groupsTouched = 0;
     const warnings = [];
+    const partialTargets = [];
 
     for (const group of [...groups.values()].sort((a, b) => a[0].index - b[0].index)) {
         if (group.length < 2) continue;
@@ -101,8 +103,6 @@ export function optimizeMachineSwaps(doc, report, ctx, baselineFinals, options =
         const family = group[0].family;
         if (!group.every((machine) => machine.recipeId === group[0].recipeId
             && machine.family.join(',') === family.join(','))) continue;
-        const itemIds = group.map((machine) => machine.itemId);
-        if (new Set(itemIds).size === 1) continue;
 
         const runStats = [];
         for (const runId of group[0].runIds) {
@@ -144,6 +144,32 @@ export function optimizeMachineSwaps(doc, report, ctx, baselineFinals, options =
             const second = starved[1].farthest.machine;
             if (second.index !== targets[0].index) targets.push(second);
         }
+        // 真实末台/两端：即使该组等级一致（无需调换），也要把欠载端的最远机器交给
+        // 分拣器定向降级阶段；这里只记录位置，是否降级由优化器按真实流量决定。
+        const residualRateOf = (stat) => {
+            const farthestDemand = Number(stat.farthest.machine.rate.inputs?.get(stat.itemId)) || 0;
+            if (!(farthestDemand > 0)) return null;
+            const otherDemand = Math.max(0, stat.fullDemand - farthestDemand);
+            const residual = Math.max(0, Math.min(farthestDemand, stat.headFlow - otherDemand));
+            return residual / farthestDemand;
+        };
+        partialTargets.push({
+            machineIndex: primary.farthest.machine.index,
+            runId: primary.runId,
+            cellIndex: primary.farthest.cellIndex,
+            itemId: primary.itemId,
+            residualRate: residualRateOf(primary),
+        });
+        if (targets.length > 1) {
+            partialTargets.push({
+                machineIndex: targets[1].index,
+                runId: starved[1].runId,
+                cellIndex: starved[1].farthest.cellIndex,
+                itemId: starved[1].itemId,
+                residualRate: residualRateOf(starved[1]),
+            });
+        }
+        if (dryRun) continue;
 
         const levelOf = (itemId) => {
             const order = family.indexOf(itemId);
@@ -207,5 +233,6 @@ export function optimizeMachineSwaps(doc, report, ctx, baselineFinals, options =
         changes,
         iterations,
         warnings,
+        partialTargets,
     };
 }

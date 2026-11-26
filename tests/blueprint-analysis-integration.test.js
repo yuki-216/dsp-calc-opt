@@ -81,12 +81,16 @@ test('集成：M2 生成蓝图可分析——物品/喷涂/层数/最终产物�
     assert.ok(report.diagnostics.itemEvidence.length > 0);
     assert.ok(report.diagnostics.itemEvidence.every((entry) => entry.source === 'belt-marker'));
 
-    // 生成器每条带起点只写物品标记，parameters[1] 固定 0
+    // 生成器每条带起点写物品标记；外部输入带端（铁矿 source）额外写 999900 信号标识，其余 0
+    const ironOreId = rawData.items.find((item) => item.Name === '铁矿').ID;
     const markedBelts = doc.buildings.filter((building) =>
         building.itemId >= 2001 && building.itemId <= 2003 && building.parameters[0] > 0);
     assert.ok(markedBelts.length > 0, '应至少有一个带物品标记的路径起点');
-    assert.ok(markedBelts.every((building) => building.parameters[1] === 0),
-        '生成器不应再写速率/信号代号');
+    assert.ok(markedBelts.every((building) => building.parameters[1] === 0 || building.parameters[1] === 999900),
+        '标记带 parameters[1] 只能是 0 或外部输入信号，不能是速率/其它代号');
+    const signalBelts = markedBelts.filter((building) => building.parameters[1] === 999900);
+    assert.equal(signalBelts.length, 1, '只有铁矿外部输入带端带信号标识');
+    assert.equal(signalBelts[0].parameters[0], ironOreId, '信号标识应写在铁矿入口带上');
 });
 
 test('集成：混排等级双排——齿轮 9.5/min 生成 Mk.I+Mk.II 上下两排，高等级在上排远端且分析闭合', async () => {

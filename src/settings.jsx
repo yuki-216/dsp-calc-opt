@@ -243,10 +243,7 @@ export function FuelSelect() {
     const selectedFuel = useContext(FuelContext);
     const setSelectedFuel = useContext(FuelSetterContext);
     const global_state = useContext(GlobalStateContext);
-    const compact_mode = useContext(CompactModeContext);
-    const is_mobile = compact_mode === "mobile";
-    const mob_icon = is_mobile ? 22 : undefined;
-    const icon_size = mob_icon || 32;
+    const icon_size = 32;
 
     // 从游戏数据获取燃料列表（包含动态获取的增产剂名称）
     const fuelData = getFuelData(global_state.game_data);
@@ -283,7 +280,6 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
     const global_state = useContext(GlobalStateContext);
     const set_scheme_data = useContext(SchemeDataSetterContext);
     const set_settings = useContext(SettingsSetterContext);
-    const compact_mode = useContext(CompactModeContext);
     let game_data = global_state.game_data;
     let scheme_data = global_state.scheme_data;
 
@@ -425,9 +421,6 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
         }, 50);
     }, [game_data, scheme_data, global_state.settings, needs_list, set_scheme_data, optimStrategy, noProliferatorPercent]);
 
-    const is_mobile = compact_mode === "mobile";
-    const mob_icon = is_mobile ? 22 : undefined;
-
     // 优化增产等级：单选
     const settings = useContext(SettingsContext);
     const configured_levels = settings.proliferate_allowed_levels;
@@ -484,7 +477,7 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                                 onClick={() => select_level(level)}
                                 title={`${pro_data.增产剂} ${is_selected ? '(当前优化等级)' : '(设为优化等级)'}`}
                     >
-                        <ItemIcon item={pro_data.增产剂} size={mob_icon || 32}/>
+                        <ItemIcon item={pro_data.增产剂} size={32}/>
                     </div>;
                 })}
             </div>
@@ -511,7 +504,7 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                 </a>
             )}
             {optimStrategy === 'min_power' && (
-                <small className="text-muted ms-1 mobile-hide" style={{whiteSpace: 'nowrap'}}>💡 最小净热值更精确</small>
+                <small className="text-muted ms-1" style={{whiteSpace: 'nowrap'}}>💡 最小净热值更精确</small>
             )}
             {showStatsApplied && optimStrategy === 'min_rare_weight' && (
                 <small className="text-muted ms-1" style={{whiteSpace: 'nowrap'}}>💡已自动应用统计均值</small>
@@ -568,9 +561,6 @@ export function BatchPresetControls() {
         pro_mode = scheme_data.scheme_for_recipe[0]["增产模式"];
     }
 
-    const is_mobile = compact_mode === "mobile";
-    const mob_icon = is_mobile ? 22 : undefined;
-
     // 原版配方预设：普通=第一配方；高效=指定物品的第二配方/直接采集配方
     // 默认显示「高效」；方案恰好匹配某个预设时自动同步按钮状态
     const [recipe_preset, set_recipe_preset] = useState('efficient');
@@ -617,7 +607,7 @@ export function BatchPresetControls() {
         let used_num = game_data.recipe_data.filter(data => data["设施"] == factory).length;
         //只有可选工厂类型大于等于2，并且这种工厂类型至少被3个配方使用时，才允许批量预设
         if (list.length >= 2 && used_num >= 3) {
-            factory_doms.push(<FactorySelect key={factory} factory={factory} list={list} icon_size={mob_icon}/>);
+            factory_doms.push(<FactorySelect key={factory} factory={factory} list={list}/>);
         }
     });
 
@@ -747,7 +737,7 @@ export function BatchPresetControls() {
                 <div className="d-flex" style={{gap: '2px'}}>
                     <HorizontalMultiButtonSelect choice={display_pro_num} options={proliferate_options}
                                                  onChange={change_pro_num} no_gap={true} className={"raw-text-selection"}
-                                                 icon_size={mob_icon} rounded={true}/>
+                                                 rounded={true}/>
                 </div>
             )}
             {factory_doms}

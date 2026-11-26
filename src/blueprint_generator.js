@@ -6,11 +6,10 @@
  * - Worker 懒创建：只在首次生成时启动，避免拖慢页面首屏。
  */
 
-const WORKER_URL = new URL('../workers/blueprintWorker.js', import.meta.url);
-
 /** 请求指纹：payload 变化 → 旧结果作废 */
 export function blueprintPlanFingerprint(payload) {
-    const keys = ['gameSource', 'needs', 'schemeData', 'settings', 'tier', 'beltLv', 'inserterLv', 'name'];
+    const keys = ['gameSource', 'needs', 'schemeData', 'settings', 'tier',
+        'beltLevels', 'inserterLevels', 'safety', 'beltLv', 'inserterLv', 'name'];
     const seed = keys.map(k => JSON.stringify(payload[k] ?? null)).join('|');
     let hash = 5381;
     for (let i = 0; i < seed.length; i += 1) {
@@ -28,7 +27,10 @@ export class BlueprintGeneratorClient {
 
     _ensure() {
         if (this.worker) return;
-        this.worker = new Worker(WORKER_URL, {type: 'module'});
+        // new URL(...) 必须直接内嵌在 new Worker(...) 里：赋给变量后 Vite 不会按
+        // Worker 打包，而会把源文件当静态资源内联成 data: URL（内含未解析 import，
+        // 在 Toy 等沙箱/严格 CSP 环境构造即失败）。
+        this.worker = new Worker(new URL('../workers/blueprintWorker.js', import.meta.url), {type: 'module'});
         this.worker.onmessage = (event) => {
             const {type, id} = event.data || {};
             const entry = this.pending.get(id);

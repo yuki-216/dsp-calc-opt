@@ -162,4 +162,10 @@ test('平面模式（flatUp）：常量 +Z 天顶，朝向/相位与球面同构
     const aShape = netTurn.shapes.get(2);
     assert.deepEqual(oShape.endSide, aShape.startSide, '转弯截面共享');
     assert.deepEqual(oShape.endUp, aShape.startUp, '转弯纵向截面共享');
+    // 转弯末端：最后格 yaw 仍指向东，但端帽必须沿来向（北）延伸，不能伸出一截垂直尾巴
+    const endShape = netTurn.shapes.get(3);
+    assert.ok(Math.abs(endShape.direction.x) < 1e-9 && Math.abs(endShape.direction.y - 1) < 1e-9,
+        `转弯末端端帽应沿来向：${JSON.stringify(endShape.direction)}`);
+    assert.ok(Math.abs(endShape.end.x - S) < 1e-9 && Math.abs(endShape.end.y - (S + 0.5)) < 1e-9,
+        `端帽终点应在来向半格处：${JSON.stringify(endShape.end)}`);
 });

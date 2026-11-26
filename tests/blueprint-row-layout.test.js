@@ -40,6 +40,29 @@ test('单行:source 入 + leftover 出 + 电网,实体占格互斥,坐标非负'
     assert.ok(!flow.edges.some(e => e.item === '电力' && e.from.kind !== 'grid'));
 });
 
+test('外部输入带端的物品标记写 999900 信号标识', () => {
+    const rows = [
+        row(0, {outputs: {铁块: 60}, inputs: {铁矿: 60, 电力: 20}, count: 2, kind: 1, machineItemId: 2302, mainItem: '铁块'}),
+        row(1, {inputs: {铁块: 60, 电力: 10}, outputs: {齿轮: 30}, count: 2}),
+    ];
+    const flow = buildFlowGraph(rows);
+    const r = layoutRows(rows, flow, {
+        ...OPTS,
+        itemIdByName: new Map([['铁矿', 1001], ['铁块', 1101], ['齿轮', 1201]]),
+    });
+    assert.equal(r.ok, true, r.message);
+    const marked = r.buildings.filter((b) => b.type === 'belt'
+        && Array.isArray(b.parameters) && b.parameters.length > 0);
+    // 铁矿 source 带端 → [1001, 999900]；铁块 link 道与齿轮 leftover 道起点 → [id, 0]
+    const signals = marked.filter((b) => b.parameters[1] === 999900);
+    assert.equal(signals.length, 1, JSON.stringify(marked.map((b) => b.parameters)));
+    assert.equal(signals[0].parameters[0], 1001);
+    assert.equal(signals[0].stub?.side, 'in', '信号标识只写在外部输入带端');
+    for (const b of marked.filter((x) => x !== signals[0])) {
+        assert.equal(b.parameters[1], 0, '其余标记带信号槽位为 0');
+    }
+});
+
 test('双行链:连接边单链铺设,无降级', () => {
     const rows = [
         row(0, {outputs: {铁块: 60}, inputs: {铁矿: 60, 电力: 20}, kind: 1, machineItemId: 2302, mainItem: '铁块'}),
@@ -55,11 +78,27 @@ test('双行链:连接边单链铺设,无降级', () => {
         r.stats.stubs.map(s => `${s.item}:${s.kind}`).sort(),
         ['铁矿:in', '齿轮:out'], // UTF-16 序
     );
-    // 连接链:输出道→走廊→输入道为一条路径(pathId 相同;stub 路径按任意格带 stub 识别)
+    // 连接链拆成三段（输出道本体 / 中间段 / 输入道本体），但逐格 outputObjIdx 必须连成一条链
     const belts = r.buildings.filter(b => b.type === 'belt');
     const stubPathIds = new Set(belts.filter(b => b.stub).map(b => b.pathId));
     const linkPathIds = new Set(belts.filter(b => !stubPathIds.has(b.pathId)).map(b => b.pathId));
-    assert.equal(linkPathIds.size, 1, `连接边应为单条路径,实际 ${linkPathIds.size} 条`);
+    assert.equal(linkPathIds.size, 3, `连接边应为 3 段（道本体/中间段/道本体），实际 ${linkPathIds.size} 段`);
+    const byIndex = new Map(r.buildings.map((b, i) => [i, b]));
+    // 链首 = 非 stub 带中没有任何上游带指向它的那一格（道本体的第一格）
+    const targets = new Set(belts.filter(b => b.outputObjIdx >= 0).map(b => b.outputObjIdx));
+    const chainStart = belts.find(b => !stubPathIds.has(b.pathId)
+        && !targets.has(r.buildings.indexOf(b)));
+    assert.ok(chainStart, '连接链应有起点');
+    let cursor = chainStart;
+    let visited = 0;
+    const seen = new Set();
+    while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        visited += 1;
+        cursor = cursor.outputObjIdx >= 0 ? byIndex.get(cursor.outputObjIdx) : null;
+    }
+    assert.equal(visited, belts.filter(b => !stubPathIds.has(b.pathId)).length,
+        '三段带链应逐格连通（outputObjIdx 贯穿道本体→中间段→道本体）');
     // 链上拐角:存在竖直带(yaw 0/180)与水平带(yaw 90/270)混合
     const yaws = new Set(belts.filter(b => linkPathIds.has(b.pathId)).map(b => b.yaw));
     assert.ok(yaws.size >= 2, '折线应含拐弯');
@@ -75,6 +114,52 @@ test('带级自动升级:720/min → Mk.II(2002);1800/min → Mk.III(2003)', () 
         const leftoverBelt = r.buildings.find(b => b.type === 'belt' && b.stub?.side === 'out');
         assert.equal(leftoverBelt.itemId, expectItem, `${rate}/min 应为 ${expectItem}`);
     }
+});
+
+test('满速选抓:末台残余不参与生成阶段选级', () => {
+    // 2 台安装、实际 1.5 台；总输出 135/min → 满速单机 90/min。
+    // 90/0.85=105.9 > L2(90)，所以前排与末台都应选 L3；旧“实际占流”口径会把末台 45/min 选成 L2。
+    const base = row(0, {outputs: {齿轮: 135}, inputs: {铁块: 135}, count: 2});
+    const rows = [{...base, actualUnits: 1.5, installedCapacity: 2}];
+    const flow = buildFlowGraph(rows);
+    const r = layoutRows(rows, flow, {...OPTS, inserterLevels: [1, 2, 3], safety: 0.85});
+    assert.equal(r.ok, true, r.message);
+    const inserters = r.buildings.filter(b => b.type === 'inserter');
+    assert.ok(inserters.length >= 4);
+    const levels = new Set(inserters.map(b => b.itemId));
+    assert.equal(levels.size, 1, '前排与末台应使用同一满速等级');
+    assert.ok([...levels][0] >= 2012, '满速 90/min 至少应为 L2');
+});
+
+test('允许带级:只在给定集合内选最低够用等级', () => {
+    const rows = [row(0, {outputs: {齿轮: 720}, inputs: {铁块: 720}, count: 1})];
+    const flow = buildFlowGraph(rows);
+    const mk2 = layoutRows(rows, flow, {...OPTS, beltLevels: [2, 3], inserterLv: 4});
+    assert.equal(mk2.ok, true, mk2.message);
+    const out = mk2.buildings.find(b => b.type === 'belt' && b.stub?.side === 'out');
+    assert.equal(out.itemId, BELT_ITEM_ID[2], '只允许 Mk.II/Mk.III 时应选 Mk.II');
+
+    const mk1Only = layoutRows(rows, flow, {...OPTS, beltLevels: [1], inserterLv: 4});
+    assert.equal(mk1Only.ok, false);
+    assert.equal(mk1Only.code, 'GEN_E_BELT_OVERFLOW');
+
+    const empty = layoutRows(rows, flow, {...OPTS, beltLevels: []});
+    assert.equal(empty.ok, false);
+    assert.equal(empty.code, 'GEN_E_BELT_LV');
+});
+
+test('允许分拣器:只在给定集合内选级，空集合报错', () => {
+    const rows = [row(0, {outputs: {齿轮: 60}, inputs: {铁块: 60, 电力: 30}})];
+    const flow = buildFlowGraph(rows);
+    const r = layoutRows(rows, flow, {...OPTS, beltLevels: [1, 2, 3], inserterLevels: [3]});
+    assert.equal(r.ok, true, r.message);
+    const inserters = r.buildings.filter(b => b.type === 'inserter');
+    assert.ok(inserters.length > 0);
+    assert.ok(inserters.every(b => b.itemId === 2013), '只允许 Mk.III 时所有分拣器应为 2013');
+
+    const empty = layoutRows(rows, flow, {...OPTS, inserterLevels: []});
+    assert.equal(empty.ok, false);
+    assert.equal(empty.code, 'GEN_E_INSERTER_LV');
 });
 
 test('超单带流量:>1800/min 报 GEN_E_BELT_OVERFLOW', () => {
@@ -111,10 +196,10 @@ test('单臂生成:超出所选等级自动升到集装，不再生成多臂', (
     assert.equal(r6.buildings.filter(b => b.type === 'inserter').length, 2);
 });
 
-test('交叉连接降级:出口列与轨道深度冲突的边拆为双 stub,其余照常连接', () => {
+test('共享物品多消费者：一条共享输出道 + 带↔带转送分支，不降级', () => {
     // 三边场景:r0 产 A(供 r2 与 r3),r1 产 B(供 r2)。
-    // Tarjan 栈序使 r3(A 的消费者)堆叠在 r2 之下 → r3 的边占浅轨道、出口列最大,
-    // r2 的两条边轨道更深而出口列更小 → 全部违约降级,仅 r3 的边保持连接。
+    // A 的两条边合并成一条共享输出道：r2 直连，r3 从道尾延长段经带↔带分拣器转送，
+    // 不再因为“共享物品静态带流饿死后到消费者”而退回旧走廊/降级。
     const rows = [
         row(0, {outputs: {A: 20}, count: 1, mainItem: 'A'}),
         row(1, {outputs: {B: 10}, count: 1, mainItem: 'B'}),
@@ -124,14 +209,32 @@ test('交叉连接降级:出口列与轨道深度冲突的边拆为双 stub,其�
     const flow = buildFlowGraph(rows);
     const r = layoutRows(rows, flow, OPTS);
     assert.equal(r.ok, true, r.message);
-    assert.equal(r.stats.links, 1, '只剩一条可无交叉连接的边');
-    assert.equal(r.stats.degraded, 2);
-    const stubItems = r.stats.stubs.map(s => `${s.item}:${s.kind}`).sort();
-    assert.deepEqual(stubItems, ['A:in', 'A:out', 'B:in', 'B:out']); // 两条降级边 → 各 in+out
-    // 降级边的 stub 带头带参数
-    const stubBelts = r.buildings.filter(b => b.type === 'belt' && b.stub && b.stub.item === 'A');
-    assert.equal(stubBelts.length, 2);
-    assert.ok(stubBelts.every(b => b.stub.rate === 10));
+    assert.equal(r.stats.links, 3, JSON.stringify(r.stats));
+    assert.equal(r.stats.degraded, 0, JSON.stringify(r.stats));
+    assert.ok(r.stats.router?.astar >= 3, JSON.stringify(r.stats.router));
+
+    const byIndex = new Map(r.buildings.map((b, i) => [i, b]));
+    const isBelt = (idx) => idx >= 0 && byIndex.get(idx)?.type === 'belt';
+    // 恰好 1 个带↔带转送分拣器（A 的第 2 个消费者）
+    const transfers = r.buildings.filter(b => b.type === 'inserter'
+        && isBelt(b.inputObjIdx) && isBelt(b.outputObjIdx));
+    assert.equal(transfers.length, 1, 'A 的共享输出道应有 1 个带↔带转送分拣器');
+
+    // 转送落料带沿 outputObjIdx 能走到某个“被机器输入分拣器取料”的带（消费者输入道）
+    const machineFedBelts = new Set(r.buildings
+        .filter(b => b.type === 'inserter'
+            && b.inputObjIdx >= 0 && byIndex.get(b.inputObjIdx)?.type === 'belt'
+            && b.outputObjIdx >= 0 && byIndex.get(b.outputObjIdx)?.type === 'machine')
+        .map(b => b.inputObjIdx));
+    let cursor = transfers[0].outputObjIdx >= 0 ? byIndex.get(transfers[0].outputObjIdx) : null;
+    let reachedConsumer = false;
+    const seen = new Set();
+    while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        if (machineFedBelts.has(r.buildings.indexOf(cursor))) reachedConsumer = true;
+        cursor = cursor.outputObjIdx >= 0 ? byIndex.get(cursor.outputObjIdx) : null;
+    }
+    assert.ok(reachedConsumer, '转送分支应连到消费者输入道（被机器输入分拣器取料）');
 });
 
 test('单臂选型:优先所选上限，不足自动升到集装', () => {
@@ -147,6 +250,14 @@ test('单臂选型:优先所选上限，不足自动升到集装', () => {
     assert.equal(escalated.escalated, true);
     assert.equal(escalated.overCapacity, false);
     assert.equal(planSingleInserterArm(0, 1, 4).level, 0);
+
+    // 允许集合：只在其内选；都不够时仍按“单臂不足”例外升集装
+    assert.equal(planSingleInserterArm(200, 1, [1, 3]).level, 3);
+    assert.equal(planSingleInserterArm(200, 1, [1, 3]).escalated, false);
+    const allowedLow = planSingleInserterArm(200, 1, [1, 2]);
+    assert.equal(allowedLow.level, 4);
+    assert.equal(allowedLow.escalated, true);
+    assert.equal(allowedLow.preferredMax, 2);
 });
 
 test('混排调换:单侧供应不足→最高等级到远端；双侧相等→两端各一台；双侧不等→只动低供应侧', () => {

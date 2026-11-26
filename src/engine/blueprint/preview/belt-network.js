@@ -171,10 +171,35 @@ export function computeBeltNetwork(nodes, {flatUp = false} = {}) {
     const frames = new Map();
     const sections = new Map();
 
+    /**
+     * 末端（无下游）的来向：优先用上一格 → 本格的向量，而不是本格 yaw。
+     * 转弯末端的 yaw 可能指向下一格（不存在），直接当端帽方向会伸出一小截垂直“尾巴”。
+     */
+    const incomingDirectionOf = (node) => {
+        const heading = beltHeading(node.lat, node.lon, node.yaw);
+        let best = null;
+        let bestScore = -Infinity;
+        for (const candidate of inputs.get(node.index) ?? []) {
+            if (outputOf(candidate) !== node) continue;
+            const delta = sub(node.position, candidate.position);
+            const l = lengthOf(delta);
+            if (l <= EPSILON) continue;
+            const direction = scaled(delta, 1 / l);
+            const score = dot(direction, heading);
+            if (score > bestScore) {
+                best = direction;
+                bestScore = score;
+            }
+        }
+        return best;
+    };
+
     const directionOf = (node) => {
         const next = outputOf(node);
         const heading = beltHeading(node.lat, node.lon, node.yaw);
-        const direction = next ? sub(next.position, node.position) : heading;
+        const direction = next
+            ? sub(next.position, node.position)
+            : (incomingDirectionOf(node) || heading);
         const l = lengthOf(direction);
         return l * l > EPSILON * EPSILON ? scaled(direction, 1 / l) : heading;
     };

@@ -373,7 +373,10 @@ export const AutoSizedInput = ({value, onChange, className, delayed}) => {
                     }}
                     onChange={e => set_disp_value(e.target.value)}
                     onKeyDown={e => {
-                        if (e.key == "Enter") commit(e.target.value);
+                        // 输入法组合中的 Enter 是「确认候选词」而非提交：中文输入下直接
+                        // commit 会把半截数字送出去。isComposing 为主，keyCode 229 兜底旧浏览器。
+                        if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        commit(e.target.value);
                     }}
                 />
                 : <input type="text" value={value} onChange={onChange}/>

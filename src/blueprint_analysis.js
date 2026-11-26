@@ -5,8 +5,6 @@
  * Worker 懒创建；分析/优化都在 Worker 内完成，主线程只做状态与渲染。
  */
 
-const WORKER_URL = new URL('../workers/blueprintAnalysisWorker.js', import.meta.url);
-
 export class BlueprintAnalysisClient {
     constructor() {
         this.worker = null;
@@ -16,7 +14,8 @@ export class BlueprintAnalysisClient {
 
     _ensure() {
         if (this.worker) return;
-        this.worker = new Worker(WORKER_URL, {type: 'module'});
+        // new URL(...) 必须直接内嵌在 new Worker(...) 里（原因见 blueprint_generator.js）
+        this.worker = new Worker(new URL('../workers/blueprintAnalysisWorker.js', import.meta.url), {type: 'module'});
         this.worker.onmessage = (event) => {
             const {type, id} = event.data || {};
             const entry = this.pending.get(id);

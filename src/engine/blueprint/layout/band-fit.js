@@ -86,11 +86,45 @@ export function latitudeDegreesOfRow(latGrid) {
 
 /**
  * 指定纬行的东西向物理格距（米）：`R·cos(lat)·2π/(seg·5)`。
- * “按推荐基准生成”模块用块中心行（而非整档最靠赤道行）计算碰撞/电力口径。
+ * 南北向始终是 2π/5；东西向随纬度收缩。
  * @param {{seg:number}} band
  * @param {number} row 纬行号（可正可负）
  * @returns {number}
  */
 export function eastWestMetersAtRow(band, row) {
     return 200 * Math.cos(row * LATITUDE_STEP) * (2 * Math.PI / (band.seg * 5));
+}
+
+/**
+ * 档位内东西向格距的两端极值：
+ *  - wideRow：最靠赤道的纬行（跨赤道带取 0），东西格距最大；
+ *  - narrowRow：最靠极的纬行，东西格距最小。
+ *
+ * 未勾选“按推荐纬度生成”时，蓝图可在整个档位任意放置（含上下旋转）：
+ *  - 碰撞必须按最窄格距判定（否则高纬实际更近，会漏判）；
+ *  - 电力覆盖必须按最宽格距判定（否则赤道侧实际更远，会少放塔）。
+ * @param {{seg:number, low:number, high:number}} band
+ * @returns {{wideRow:number, narrowRow:number, wide:number, narrow:number}}
+ */
+export function tierEastWestSpacing(band) {
+    const wideRow = band.low <= 0 && band.high >= 0
+        ? 0
+        : (band.low > 0 ? band.low : band.high);
+    const narrowRow = Math.abs(band.low) >= Math.abs(band.high) ? band.low : band.high;
+    return {
+        wideRow,
+        narrowRow,
+        wide: eastWestMetersAtRow(band, wideRow),
+        narrow: eastWestMetersAtRow(band, narrowRow),
+    };
+}
+
+/**
+ * “按推荐纬度生成”的逐行格距函数：蓝图局部 y → 绝对纬行 anchorRow+y 的实际格距。
+ * @param {{seg:number}} band
+ * @param {number} anchorRow 块南缘绝对纬行
+ * @returns {(localY:number) => number}
+ */
+export function anchorEastWestAt(band, anchorRow) {
+    return (localY) => eastWestMetersAtRow(band, anchorRow + (Number(localY) || 0));
 }

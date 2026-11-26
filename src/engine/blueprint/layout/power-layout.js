@@ -12,7 +12,7 @@ import {
     BLUEPRINT_GRID_METERS,
 } from '../analysis/coordinates.js';
 import {
-    selectPowerPoles, powerPoint, powerDistance,
+    selectPowerPoles, powerPoint, powerDistance, eastWestMetersFor,
 } from '../analysis/power-cover.js';
 import {getDefaultColliderCatalog} from '../analysis/collision/catalog.js';
 import {colliderToLocalBox} from '../analysis/collision/frame.js';
@@ -29,9 +29,10 @@ export function conservativeEastWestMeters(band) {
     return 200 * Math.cos(wideRow * LATITUDE_STEP) * (2 * Math.PI / (band.seg * 5));
 }
 
-function buildBlockedCells(placed) {
+function buildBlockedCells(placed, eastWestMeters) {
     const blocked = new Set();
     const catalog = getDefaultColliderCatalog();
+    const ewAt = (y) => eastWestMetersFor(eastWestMeters, y);
     const mark = (x, y, margin = MARGIN) => {
         for (let dx = -margin; dx <= margin; dx += 1) {
             for (let dy = -margin; dy <= margin; dy += 1) {
@@ -85,9 +86,12 @@ function buildBlockedCells(placed) {
             const halfY = Math.abs(box.axes[0][1]) * box.half[0]
                 + Math.abs(box.axes[1][1]) * box.half[1]
                 + Math.abs(box.axes[2][1]) * box.half[2];
-            const cx = box.center[0] / BLUEPRINT_GRID_METERS;
+            const ew = ewAt(building.y);
+            // box 用默认赤道格距构造：先把横向中心还原成建筑原点 + 碰撞盒偏移（米），
+            // 再按该行实际东西格距换算成网格，避免高纬碰撞盒在网格里被低估。
+            const cx = building.x + (box.center[0] - building.x * BLUEPRINT_GRID_METERS) / ew;
             const cy = box.center[1] / BLUEPRINT_GRID_METERS;
-            const rx = halfX / BLUEPRINT_GRID_METERS;
+            const rx = halfX / ew;
             const ry = halfY / BLUEPRINT_GRID_METERS;
             for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x += 1) {
                 for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y += 1) {
@@ -137,17 +141,20 @@ function selectionCoversAll(selection, targets) {
  * 在 placed 上追加最小数量 2201；可能扩张/平移整个块。
  * 扩张/平移后不重新纬带贴合（电杆碰撞体积小，对块尺寸影响可忽略），
  * 调用方沿用电力阶段前的贴合结果。
- * @param {{band: object, eastWestMeters?: number}} args
- *   eastWestMeters：显式东西格距覆盖（anchorBasis 模块按推荐基准纬度传入）；
- *   缺省按整个档位最保守（最靠赤道纬行）计算。
+ * @param {{band: object, eastWestMeters?: number|((y:number)=>number)}} args
+ *   eastWestMeters：显式东西格距覆盖；数字=档内极值/旧调用，函数=逐行实际格距
+ *   （anchorBasis 模块按推荐纬度传入）。缺省按整个档位最宽（最靠赤道纬行）计算，
+ *   保证任意粘贴纬度都能覆盖。
  * @returns {{ok:true, placed, stats}|{ok:false, code, message}}
  */
 export function placeGeneratedPower(placed, {band, eastWestMeters, maxExpand = 8} = {}) {
-    const spacing = Number.isFinite(eastWestMeters) && eastWestMeters > 0
+    const spacing = typeof eastWestMeters === 'function'
         ? eastWestMeters
-        : conservativeEastWestMeters(band);
+        : (Number.isFinite(eastWestMeters) && eastWestMeters > 0
+            ? eastWestMeters
+            : conservativeEastWestMeters(band));
     const targets = collectConsumers(placed, spacing);
-    const blocked = buildBlockedCells(placed);
+    const blocked = buildBlockedCells(placed, spacing);
     let selection = null;
     let lastTrial = null;
     let expansion = 0;

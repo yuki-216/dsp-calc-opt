@@ -4,8 +4,10 @@
  * 口径：
  *  - 发电强制不含：调用方必须用 selected_fuel='无' 重算后的结果（电力行不存在，
  *    电力缺口由 flow-graph 转为电网外部源）；
- *  - 排除不入图：挖矿机/原油萃取站/分馏塔/轨道采集器/抽水站/射线接收站/研究站——
+ *  - 排除不入图：挖矿机/原油萃取站/分馏塔/轨道采集器/抽水站/射线接收站——
  *    量化照常，生成时剔除并告警；其产物缺口/过剩由 flow-graph 转为带端 stub；
+ *  - 研究站入图：矩阵研究站/自演化研究站可垂直堆叠，按 settings.stack_research_lab
+ *    把 ceil(设备数量) 层分组成栈（栈数 = 机器行台数，每栈容量 = 层数）；
  *  - 整数化对齐 factory-integer-optimizer：mix 有值时把不同等级设备放进同一条机器行
  *    （同一条带上的混合产线），无值直接 ceil；
  *  - 行的实际执行量按“基础等级设备当量”计量：整数化多装的产能只让最远端设备欠载，
@@ -13,7 +15,10 @@
  */
 
 import {optimizeFactoryMix, isOptimizableFactoryGroup} from '../../../factory-integer-optimizer.js';
-import {machineKindOf, buildRawRecipeIndex, MACHINE_SIZE, rowSpacing} from './geometry.js';
+import {
+    machineKindOf, buildRawRecipeIndex, MACHINE_SIZE, rowSpacing,
+    MACHINE_KIND, inserterCapacityPerMinute,
+} from './geometry.js';
 
 // 不入图的建筑（工厂名精确/包含匹配）；记录原因供 UI 明示
 const EXCLUDED_EXACT = {
@@ -26,7 +31,6 @@ const EXCLUDED_INCLUDES = [
     ['挖矿机', '采矿设施不入图，产物按外部供给接入'],
     ['采矿机', '采矿设施不入图，产物按外部供给接入'],
     ['分馏塔', '分馏塔不入图（v1），产物按外部供给接入'],
-    ['研究站', '研究站不入图（v1），请手动处理'],
 ];
 
 function classifyExclusion(factoryName) {
@@ -88,7 +92,8 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             continue;
         }
 
-        // 整数化：mix 保留为同一条带上的混合设备；null → 单等级 ceil
+        // 整数化：mix 保留为同一条带上的混合设备；null → 单等级 ceil。
+        // 研究站不参与混排：每栈是一个“机器行单位”，capacity = 层数。
         const levels = gameData.factory_data?.[String(facilityIdx)] || [];
         const direction = settings?.factory_optimize_mode;
         const mixResult = isOptimizableFactoryGroup(levels)
@@ -99,9 +104,66 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
         const baseMultiplier = levels[baseIndex]?.['倍率'] || 1;
         const capacityOf = (levelIndex) =>
             (levels[levelIndex]?.['倍率'] || 1) / baseMultiplier;
+        // 单次执行设备数缺省时退回引擎的执行次数/设备数量口径（测试桩常用）。
+        const singleExec = Number(detail.单次执行设备数);
+        const execPerUnit = singleExec > 0
+            ? 1 / singleExec
+            : (totalExact > 0 ? execCount / totalExact : 0);
+        const timeScale = settings?.is_time_unit_minute ? 1 : 60;
+
+        const isLab = kind === MACHINE_KIND.LAB;
+        const stackSetting = Math.max(1, Math.min(15, Number(settings?.stack_research_lab) || 15));
+        const labInputs = Object.keys(graphNode.inputs || {})
+            .filter((item) => item !== '电力' && graphNode.inputs[item] > 0);
+        const labOutputs = Object.keys(graphNode.outputs || {})
+            .filter((item) => graphNode.outputs[item] > 0);
+        // 3~6 输入的配方（宇宙矩阵/mod）需要专用单排配对布局；<=2 输入走普通机器行。
+        const labSpecial = isLab && (labInputs.length > 2 || labOutputs.length !== 1);
+        const labMode = isLab && [1, 3].includes(Number(graphNode.proliferatorInfo?.mode)) ? 1 : 0;
+
+        let stackLayers = 1;
+        let totalLayers = 1;
+        if (isLab) {
+            totalLayers = Math.max(1, Math.ceil(totalExact));
+            const perLayerRates = [];
+            for (const [item, qty] of Object.entries(graphNode.inputs || {})) {
+                if (item === '电力' || !(qty > 0)) continue;
+                perLayerRates.push(qty * execPerUnit * timeScale);
+            }
+            for (const qty of Object.values(graphNode.outputs || {})) {
+                if (qty > 0) perLayerRates.push(qty * execPerUnit * timeScale);
+            }
+            // 底部分拣器只有单臂：白抓跨度 3 的额定 360/min 是栈层数的硬上限。
+            const armCapacity = inserterCapacityPerMinute(4, 3);
+            let byArm = Number.POSITIVE_INFINITY;
+            for (const rate of perLayerRates) {
+                if (rate > 0) byArm = Math.min(byArm, Math.floor(armCapacity / rate + 1e-9));
+            }
+            if (!Number.isFinite(byArm)) byArm = stackSetting;
+            stackLayers = Math.max(1, Math.min(stackSetting, totalLayers, Math.max(1, byArm)));
+            if (stackLayers < stackSetting && totalLayers > stackLayers) {
+                warnings.push(`${itemKey}:研究站栈层数受底部分拣器运力限制，按 ${stackLayers} 层/栈（设置上限 ${stackSetting}）`);
+            }
+            if (perLayerRates.some((rate) => rate > armCapacity + 1e-9)) {
+                warnings.push(`${itemKey}:研究站单层单口流量超过单臂集装运力 ${armCapacity}/min，将按单臂生成并提示`);
+            }
+        }
 
         const specs = [];
-        if (mixResult && mixResult.mix.length > 0) {
+        if (isLab) {
+            let remaining = totalLayers;
+            while (remaining > 0) {
+                const layers = Math.min(stackLayers, remaining);
+                specs.push({
+                    levelIndex: baseIndex,
+                    capacity: layers,
+                    itemId: levelItemIds[baseIndex],
+                    layers,
+                    labStack: true,
+                });
+                remaining -= layers;
+            }
+        } else if (mixResult && mixResult.mix.length > 0) {
             for (const {levelIndex, count} of mixResult.mix) {
                 for (let i = 0; i < count; i += 1) {
                     specs.push({
@@ -122,7 +184,10 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
             }
         }
         // 默认低等级在近端（西/来源侧）、高等级在远端；布局阶段可按入口方向再次调换。
-        specs.sort((a, b) => a.capacity - b.capacity || a.levelIndex - b.levelIndex);
+        // 研究站栈按层数分组后不再重排：层数顺序影响底部分拣器权重，但同等级下无收益。
+        if (!isLab) {
+            specs.sort((a, b) => a.capacity - b.capacity || a.levelIndex - b.levelIndex);
+        }
 
         const installedCapacity = specs.reduce((sum, spec) => sum + spec.capacity, 0);
         if (installedCapacity + 1e-9 < totalExact) {
@@ -131,18 +196,12 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
         const capacityRatio = installedCapacity > 0
             ? Math.min(1, totalExact / installedCapacity)
             : 0;
-        // 单次执行设备数缺省时退回引擎的执行次数/设备数量口径（测试桩常用）。
-        const singleExec = Number(detail.单次执行设备数);
-        const execPerUnit = singleExec > 0
-            ? 1 / singleExec
-            : (totalExact > 0 ? execCount / totalExact : 0);
 
         /** 一块机器行的净流（件/min）：单次执行净量 × 该块实际执行量。
          *  引擎的流量单位跟随 settings.is_time_unit_minute（个/分 或 个/秒），
          *  而布局/容量表（带速、分拣器、stub 文案）固定按件/min——在此统一换算，
          *  否则按"个/秒"口径调用时带级/分拣器会欠配 60 倍（分析面板表现为
          *  入口带 100% 瓶颈、最终产量只有需求的 1/60×60=口径差）。 */
-        const timeScale = settings?.is_time_unit_minute ? 1 : 60;
         const makeRow = (chunk, units, capacity) => {
             const net = {};
             for (const [item, qty] of Object.entries(graphNode.outputs)) {
@@ -174,6 +233,12 @@ export function buildMachineRows(engineResult, {gameData, schemeData, settings, 
                 inputs,
                 proliferatorInfo: graphNode.proliferatorInfo || {level: 0, mode: 0},
                 facilityIdx,
+                labSpecial,
+                labMode,
+                labInputs,
+                labOutputs,
+                labStackLayers: isLab ? stackLayers : 0,
+                labLayers: isLab ? totalLayers : 0,
             });
         };
 

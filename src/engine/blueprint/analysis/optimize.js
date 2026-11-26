@@ -83,6 +83,8 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     const warnings = [];
     const modules = [];
     let iterations = 0;
+    const sizingCache = new Map();
+    let machineSwapResult = null;
 
     const runModule = (id, label, action, kind) => {
         const beforeDoc = currentDoc;
@@ -126,9 +128,17 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
 
     if (includeMachineSwaps) {
         notify('machineSwap');
-        runModule('machineSwap', '设备等级调换', () => optimizeMachineSwaps(
-            currentDoc, currentReport, ctx, baselineFinals, {fastCtx},
-        ), 'machine');
+        runModule('machineSwap', '设备等级调换', () => {
+            machineSwapResult = optimizeMachineSwaps(
+                currentDoc, currentReport, ctx, baselineFinals, {fastCtx},
+            );
+            return machineSwapResult;
+        }, 'machine');
+    } else if (includeInserters) {
+        // 未启用设备调换时，仍用同一套“最远端欠载机器”识别逻辑（只识别、不改机器）。
+        machineSwapResult = optimizeMachineSwaps(
+            currentDoc, currentReport, ctx, baselineFinals, {fastCtx, dryRun: true},
+        );
     }
     if (includeInserterSwaps) {
         notify('inserterSwap');
@@ -149,7 +159,10 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
         if (includeInserters) {
             notify('inserterDown');
             const count = runModule('inserterDown', '分拣器降级', () => optimizeInserters(
-                currentDoc, currentReport, fastCtx, baselineFinals, {inserterLevels, safety},
+                currentDoc, currentReport, fastCtx, baselineFinals, {
+                    inserterLevels, safety, sizingCache,
+                    partialTargets: machineSwapResult?.partialTargets || [],
+                },
             ), 'inserter');
             if (count > 0) changed = true;
         }
@@ -347,12 +360,25 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
     let currentReport = report;
     let iterations = 0;
     const warnings = [];
+    const machineRateById = new Map((report.diagnostics?.machineRates || [])
+        .map((entry) => [entry.index, entry]));
+    const buildingById = new Map(doc.buildings.map((building) => [building.index, building]));
 
     for (const group of groups) {
         const members = group.indexes
             .map((index) => currentDoc.buildings.find((entry) => entry.index === index))
             .filter(Boolean);
         if (members.length === 0) continue;
+        // 组内只要有一台欠载，就交给末台定向降级：否则平均份额会把前排也一起降掉。
+        const servesPartial = members.some((building) => {
+            const from = buildingById.get(building.inputObjIdx);
+            const to = buildingById.get(building.outputObjIdx);
+            const machine = kindOf(from?.itemId) === 'machine' ? from
+                : kindOf(to?.itemId) === 'machine' ? to : null;
+            const rate = machine ? machineRateById.get(machine.index)?.rate : null;
+            return Number.isFinite(rate) && rate < 1 - EPSILON;
+        });
+        if (servesPartial) continue;
         const currentLevels = new Set(members.map((building) => building.itemId - INSERTER_ITEM_BASE));
         if (currentLevels.size !== 1) continue; // 同排混合等级不自动处理
         const currentLevel = [...currentLevels][0];
@@ -363,7 +389,7 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         if (flows.some((entry) => entry.utilization > options.safety + EPSILON)) continue;
 
         const target = lowestFeasibleInserterLevel(
-            options.inserterLevels, currentLevel, flows, members, doc, options.safety,
+            options.inserterLevels, currentLevel, flows, members, doc, options.safety, options.sizingCache,
         );
         if (!target || target >= currentLevel) continue;
 
@@ -383,8 +409,129 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         }
     }
 
+    // 末台/两端定向降级：整排降级要求同组等级一致，末台无法单独降；
+    // 这里只处理设备调换识别出的欠载端机器（未启用调换时用报告里的欠载机器）。
+    const partial = optimizePartialMachineInserters(currentDoc, currentReport, ctx, baselineFinals, options);
+    iterations += partial.iterations;
+    warnings.push(...partial.warnings);
+    if (partial.doc) {
+        currentDoc = partial.doc;
+        currentReport = partial.report;
+    }
+
     if (currentDoc === doc) return {doc: null, report, iterations, warnings};
     return {doc: currentDoc, report: currentReport, iterations, warnings};
+}
+
+/**
+ * 只降真实欠载末台（或两端两台）的分拣器。
+ * 与整排降级不同：不要求同排等级一致，也不因前排需要高等级而跳过末台。
+ */
+export function optimizePartialMachineInserters(doc, report, ctx, baselineFinals, options) {
+    if (options.includeInserters === false) return {doc: null, report, iterations: 0, warnings: []};
+    const machineRates = report.diagnostics?.machineRates || [];
+    // 在设备调换（以及本轮带级/整排降级）之后重新识别末台，避免用过期的残余率。
+    const fresh = optimizeMachineSwaps(doc, report, ctx, baselineFinals, {
+        fastCtx: {...ctx, collision: false}, dryRun: true,
+    });
+    const targetEntries = fresh?.partialTargets?.length
+        ? fresh.partialTargets
+        : (options.partialTargets || []);
+    const targetByMachine = new Map();
+    for (const entry of targetEntries) {
+        const previous = targetByMachine.get(entry.machineIndex);
+        const residual = Number.isFinite(entry.residualRate) ? entry.residualRate : null;
+        if (!previous || (residual !== null && residual < (previous.residualRate ?? 1))) {
+            targetByMachine.set(entry.machineIndex, entry);
+        }
+    }
+    if (targetByMachine.size === 0) {
+        for (const entry of machineRates) {
+            if (entry.rate < 1 - EPSILON) {
+                targetByMachine.set(entry.index, {machineIndex: entry.index, residualRate: entry.rate});
+            }
+        }
+    }
+    if (targetByMachine.size === 0) return {doc: null, report, iterations: 0, warnings: []};
+
+    let currentDoc = doc;
+    let currentReport = report;
+    let iterations = 0;
+    const warnings = [];
+
+    for (const [machineIndex, targetInfo] of targetByMachine) {
+        const machine = (currentReport.diagnostics?.machineRates || [])
+            .find((entry) => entry.index === machineIndex);
+        if (!machine || machine.rate >= 1 - EPSILON) continue;
+        // 真实末台效率 vs 分析里的平均份额：按比例缩放该台分拣器的实测流量，
+        // 避免用“平均降效”的流量去判断末台能否降级。
+        const rateRatio = Number.isFinite(targetInfo.residualRate) && machine.rate > 1e-9
+            ? Math.max(0, Math.min(1, targetInfo.residualRate / machine.rate))
+            : 1;
+        if (rateRatio <= 1e-9) continue;
+        const inserters = currentDoc.buildings.filter((building) => isInserter(building)
+            && (building.outputObjIdx === machineIndex || building.inputObjIdx === machineIndex));
+        if (inserters.length === 0) continue;
+        const usageById = new Map((currentReport.diagnostics?.sorterUtilization || [])
+            .map((entry) => [entry.index, entry]));
+
+        const byLevel = new Map();
+        for (const inserter of inserters) {
+            const level = inserter.itemId - INSERTER_ITEM_BASE;
+            if (!byLevel.has(level)) byLevel.set(level, []);
+            byLevel.get(level).push(inserter);
+        }
+        for (const [currentLevel, members] of byLevel) {
+            if (!options.inserterLevels.includes(currentLevel)) continue;
+            const flows = members.map((building) => usageById.get(building.index));
+            if (flows.some((entry) => !entry)) continue;
+            const adjustedFlows = flows.map((entry) => ({
+                ...entry,
+                flow: (entry.flow || 0) * rateRatio,
+            }));
+            if (!adjustedFlows.some((entry) => (entry.flow || 0) > 1e-9)) continue;
+            if (adjustedFlows.some((entry) => entry.capacity > 0
+                && entry.flow / entry.capacity > options.safety + EPSILON)) continue;
+            const targetLevel = lowestFeasibleInserterLevel(
+                options.inserterLevels, currentLevel, adjustedFlows, members, currentDoc,
+                options.safety, options.sizingCache,
+            );
+            if (!targetLevel || targetLevel >= currentLevel) continue;
+
+            const trial = cloneDoc(currentDoc);
+            for (const inserter of members) {
+                const building = trial.buildings.find((entry) => entry.index === inserter.index);
+                if (!building) continue;
+                building.itemId = INSERTER_ITEM_BASE + targetLevel;
+                building.modelIndex = ITEM_MODEL_INDEX[building.itemId] ?? building.modelIndex;
+            }
+            iterations += 1;
+            const trialReport = analyzeBlueprint(trial, ctx);
+            if (productionPreserved(baselineFinals, trialReport)
+                && machineRatePreserved(currentReport, trialReport, machineIndex)) {
+                currentDoc = trial;
+                currentReport = trialReport;
+            } else {
+                warnings.push(`末台 #${machineIndex} 分拣器降级后产量/执行率下降，已跳过`);
+            }
+        }
+    }
+
+    return {
+        doc: currentDoc === doc ? null : currentDoc,
+        report: currentReport,
+        iterations,
+        warnings,
+    };
+}
+
+const isInserter = (building) => building && building.itemId >= 2011 && building.itemId <= 2014;
+
+function machineRatePreserved(beforeReport, afterReport, machineIndex) {
+    const before = beforeReport.diagnostics?.machineRates?.find((entry) => entry.index === machineIndex);
+    const after = afterReport.diagnostics?.machineRates?.find((entry) => entry.index === machineIndex);
+    if (!before || !after) return true;
+    return after.rate + EPSILON >= before.rate;
 }
 
 /**
@@ -410,14 +557,20 @@ function groupInserters(doc) {
     return [...groups.values()];
 }
 
-function lowestFeasibleInserterLevel(allowed, currentLevel, flows, members, doc, safety) {
+function lowestFeasibleInserterLevel(allowed, currentLevel, flows, members, doc, safety, cache = null) {
     const lower = allowed.filter((level) => level < currentLevel).sort((a, b) => a - b);
+    const byIndex = new Map(doc.buildings.map((building) => [building.index, building]));
     for (const level of lower) {
         const itemId = INSERTER_ITEM_BASE + level;
         const feasible = members.every((building, index) => {
             const distanceInfo = inserterDistance(building.parameters || []);
-            const beltLevel = connectedBeltLevel(building, doc);
-            const capacity = inserterCapacity(itemId, distanceInfo.distance, beltLevel);
+            const beltLevel = connectedBeltLevel(building, byIndex);
+            const cacheKey = `${itemId}|${distanceInfo.distance}|${beltLevel}`;
+            let capacity = cache?.get(cacheKey);
+            if (capacity === undefined) {
+                capacity = inserterCapacity(itemId, distanceInfo.distance, beltLevel);
+                if (cache) cache.set(cacheKey, capacity);
+            }
             return capacity > 0 && capacity + EPSILON >= flows[index].flow / safety;
         });
         if (feasible) return level;
@@ -425,8 +578,7 @@ function lowestFeasibleInserterLevel(allowed, currentLevel, flows, members, doc,
     return null;
 }
 
-function connectedBeltLevel(inserter, doc) {
-    const byIndex = new Map(doc.buildings.map((building) => [building.index, building]));
+function connectedBeltLevel(inserter, byIndex) {
     for (const index of [inserter.inputObjIdx, inserter.outputObjIdx]) {
         const target = byIndex.get(index);
         if (target && target.itemId >= 2001 && target.itemId <= 2003) return target.itemId - 2000;

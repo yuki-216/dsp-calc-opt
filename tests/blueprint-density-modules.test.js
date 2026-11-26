@@ -81,11 +81,13 @@ test('compressRowPitch：无碰撞数据 / 无收益时返回 null', () => {
 // ---------------------------------------------------------------------------
 
 test('端到端：fractionalPitch 生成分数坐标机器且预检/编码通过，宽度不增', async () => {
-    // 齿轮行默认走双排（双排不压缩）——关双排让机器行保持单排，节距压缩才生效
+    // 齿轮行默认走双排（双排不压缩）——关双排让机器行保持单排，节距压缩才生效。
+    // 压缩后的行必须按实际粘贴纬度判定碰撞；未勾选档内最窄口径时高纬会碰撞，
+    // 生成器会整体回退标准节距（另有用例覆盖），这里同时开启 anchorBasis 验证模块本身。
     const base = await generateBlueprint(generateOptions([{id: '齿轮', count: 10}], {doubleRow: false}));
     assert.equal(base.ok, true, base.message);
     const compressed = await generateBlueprint(
-        generateOptions([{id: '齿轮', count: 10}], {doubleRow: false, fractionalPitch: true}));
+        generateOptions([{id: '齿轮', count: 10}], {doubleRow: false, fractionalPitch: true, anchorBasis: true}));
     assert.equal(compressed.ok, true, compressed.message);
 
     const doc = decodeBlueprint(compressed.blueprint, true);
@@ -126,4 +128,15 @@ test('端到端：两模块同时开启仍可通过（互不冲突：双排行�
         generateOptions([{id: '齿轮', count: 10}], {fractionalPitch: true, anchorBasis: true}));
     assert.equal(result.ok, true, result.message);
     assert.equal(result.verified, true);
+});
+
+test('端到端：未勾选时碰撞按档内最窄口径——压缩行回退标准布局并提示', async () => {
+    // 第 1 档跨赤道带含高纬行；压缩行在档内最窄东西格距下会碰撞，
+    // 因此默认（可整档任意粘贴）必须回退标准节距，而不是按赤道格距放行。
+    const result = await generateBlueprint(
+        generateOptions([{id: '齿轮', count: 10}], {doubleRow: false, fractionalPitch: true}));
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.stats.pitchCompressedRows, 0);
+    assert.ok(result.warnings.some((warning) => warning.includes('密铺模块未通过预检')),
+        JSON.stringify(result.warnings));
 });

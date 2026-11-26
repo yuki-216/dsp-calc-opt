@@ -74,7 +74,8 @@ export const MACHINE_SIZE = {
     [MACHINE_KIND.REFINERY]: {along: 5, across: 5},
     [MACHINE_KIND.CHEMICAL]: {along: 3, across: 3},
     [MACHINE_KIND.COLLIDER]: {along: 5, across: 5},
-    [MACHINE_KIND.LAB]: {along: 3, across: 3},
+    // 矩阵研究站建造盒 5.6 m ≈ 4.46 格，行内按 5 格占位；槽位在 ±2.3 m（±1.83 格）。
+    [MACHINE_KIND.LAB]: {along: 5, across: 5},
     [MACHINE_KIND.GENERIC]: {along: 3, across: 3},
 };
 
@@ -116,20 +117,46 @@ export const INSERTER_ITEM_ID = [null, 2011, 2012, 2013, 2014];
 /** 单侧最大物料道数（受机器每侧 3 个分拣器槽位限制）；每个道只放 1 臂 */
 export const MAX_LANES_PER_SIDE = 3;
 
+export const BELT_LEVELS_ALL = [1, 2, 3];
+export const INSERTER_LEVELS_ALL = [1, 2, 3, 4];
+
+/**
+ * 允许等级数组 → 去重、排序、过滤非法值。
+ * 显式传空数组/全是非法值时返回 []，由调用方决定报错（生成面板要求至少选一个）。
+ * @param {Array<number>|number|null|undefined} values
+ * @param {number} min
+ * @param {number} max
+ * @returns {number[]}
+ */
+export function normalizeAllowedLevels(values, min, max) {
+    const raw = Array.isArray(values) ? values : (values == null ? [] : [values]);
+    return [...new Set(raw
+        .map(Number)
+        .filter((value) => Number.isInteger(value) && value >= min && value <= max))]
+        .sort((a, b) => a - b);
+}
+
 /**
  * 单臂分拣器选型（生成器只生成单臂）。
  *
- * 在 1..preferredMax 内选最低够用等级；都不够时自动升到 2014 集装级，
- * 并标记 escalated。这样不再生成并联多臂；调用方负责把升级写成提示。
+ * 在允许等级内选最低够用等级；都不够时按既有语义自动升到 2014 集装级，
+ * 并标记 escalated（即使 4 不在允许集合里——这是“单臂不足”的例外）。
+ * @param {number} rate 需求件/min
+ * @param {number} distance 跨度 1..3
+ * @param {number|number[]} preferred 旧调用方传上限数字；生成器传允许等级数组
  * @returns {{level:number, escalated:boolean, overCapacity:boolean, preferredMax:number,
  *            capacity:number, required:number}}
  */
-export function planSingleInserterArm(rate, distance, preferredMax = 4) {
-    const max = Math.max(1, Math.min(4, Number(preferredMax) || 1));
+export function planSingleInserterArm(rate, distance, preferred = 4) {
+    const allowed = Array.isArray(preferred)
+        ? normalizeAllowedLevels(preferred, 1, 4)
+        : Array.from({length: Math.max(1, Math.min(4, Number(preferred) || 1))}, (_, i) => i + 1);
+    const max = allowed.length ? allowed[allowed.length - 1] : 4;
+    if (allowed.length === 0) allowed.push(4); // 防御：空集合按集装级兜底，调用方应先报错
     if (!(rate > 1e-9)) {
         return {level: 0, escalated: false, overCapacity: false, preferredMax: max, capacity: 0, required: rate || 0};
     }
-    for (let level = 1; level <= max; level += 1) {
+    for (const level of allowed) {
         const capacity = inserterCapacityPerMinute(level, distance);
         if (capacity + 1e-9 >= rate) {
             return {level, escalated: false, overCapacity: false, preferredMax: max, capacity, required: rate};
@@ -174,6 +201,11 @@ export const DEFAULT_SLOTS = {
     inserterInputFromSlot: -1,  // 分拣器从带取货（带无槽概念，-1）
     inserterOutputToSlot: -1,   // 分拣器放入带（-1）
 };
+
+// ---- 带物品标记信号（parameters[1]）----
+// 外部输入带端（source stub）在物品标记上写 999900 信号标识，便于游戏内/外部工具
+// 辨识“这里接外部供料”。本项目分析器 v1.1 起不读 parameters[1]，仅供辨识。
+export const EXTERNAL_INPUT_SIGNAL = 999900;
 
 /**
  * 从原始配方 JSON 重建设施组（与 game_data.js 的 FactoriesArr 去重逻辑同序），

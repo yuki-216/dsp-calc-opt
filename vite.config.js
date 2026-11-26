@@ -199,9 +199,8 @@ export default defineConfig(({mode}) => ({
                         if (id.includes('/bootstrap/') || id.includes('/react-bootstrap/') || id.includes('/@popperjs/')) {
                             return 'vendor-bootstrap';
                         }
-                        if (id.includes('/pinyin-pro/')) {
-                            return 'vendor-pinyin';
-                        }
+                        // 注：pinyin-pro 不再手动分块——它由 item_select.jsx 动态 import，
+                        // 交回给转译器生成独立懒加载 chunk，避免被打进首屏 vendor 依赖图。
                         if (id.includes('/react-icons/')) {
                             return 'vendor-icons';
                         }

@@ -1,7 +1,8 @@
 .dependency-graph-page {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100vh; /* 回退:不支持 dvh 的旧浏览器 */
+    height: 100dvh; /* 移动端地址栏伸缩时不留白 */
     overflow: hidden;
     background: #e8f4fd;
 }
@@ -220,7 +221,7 @@
 /* 已删除物品面板 */
 .deleted-items-panel {
     width: 220px;
-    background: var(--bs-body-tertiary);
+    background: var(--bs-tertiary-bg);
     border-left: 1px solid var(--bs-border-color);
     display: flex;
     flex-direction: column;
@@ -268,7 +269,7 @@
 /* 调试面板 */
 .debug-panel {
     width: 280px;
-    background: var(--bs-body-tertiary);
+    background: var(--bs-tertiary-bg);
     border-left: 1px solid var(--bs-border-color);
     display: flex;
     flex-direction: column;

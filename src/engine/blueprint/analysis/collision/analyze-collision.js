@@ -30,16 +30,20 @@ const CROSSING_EPSILON = 1e-6;
 
 /**
  * @param {Object} graph
- * @param {{catalog?: Object, includeBelts?: boolean}} [options]
+ * @param {{catalog?: Object, includeBelts?: boolean, eastWestMeters?: number,
+ *          eastWestAt?: (y:number)=>number}} [options]
  * @returns {Object}
  */
 export function analyzeCollision(graph, options = {}) {
     const catalog = options.catalog || getDefaultColliderCatalog();
     const mode = options.mode === 'source-conservative' ? 'source-conservative' : 'native';
-    // 东西向格距覆盖（按粘贴基准纬度）；缺省 {} = 固定 1.256637 m 口径
-    const ew = Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
-        ? {eastWestMeters: options.eastWestMeters}
-        : {};
+    // 东西向格距：eastWestAt(y) 为“按推荐纬度”逐行口径；标量为档内极值/旧调用。
+    // 缺省 {} = 赤道 1.256637 m（南北向始终固定）。
+    const ew = typeof options.eastWestAt === 'function'
+        ? {eastWestAt: options.eastWestAt}
+        : (Number.isFinite(options.eastWestMeters) && options.eastWestMeters > 0
+            ? {eastWestMeters: options.eastWestMeters}
+            : {});
     const conflicts = [];
     const conservative = [];
     const unverified = [];
@@ -70,12 +74,10 @@ export function analyzeCollision(graph, options = {}) {
                 : `有 ${steepCount} 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；是否合法取决于垂直建造科技，未验证`,
         });
     }
-    if (conservative.length > 0) {
+    if (conservative.length > 0 && mode !== 'native') {
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_CONSERVATIVE,
-            message: mode === 'native'
-                ? `带与带距离 <0.46 m 共 ${conservative.length} 处；原生粘贴在同批 dotsCursor>1 时豁免，需按实际粘贴点位判断`
-                : `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
+            message: `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
         });
     }
     if (unverified.length > 0) {
@@ -512,7 +514,7 @@ function checkInserterPairs(graph, catalog, conflicts, unverified, ew = {}) {
         const base = model?.colliders?.[0];
         if (!base) continue;
         const box = inserterDynamicBox(inserter, base, ew);
-        if (box && isValidBox(box)) boxes.push({owner: inserter.index, box});
+        if (box && isValidBox(box)) boxes.push({owner: inserter.index, box, inserter});
     }
     if (boxes.length < 2) return;
     const hash = createSpatialHash(8);
@@ -527,6 +529,20 @@ function checkInserterPairs(graph, catalog, conflicts, unverified, ew = {}) {
             if (reported.has(pairKey)) continue;
             if (boxesOverlap(a.box, b.box)) {
                 reported.add(pairKey);
+                // 两个分拣器输出到同一带格（如研究站配对共享出口）：动态盒必然在
+                // 带端重叠。游戏允许同一带格多抓并排，这里记为未验证而不是碰撞错误。
+                const aOutIdx = a.inserter.record.outputObjIdx;
+                const bOutIdx = b.inserter.record.outputObjIdx;
+                const aOut = aOutIdx >= 0 ? graph.byIndex.get(aOutIdx) : null;
+                const bOut = bOutIdx >= 0 ? graph.byIndex.get(bOutIdx) : null;
+                if (aOut && bOut && aOut.index === bOut.index && isBelt(aOut.itemId)) {
+                    unverified.push({
+                        index: a.owner,
+                        reason: 'inserter-shared-belt-output',
+                        other: b.owner,
+                    });
+                    continue;
+                }
                 conflicts.push({
                     type: 'inserter-inserter',
                     rule: 'inserter-dynamic-box',

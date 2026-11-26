@@ -88,6 +88,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         bottlenecks: flow.bottlenecks,
         produced: flow.produced,
         consumed: flow.consumed,
+        externalSupply: flow.externalSupply,
         groundExit: flow.groundExit,
         stationIn: flow.stationIn,
         stationOut: flow.stationOut,
@@ -1153,28 +1154,38 @@ function applyOutputShares(run, runs, events, remainingOutput, demands) {
 }
 
 /**
- * 按“本 run 可得流量 / 全体机器输入需求”的比例给每个机器输入事件设置取料上限。
+ * 按“本 run 可得流量 / 全体消费者满负荷需求”的比例给每个取料事件设置上限。
  * 只有多个消费者时才生效；单消费者保持原样。
+ * 权重用满负荷需求（fullDemand / 下游 run 需求），不用当前剩余需求：
+ * 否则被饿死的消费者权重会随迭代继续下降，共享带上的转送份额一路倾斜到
+ * 转送分拣器满容量，形成正反馈（静态带流把共享输出道判成单侧饥饿）。
  */
 function applyFairShares(run, runs, events, remainingInput, remainingOutput, demands) {
+    const weightOf = (event) => {
+        if (event.kind === 'machine-input') {
+            if (Number.isFinite(event.fullDemand)) return event.fullDemand;
+            const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
+            return Math.min(remaining, event.capacity);
+        }
+        if (event.kind === 'sink-transfer') {
+            const targetDemand = event.transferTargetRunId !== undefined
+                ? demands.get(event.transferTargetRunId)
+                : null;
+            return Number.isFinite(targetDemand) ? targetDemand : event.capacity;
+        }
+        if (event.kind === 'sink-station'
+            || event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
+            return event.capacity;
+        }
+        return null;
+    };
     let totalDemand = 0;
     let consumerCount = 0;
     for (const cell of events.removals[run.id]) {
         for (const event of cell) {
-            if (event.kind === 'machine-input') {
-                const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
-                totalDemand += Math.min(remaining, event.capacity);
-            } else if (event.kind === 'sink-transfer') {
-                const targetDemand = event.transferTargetRunId !== undefined
-                    ? demands.get(event.transferTargetRunId)
-                    : null;
-                totalDemand += Number.isFinite(targetDemand) ? targetDemand : event.capacity;
-            } else if (event.kind === 'sink-station' ||
-                event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
-                totalDemand += event.capacity;
-            } else {
-                continue;
-            }
+            const weight = weightOf(event);
+            if (weight === null) continue;
+            totalDemand += weight;
             consumerCount += 1;
         }
     }
@@ -1199,21 +1210,8 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
     const share = Math.min(1, budget / totalDemand);
     for (const cell of events.removals[run.id]) {
         for (const event of cell) {
-            let weight = 0;
-            if (event.kind === 'machine-input') {
-                const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
-                weight = Math.min(remaining, event.capacity);
-            } else if (event.kind === 'sink-transfer') {
-                const targetDemand = event.transferTargetRunId !== undefined
-                    ? demands.get(event.transferTargetRunId)
-                    : null;
-                weight = Number.isFinite(targetDemand) ? targetDemand : event.capacity;
-            } else if (event.kind === 'sink-station' ||
-                event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
-                weight = event.capacity;
-            } else {
-                continue;
-            }
+            const weight = weightOf(event);
+            if (weight === null) continue;
             event.takeCap = weight * share;
         }
     }

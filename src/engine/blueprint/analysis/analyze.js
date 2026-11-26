@@ -6,7 +6,7 @@
  * 分析核心不依赖 DOM、计算器状态或 Vite 数据集。
  */
 
-import {ANALYSIS_ERROR, AnalysisError} from './rules.js';
+import {ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError} from './rules.js';
 import {buildAnalysisGraph} from './graph.js';
 import {findDenseMergeCandidates, denseWarnings} from './dense-candidates.js';
 import {attachBeltDevices, resolveSprayLevels} from './spray.js';
@@ -88,6 +88,31 @@ function analyzeBlueprint(doc, ctx) {
         diagnostics.runs = flow.runs;
         diagnostics.runGraph = flow.runGraph || null;
         diagnostics.machineRates = flow.machineRates;
+        // 同一物品既有内部产出又有外部供给：通常是产出端被降级成 stub、
+        // 消耗端改走外部接口（带流图看起来仍能配平，但两边其实没接上）。
+        const disconnectedItems = [];
+        for (const [itemId, produced] of flow.produced) {
+            const external = flow.externalSupply.get(itemId) || 0;
+            if (produced <= 1e-6 || external <= 1e-6) continue;
+            disconnectedItems.push({
+                itemId,
+                itemName: ctx.items.get(itemId)?.Name || String(itemId),
+                produced,
+                consumed: flow.consumed.get(itemId) || 0,
+                external,
+            });
+        }
+        if (disconnectedItems.length > 0) {
+            diagnostics.disconnectedItems = disconnectedItems;
+            for (const entry of disconnectedItems) {
+                graph.warnings.push({
+                    code: ANALYSIS_WARNING.OUTPUT_UNCONNECTED,
+                    message: `物品 ${entry.itemName} 同时存在内部产出 ${Math.round(entry.produced * 100) / 100}/min `
+                        + `与外部供给 ${Math.round(entry.external * 100) / 100}/min；`
+                        + '生产端可能未连到消耗端（检查带端接口/降级连接）',
+                });
+            }
+        }
         diagnostics.beltUtilization = flow.beltUsage;
         diagnostics.sorterUtilization = [...flow.inserterUsage].map(([index, value]) => ({
             index,

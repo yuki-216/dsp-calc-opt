@@ -2,7 +2,9 @@
 
 基于 [dsp-calc](https://github.com/DSPCalculator/dsp-calc) 开源项目进行功能修剪和新增。
 
-🔗 **在线使用**：https://yuki-216.github.io/dsp-calc-opt/
+🔗 **在线使用**：
+- **国内网络推荐使用**：[B 站 Toy](https://www.bilibili.com/toy/dsp-calc-opt)（访问更顺畅）
+- GitHub Pages：https://yuki-216.github.io/dsp-calc-opt/
 
 ## 功能特性
 
@@ -54,7 +56,7 @@ npm install
 npm run dev
 ```
 
-公开部署不需要 Python 后端：种子查看器默认使用项目内置的 WASM，统计结果从公开的 `public/stats.json` 读取。
+公开部署不需要 Python 后端：种子查看器默认使用项目内置的 WASM，统计结果从公开的 `public/stats/<恒星数>.json` 按档读取（概览走 `public/stats/index.json`）。分档文件由 `npm run split:stats` 从后端合并数据生成。
 
 本地调试后端时再启动 Python 服务：
 

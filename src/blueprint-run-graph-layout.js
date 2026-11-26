@@ -12,10 +12,10 @@
  * 坐标：规范坐标 cross/along → 复用 dependency-graph-orientation 的方向变换。
  */
 
-import {transform_canvas_point} from './dependency-graph-orientation.js';
+import {is_horizontal_direction, transform_canvas_point} from './dependency-graph-orientation.js';
 
 export const RUN_GRAPH_CARD = {w: 168, h: 76};
-const RUN_GRAPH_PAD = 40;
+const RUN_GRAPH_PAD = 48;
 
 /**
  * Tarjan SCC（迭代式，防止深链爆栈）
@@ -129,6 +129,7 @@ export function assignRunGraphLayers(nodes, edges) {
 
 /**
  * 层内重心排序：两遍扫描（前驱均值 → 后继均值），确定性（平局按 runId）。
+ * 无邻居的节点保持上一轮层内位置，而不是被当成无穷大推到层尾。
  * @returns {Map<number, number>} runId → 层内序号 0..n-1
  */
 export function assignRunGraphCrossOrder(nodes, edges, layerOf) {
@@ -148,24 +149,25 @@ export function assignRunGraphCrossOrder(nodes, edges, layerOf) {
         layerIds.get(layer).push(id);
     }
     const sortedLayers = [...layerIds.keys()].sort((a, b) => a - b);
+    const mean = (map, id) => avg(cross, map.get(id), cross.get(id));
 
     for (let round = 0; round < 2; round += 1) {
         for (const layer of sortedLayers) {
             layerIds.get(layer).sort((a, b) =>
-                (avg(cross, predecessors.get(a)) - avg(cross, predecessors.get(b))) || (a - b));
+                (mean(predecessors, a) - mean(predecessors, b)) || (a - b));
             layerIds.get(layer).forEach((id, index) => cross.set(id, index));
         }
         for (const layer of sortedLayers.slice().reverse()) {
             layerIds.get(layer).sort((a, b) =>
-                (avg(cross, successors.get(a)) - avg(cross, successors.get(b))) || (a - b));
+                (mean(successors, a) - mean(successors, b)) || (a - b));
             layerIds.get(layer).forEach((id, index) => cross.set(id, index));
         }
     }
     return cross;
 }
 
-function avg(cross, ids) {
-    if (!ids || ids.length === 0) return Number.POSITIVE_INFINITY; // 无邻居的排最外侧，减少长边
+function avg(cross, ids, fallback) {
+    if (!ids || ids.length === 0) return fallback; // 无邻居保持原位，避免被推到层尾
     return ids.reduce((sum, id) => sum + cross.get(id), 0) / ids.length;
 }
 
@@ -180,8 +182,11 @@ function avg(cross, ids) {
  */
 export function layoutRunGraph(nodes, edges, options = {}) {
     const direction = options.direction || 'TB';
-    const layerGap = options.layerGap || 190;
-    const cardGap = options.cardGap || 26;
+    const horizontal = is_horizontal_direction(direction);
+    // 卡片是 168×76 的矩形：层间距看“沿层轴”的卡片尺寸，层内间距看“横向轴”的尺寸。
+    // 之前两个方向都用 190/194，横向布局会沿 x 挤在一起、沿 y 又空得离谱。
+    const layerGap = options.layerGap || (horizontal ? 220 : 150);
+    const cardGap = options.cardGap || (horizontal ? 32 : 26);
     const {w: cardW, h: cardH} = RUN_GRAPH_CARD;
     if (nodes.length === 0) {
         return {positions: new Map(), width: 0, height: 0, layerOf: new Map(), cycleGroups: []};
@@ -197,7 +202,7 @@ export function layoutRunGraph(nodes, edges, options = {}) {
         layerIds.get(layer).push(node.id);
     }
     const maxLayer = Math.max(...layerIds.keys());
-    const cardSpan = cardW + cardGap;
+    const cardSpan = (horizontal ? cardH : cardW) + cardGap;
 
     const canonical = new Map(); // runId → 规范坐标（中心点）
     for (const [layer, ids] of layerIds) {
