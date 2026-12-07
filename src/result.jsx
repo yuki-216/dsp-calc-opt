@@ -176,11 +176,16 @@ export function ProNumSelect({recipe_id, choice, onChange, icon_size}) {
     // 检查配方是否有增产模式选项，如果没有则隐藏增产剂等级选择
     let recipe_prolif = game_data.recipe_data[recipe_id]["增产"];
     // 当前布局：无在等级列；原布局：无在模式列，等级列始终保留一个等级
-    let pro_num_options = (recipe_prolif && layout === 'level') ? [{value: 0, label: "无"}] : [];
+    let pro_num_options = (recipe_prolif && layout === 'level') ? [{value: 0, label: "无", className: "pro-mode-none"}] : [];
     if (recipe_prolif) {
         for (let i = 1; i < game_data.proliferator_data.length; i++) {
             if (game_data.proliferator_data[i]?.增产剂 != null) {
-                pro_num_options.push({value: i, item_icon: game_data.proliferator_data[i].增产剂});
+                // pro-num-N：增产剂等级色（Mk.I 金黄 / Mk.II 翠绿 / Mk.III 蓝），与预览图标环内填充同源
+                pro_num_options.push({
+                    value: i,
+                    item_icon: game_data.proliferator_data[i].增产剂,
+                    className: `pro-num-${i}`,
+                });
             }
         }
     }

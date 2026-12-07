@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, icons, iconsVisible = true, gridVisible = true, beltItems = [], issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
+    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, onSelectionChange, icons, iconsVisible = true, gridVisible = true, beltFlow = true, cargoMode = 'flow-through', beltUtilization = null, beltRuns = null, beltTransfers = null, beltItems = [], machineRates = null, sprayLevel = 0, issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -25,16 +25,32 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     // 回调走 ref，避免父组件传内联函数导致实例反复重建
     const onErrorRef = useRef(onError);
     const onReadyRef = useRef(onReady);
+    const onSelectionChangeRef = useRef(onSelectionChange);
     const issueMarkersRef = useRef(issueMarkers);
     const beltItemsRef = useRef(beltItems);
+    const beltFlowRef = useRef(beltFlow);
+    const cargoModeRef = useRef(cargoMode);
+    const beltUtilizationRef = useRef(beltUtilization);
+    const beltRunsRef = useRef(beltRuns);
+    const beltTransfersRef = useRef(beltTransfers);
+    const machineRatesRef = useRef(machineRates);
+    const sprayLevelRef = useRef(sprayLevel);
     const buildSequenceRef = useRef(null);
     const autoPlayTokenRef = useRef(0);
     const onBuildAnimChangeRef = useRef(onBuildAnimChange);
     useEffect(() => {
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
+        onSelectionChangeRef.current = onSelectionChange;
         issueMarkersRef.current = issueMarkers;
         beltItemsRef.current = beltItems;
+        beltFlowRef.current = beltFlow;
+        cargoModeRef.current = cargoMode;
+        beltUtilizationRef.current = beltUtilization;
+        beltRunsRef.current = beltRuns;
+        beltTransfersRef.current = beltTransfers;
+        machineRatesRef.current = machineRates;
+        sprayLevelRef.current = sprayLevel;
         onBuildAnimChangeRef.current = onBuildAnimChange;
     });
 
@@ -52,8 +68,26 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     }, [gridVisible, modelProgress]);
 
     useEffect(() => {
+        previewRef.current?.setBeltFlowEnabled(beltFlow);
+    }, [beltFlow, modelProgress]);
+
+    // 货物流模式（末端湮灭 / 堵塞）：切换时重建孔图，不重置相位
+    useEffect(() => {
+        previewRef.current?.setCargoMode(cargoMode);
+    }, [cargoMode, modelProgress]);
+
+    useEffect(() => {
+        previewRef.current?.setBeltUtilization(beltUtilization, beltRuns, beltTransfers);
+    }, [beltUtilization, beltRuns, beltTransfers, modelProgress]);
+
+    useEffect(() => {
         previewRef.current?.setBeltItemMap(beltItems);
     }, [beltItems, modelProgress]);
+
+    // 增产/加速生效指示：环色=模式，环内底色=增产剂等级
+    useEffect(() => {
+        previewRef.current?.setProliferatorEffects(machineRates, sprayLevel);
+    }, [machineRates, sprayLevel, modelProgress]);
 
     useEffect(() => {
         previewRef.current?.setIssueMarkers(issueMarkers);
@@ -82,6 +116,9 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                     },
                 });
                 previewRef.current = instance;
+                if (import.meta.env.DEV) window.__bpPreview = instance;
+                // 选中回调在 load 之前注册：load 结束时的 setSelected 也会通知到 UI
+                instance.onSelectionChange((payload) => onSelectionChangeRef.current?.(payload));
                 const result = await instance.load(doc, {
                     icons,
                     onProgress: (done, total) => {
@@ -90,6 +127,10 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 });
                 if (cancelled) return;
                 instance.setBeltItemMap(beltItemsRef.current);
+                instance.setBeltFlowEnabled(beltFlowRef.current);
+                instance.setCargoMode(cargoModeRef.current);
+                instance.setBeltUtilization(beltUtilizationRef.current, beltRunsRef.current, beltTransfersRef.current);
+                instance.setProliferatorEffects(machineRatesRef.current, sprayLevelRef.current);
                 instance.setIssueMarkers(issueMarkersRef.current);
                 setModelProgress(null);
                 onReadyRef.current?.(result);
@@ -106,6 +147,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         return () => {
             cancelled = true;
             instance?.dispose();
+            if (import.meta.env.DEV && window.__bpPreview === instance) delete window.__bpPreview;
             previewRef.current = null;
         };
     }, [code, icons, projection]);
@@ -140,6 +182,9 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         setGridVisible: (v) => previewRef.current?.setGridVisible(v),
         setBeltItemMap: (items) => previewRef.current?.setBeltItemMap(items),
         setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
+        setHighlightFilter: (filter) => previewRef.current?.setHighlightFilter(filter),
+        clearSelection: () => previewRef.current?.clearSelection(),
+        selectAllByItem: (itemId) => previewRef.current?.selectAllByItem(itemId),
         playBuildSequence: () => playSequence(),
         stopBuildSequence: () => previewRef.current?.stopBuildSequence(),
         setBuildAnimSpeed: (v) => previewRef.current?.setBuildAnimSpeed(v),

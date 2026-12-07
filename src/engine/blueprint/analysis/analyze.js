@@ -57,6 +57,7 @@ function analyzeBlueprint(doc, ctx) {
         runs: [],
         machineRates: [],
         beltUtilization: [],
+        beltDemand: [],
         sorterUtilization: [],
         sprayerSources: [],
     };
@@ -86,8 +87,13 @@ function analyzeBlueprint(doc, ctx) {
 
         const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, {items: ctx.items});
         diagnostics.runs = flow.runs;
+        // 带↔带转送的**推力**边（分拣器运力驱动）：堵塞模式按它逐件搬运，
+        // 分带的注入速率就是分拣器运力，不是按需求分配到的流量。
+        diagnostics.beltTransfers = flow.beltTransfers || [];
         diagnostics.runGraph = flow.runGraph || null;
         diagnostics.machineRates = flow.machineRates;
+        // 每台有效喷涂机的增产剂消耗（被喷涂货物流量 ÷ 喷涂次数）
+        diagnostics.sprayerUsage = flow.sprayerUsage || [];
         // 同一物品既有内部产出又有外部供给：通常是产出端被降级成 stub、
         // 消耗端改走外部接口（带流图看起来仍能配平，但两边其实没接上）。
         const disconnectedItems = [];
@@ -114,6 +120,8 @@ function analyzeBlueprint(doc, ctx) {
             }
         }
         diagnostics.beltUtilization = flow.beltUsage;
+        // 需求运力口径（D/C）：优化器判升级/降级用；与 F/C（实际负载）并存
+        diagnostics.beltDemand = flow.beltDemand || [];
         diagnostics.sorterUtilization = [...flow.inserterUsage].map(([index, value]) => ({
             index,
             flow: value.flow,
@@ -146,7 +154,7 @@ function analyzeBlueprint(doc, ctx) {
             graph,
             products,
             bottlenecks: flow.bottlenecks,
-            spray: {level: spray.level, sources: spray.sources},
+            spray: {level: spray.level, sources: spray.sources, usage: diagnostics.sprayerUsage},
             power,
             collision,
             diagnostics,

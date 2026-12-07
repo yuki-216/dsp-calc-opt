@@ -97,6 +97,12 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
     const machineRates = report?.ok ? (report.diagnostics?.machineRates || []) : [];
     const runs = report?.ok ? (report.diagnostics?.runs || []) : [];
     const beltUsage = report?.ok ? (report.diagnostics?.beltUtilization || []) : [];
+    // 需求运力口径（D/C）：与 F/C 实际负载并存，用于判「该不该升级/降级」
+    const beltDemand = report?.ok ? (report.diagnostics?.beltDemand || []) : [];
+    // 增产剂总消耗：各有效喷涂机「被喷涂货物流量 ÷ 喷涂次数」之和
+    const sprayFeed = report?.ok
+        ? (report.spray.usage || []).reduce((sum, entry) => sum + (entry.feedPerMinute || 0), 0)
+        : 0;
 
     return (
         <div className="border rounded mb-2" style={{background: 'var(--bs-tertiary-bg)'}}>
@@ -142,7 +148,10 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
                             <div className="d-flex flex-wrap gap-2 align-items-center ssmall mb-1">
                                 <span>{report.stats.buildings} 建筑</span>
                                 <span className="text-muted">{report.stats.belts} 带 / {report.stats.sorters} 分拣器 / {report.stats.machines} 机器</span>
-                                <span>喷涂 {report.spray.level ? `Mk.${report.spray.level}` : '无'}</span>
+                                <span>
+                                    喷涂 {report.spray.level ? `Mk.${report.spray.level}` : '无'}
+                                    {sprayFeed > 0 && ` · 增产剂 ${sprayFeed.toFixed(2)}/min`}
+                                </span>
                                 <span
                                     className={report.power?.uncoveredWarning?.length > 0
                                         ? 'text-danger'
@@ -181,7 +190,7 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
                                             </span>
                                         ))}
                                     </div>
-                                    <div className="fw-bold mt-1">带利用率（最高 8 格）</div>
+                                    <div className="fw-bold mt-1">带利用率（实际负载 F/C，最高 8 格）</div>
                                     <div className="text-muted">
                                         {beltUsage.slice().sort((a, b) => b.utilization - a.utilization).slice(0, 8).map((cell) => (
                                             <span key={cell.index} className="me-3">
@@ -189,6 +198,25 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
                                             </span>
                                         ))}
                                     </div>
+                                    {/* 需求运力口径与 F/C 并存：F/C 分不清「堵」与「空」（两者 F 可以相同），
+                                        优化器判「该不该升级/降级」要看设计需求 D/C。 */}
+                                    {beltDemand.length > 0 && (
+                                        <>
+                                            <div className="fw-bold mt-1">需求运力（D/C，最高 8 格）</div>
+                                            <div className="text-muted">
+                                                {beltDemand
+                                                    .filter((cell) => Number.isFinite(cell.demand) && cell.capacity > 0)
+                                                    .sort((a, b) => (b.demand / b.capacity) - (a.demand / a.capacity))
+                                                    .slice(0, 8)
+                                                    .map((cell) => (
+                                                        <span key={cell.index} className="me-3">
+                                                            #{cell.index} {itemName(cell.itemId)}{' '}
+                                                            {Math.round(cell.demand / cell.capacity * 100)}%
+                                                        </span>
+                                                    ))}
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
                             </details>
                             {bottlenecks.length > 0 && (

@@ -111,23 +111,71 @@ export function buildRunGraph({graph, runs, specs, flow, items}) {
             addEdge(source, run.id, 'transfer');
         }
     }
-    // 机器加工：输入端口 run → 输出端口 run，按机器聚合后再按 (from,to) 合并
+    // 机器的带侧端口 run；directLinks 里 kind 'machine' 是机器↔机器直连（熔炉直连
+    // 制造台，不经带）。源机器没有输出带，它经直连喂给的下游机器的输入带链视为
+    // 源机器输入的延续——否则这段加工在图里没有出处。
+    const beltInputRuns = new Map();
+    const beltOutputRuns = new Map();
+    const directUpstreams = new Map();
     for (const [machineIndex, spec] of specs || []) {
-        const machine = graph?.machines?.get?.(machineIndex);
         const inputRuns = new Set();
-        const outputRuns = new Set();
         for (const entry of spec?.inputs?.values() || []) {
             for (const point of entry.points || []) inputRuns.add(point.runId);
+            for (const link of entry.directLinks || []) {
+                if (link.kind !== 'machine') continue;
+                if (!directUpstreams.has(machineIndex)) directUpstreams.set(machineIndex, new Set());
+                directUpstreams.get(machineIndex).add(link.index);
+            }
         }
+        beltInputRuns.set(machineIndex, inputRuns);
+        const outputRuns = new Set();
         for (const entry of spec?.outputs?.values() || []) {
             for (const point of entry.points || []) outputRuns.add(point.runId);
         }
-        for (const from of inputRuns) {
+        beltOutputRuns.set(machineIndex, outputRuns);
+    }
+    // 机器依赖环已被分析器拒绝，递归到访问过的机器即可停
+    const sourceCache = new Map();
+    const sourceRunsOf = (machineIndex) => {
+        if (sourceCache.has(machineIndex)) return sourceCache.get(machineIndex);
+        const runs = new Set(beltInputRuns.get(machineIndex) || []);
+        sourceCache.set(machineIndex, runs);
+        for (const upstream of directUpstreams.get(machineIndex) || []) {
+            for (const runId of sourceRunsOf(upstream)) runs.add(runId);
+        }
+        return runs;
+    };
+    // 并入这条边的机器：自身 + 只经直连供货、没有输出带的上游（它们画不出自己的边）
+    const chainCache = new Map();
+    const chainOf = (machineIndex) => {
+        if (chainCache.has(machineIndex)) return chainCache.get(machineIndex);
+        const members = [machineIndex];
+        chainCache.set(machineIndex, members);
+        for (const upstream of directUpstreams.get(machineIndex) || []) {
+            if ((beltOutputRuns.get(upstream) || new Set()).size === 0) {
+                members.push(...chainOf(upstream));
+            }
+        }
+        return members;
+    };
+
+    // 机器加工：输入端口 run → 输出端口 run，按机器聚合后再按 (from,to) 合并
+    for (const [machineIndex] of specs || []) {
+        const outputRuns = beltOutputRuns.get(machineIndex);
+        if (!outputRuns || outputRuns.size === 0) continue;
+        const machines = chainOf(machineIndex)
+            .map((index) => graph?.machines?.get?.(index))
+            .filter(Boolean);
+        for (const from of sourceRunsOf(machineIndex)) {
             for (const to of outputRuns) {
                 const edge = addEdge(from, to, 'machine');
                 if (!edge) continue;
-                if (machine && !edge.machines.includes(machineIndex)) edge.machines.push(machineIndex);
-                if (machine?.recipeId > 0 && !edge.recipes.includes(machine.recipeId)) edge.recipes.push(machine.recipeId);
+                for (const machine of machines) {
+                    if (!edge.machines.includes(machine.index)) edge.machines.push(machine.index);
+                    if (machine.recipeId > 0 && !edge.recipes.includes(machine.recipeId)) {
+                        edge.recipes.push(machine.recipeId);
+                    }
+                }
             }
         }
     }

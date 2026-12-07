@@ -92,8 +92,48 @@ export function resolveBeltItems(graph, ctx) {
         }
     };
 
+    // ---- 孤立带：没有任何连接、也没被设备贴靠的单独带格 ----
+    //
+    // 社区蓝图里常有作者留下的残段：一节不带上下游的传送带，物品标记甚至指向不存在的
+    // 物品。它不参与物流，带的是什么无所谓——不推断、不因它拒绝整图，只标记
+    // belt.isolated 供静态带流跳过，并给一条提示。
+    const inserterBelts = new Set();
+    for (const ins of graph.inserters.values()) {
+        if (ins.invalid) continue;
+        if (ins.from.kind === 'belt') inserterBelts.add(ins.from.index);
+        if (ins.to.kind === 'belt') inserterBelts.add(ins.to.index);
+    }
+    // 喷涂机/集装机按几何贴带，不走连接索引
+    const deviceBelts = new Set();
+    for (const sprayer of graph.sprayers.values()) {
+        for (const key of ['cargoBelt', 'feedBelt', 'attachedBelt']) {
+            if (sprayer[key]) deviceBelts.add(sprayer[key]);
+        }
+    }
+    for (const piler of graph.pilers.values()) {
+        if (piler.attachedBelt) deviceBelts.add(piler.attachedBelt);
+    }
+    const isolated = new Set();
+    for (const belt of graph.belts.values()) {
+        if (belt.nextBeltIndex === null && belt.upstreamBelts.length === 0
+            && !belt.headSource && !belt.downstream
+            && !inserterBelts.has(belt.index) && !deviceBelts.has(belt.index)) {
+            isolated.add(belt.index);
+        }
+    }
+    if (isolated.size > 0) {
+        const belts = [...isolated].sort((a, b) => a - b);
+        graph.warnings.push({
+            code: ANALYSIS_WARNING.ISOLATED_BELT,
+            severity: 'hint',
+            message: `传送带 ${formatIndexes(belts)} 未连接任何建筑，不参与物流，已跳过`,
+            belts,
+        });
+    }
+
     // ---- 直接证据：带标记 ----
     for (const belt of graph.belts.values()) {
+        if (isolated.has(belt.index)) continue;
         const component = componentOf(belt.index);
         // 分析器只读取 parameters[0] 的物品标记；parameters[1] 的代号/速率不再解释。
         const markerItemId = Number.isInteger(belt.parameters?.[0]) && belt.parameters[0] > 0
@@ -106,35 +146,42 @@ export function resolveBeltItems(graph, ctx) {
     }
 
     // ---- 直接证据：塔槽位 / 喷涂机供料 ----
+    //
+    // 注意 slot 语义：带上的 outputToSlot / inputFromSlot 是**游戏连接端口号**
+    // （见游戏 BlueprintUtils.ReadObjectConn 的 slot 参数），不是塔建筑参数的
+    // 物流槽位下标。对物流站两者多数时候一致，但端口号还可能指向无货物的端口
+    // （例如 391 号塔的 5 号端口），直接拿它索引 slots[] 会读到**别的物品**，
+    // 制造出"同一条带链有两个物品标记"的假冲突。
+    // 因此这里只在端口能对上带自身物品标记时才采信塔槽位；对不上就跳过，
+    // 让带标记/分拣器过滤/配方端口约束继续决定这条链的物品。
     for (const belt of graph.belts.values()) {
         const component = componentOf(belt.index);
+        const markerItemId = Number.isInteger(belt.parameters?.[0]) && belt.parameters[0] > 0
+            ? belt.parameters[0]
+            : 0;
+        const pushStationSlot = (station, slot, direction) => {
+            const entry = station?.slots?.[slot];
+            if (!(entry?.itemId > 0)) return;
+            // 有带标记但对不上 → 端口号与物流槽位不同源，不采信
+            if (markerItemId > 0 && markerItemId !== entry.itemId) return;
+            checkItemKnown(entry.itemId, `塔 ${station.index} 槽位 ${slot} `);
+            pushEvidence(component, entry.itemId, 'station-slot', {
+                beltIndex: belt.index, stationIndex: station.index, slot, direction,
+            });
+            if (direction === 'out' && stationRoleKind(entry.role) === 'unknown') {
+                graph.warnings.push({
+                    code: ANALYSIS_WARNING.EXTERNAL_SUPPLY,
+                    message: `塔 ${station.index} 槽位 ${slot} 的角色 ${entry.role} 未识别`,
+                });
+            }
+        };
         if (belt.downstream?.kind === 'station') {
             const station = graph.stations.get(belt.downstream.index);
-            const slot = belt.record.outputToSlot;
-            const entry = station?.slots[slot];
-            if (entry?.itemId > 0) {
-                checkItemKnown(entry.itemId, `塔 ${station.index} 槽位 ${slot} `);
-                pushEvidence(component, entry.itemId, 'station-slot', {
-                    beltIndex: belt.index, stationIndex: station.index, slot,
-                });
-                if (stationRoleKind(entry.role) === 'unknown') {
-                    graph.warnings.push({
-                        code: ANALYSIS_WARNING.EXTERNAL_SUPPLY,
-                        message: `塔 ${station.index} 槽位 ${slot} 的角色 ${entry.role} 未识别`,
-                    });
-                }
-            }
+            pushStationSlot(station, belt.record.outputToSlot, 'in');
         }
         if (belt.headSource?.kind === 'station') {
             const station = graph.stations.get(belt.headSource.index);
-            const slot = belt.record.inputFromSlot;
-            const entry = station?.slots[slot];
-            if (entry?.itemId > 0) {
-                checkItemKnown(entry.itemId, `塔 ${station.index} 槽位 ${slot} `);
-                pushEvidence(component, entry.itemId, 'station-slot', {
-                    beltIndex: belt.index, stationIndex: station.index, slot,
-                });
-            }
+            pushStationSlot(station, belt.record.inputFromSlot, 'out');
         }
         if (belt.downstream?.kind === 'sprayer') {
             component.feedBelts.push(belt.index);
@@ -210,6 +257,14 @@ export function resolveBeltItems(graph, ctx) {
     const beltItems = new Map();
     const evidence = [];
     for (const component of components.values()) {
+        // 孤立带：物品无意义，不参与推断与带流
+        if (component.belts.every((belt) => isolated.has(belt.index))) {
+            for (const belt of component.belts) {
+                belt.isolated = true;
+                beltItems.set(belt.index, 0);
+            }
+            continue;
+        }
         const directItems = [...new Set(component.evidence.map((entry) => entry.itemId))];
         if (directItems.length > 1) {
             throw new AnalysisError(

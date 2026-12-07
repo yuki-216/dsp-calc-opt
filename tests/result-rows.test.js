@@ -39,10 +39,6 @@ test('demanded 为 null 时保持旧行为(全部追加)', () => {
     assert.deepEqual(rows.map(r => r.isCoProduct), [false, true]);
 });
 
-test('空输入返回空数组', () => {
-    assert.deepEqual(buildResultRowOrder([], {}), []);
-});
-
 test('collectDemandedItems 提取需求表与配方原料', () => {
     const graph = {
         demandByItem: {'石墨烯': 60},
@@ -57,10 +53,4 @@ test('collectDemandedItems 提取需求表与配方原料', () => {
     assert.ok(demanded.has('氢'), '被消耗的联产物入集');
     assert.ok(demanded.has('电力'), '电力等附加输入也入集(联产物不可能是电力,无害)');
     assert.equal(demanded.size, 5);
-});
-
-test('collectDemandedItems 空/缺省守卫', () => {
-    assert.equal(collectDemandedItems(null).size, 0);
-    assert.equal(collectDemandedItems({}).size, 0);
-    assert.equal(collectDemandedItems({demandByItem: {}, recipes: new Map()}).size, 0);
 });

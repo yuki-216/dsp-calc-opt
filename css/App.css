@@ -40,14 +40,17 @@
     height: 32px;
 }
 
+/* 增产模式选项：配色与预览图标环色同源。
+   模式=增产→金色、加速→青色（游戏「额外产出 / 加速生产」两档）；
+   增产剂等级=黄/绿/蓝（Mk.I/II/III，取自游戏内图标主色）。 */
 .pro-mode-speedup:hover,
 .pro-mode-speedup.bg-selected {
-    text-shadow: 0 0 3px #fb7, 0 0 5px #fb7, 0 0 8px #fda, 0 0 10px #fda;
+    text-shadow: 0 0 3px #33d1f2, 0 0 5px #33d1f2, 0 0 8px #8de9fa, 0 0 10px #8de9fa;
 }
 
 .pro-mode-extra-products:hover,
 .pro-mode-extra-products.bg-selected {
-    text-shadow: 0 0 3px #5cf, 0 0 5px #5cf, 0 0 8px #8df, 0 0 10px #8df;
+    text-shadow: 0 0 3px #fab833, 0 0 5px #fab833, 0 0 8px #fcd47a, 0 0 10px #fcd47a;
 }
 
 /* 增产模式 - 分段切换样式 */
@@ -74,17 +77,36 @@
     background-color: #43794a !important;
     color: white !important;
 }
-.pro-mode-option.pro-mode-speedup.pro-mode-active {
-    background-color: #b25f00 !important;
+/* 加速：青色（与图标环色一致） */
+.pro-mode-option.pro-mode-speedup.pro-mode-active,
+.pro-mode-option.pro-mode-speedup.bg-selected {
+    background-color: #17849a !important;
 }
-.pro-mode-option.pro-mode-extra-products.pro-mode-active {
-    background-color: #1f6fbf !important;
+/* 增产：金色（与图标环色一致） */
+.pro-mode-option.pro-mode-extra-products.pro-mode-active,
+.pro-mode-option.pro-mode-extra-products.bg-selected {
+    background-color: #a86f0c !important;
 }
-.pro-mode-option.pro-mode-lens.pro-mode-active {
+.pro-mode-option.pro-mode-lens.pro-mode-active,
+.pro-mode-option.pro-mode-lens.bg-selected {
     background-color: #8f2fd6 !important;
 }
-.pro-mode-option.pro-mode-none.pro-mode-active {
+.pro-mode-option.pro-mode-none.pro-mode-active,
+.pro-mode-option.pro-mode-none.bg-selected {
     background-color: #6b6b6b !important;
+}
+/* 增产剂等级色：Mk.I 金黄 / Mk.II 翠绿 / Mk.III 蓝（与图标环内填充色同源） */
+.pro-mode-option.pro-num-1.bg-selected,
+.pro-mode-option.pro-num-1.pro-mode-active {
+    background-color: #a8680a !important;
+}
+.pro-mode-option.pro-num-2.bg-selected,
+.pro-mode-option.pro-num-2.pro-mode-active {
+    background-color: #067a56 !important;
+}
+.pro-mode-option.pro-num-3.bg-selected,
+.pro-mode-option.pro-num-3.pro-mode-active {
+    background-color: #0b5f8f !important;
 }
 .pro-mode-single {
     width: fit-content;

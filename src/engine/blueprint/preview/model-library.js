@@ -48,7 +48,18 @@ const SKIP_MESH = /(lod[1-9]|-cl$|shadow)/i;
 const isCollisionMesh = (name) => /collider/i.test(name) && !/^hadron-collider(?:-\d+)*$/i.test(name);
 
 /** 按材质名判断类别：玻璃罩之外（特效/遮罩/水面）一律跳过，其余都是机身 */
+/** 玻璃罩：按材质名判定（dsp2b 的模型会出现 `xxx-glass-lod0` 这类带 LOD 后缀的写法） */
 const isGlassPart = (name) => /glass/i.test(name);
+
+/**
+ * 材质名归一化：去掉 dsp2b 导出时加上的 LOD 后缀（`-lod0` / `-lod` / `-lod1` / `-lod2`）。
+ * 我们的 NATIVE_COLORS / ORIGINAL_LIGHT 是按游戏原始材质名建的，
+ * 导入的模型常带后缀：`oil-refinery-lod`、`turret-laser-lod0`、`assembler-mk-1-lod0`。
+ */
+const stripLodSuffix = (name) => name.replace(/-lod\d*$/i, '');
+
+/** 查色表：先精确匹配，再回退到去 LOD 后缀的名字 */
+const lookupTable = (table, name) => table[name] ?? table[stripLodSuffix(name)];
 
 /**
  * 已就绪模型的一个可实例化部件
@@ -254,7 +265,7 @@ export async function collectParts(root, loadMask) {
         const position = source.getAttribute('position');
         if (!position || position.itemSize < 3) return;
         const material = /** @type {THREE.MeshStandardMaterial} */ (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material);
-        const light = ORIGINAL_LIGHT[material.name];
+        const light = lookupTable(ORIGINAL_LIGHT, material.name);
         // 特效面片（光效/水面/遮罩代理）一律跳过：贴图黑底加法叠加需要专用着色，普通渲染会画成脏块
         const lightKind = light && light.kind !== 'emission' ? light.kind : null;
         if (lightKind === 'effect') return;
@@ -262,26 +273,41 @@ export async function collectParts(root, loadMask) {
         if (!lightKind && /(effect|-eff|mask|-water$)/i.test(material.name)) return;
 
         const geometry = source.clone().applyMatrix4(mesh.matrixWorld);
-        const native = NATIVE_COLORS[material.name];
+        const native = lookupTable(NATIVE_COLORS, material.name);
         const dark = /black/i.test(material.name);
         const glass = isGlassPart(material.name);
-        const color = new THREE.Color();
-        if (light?.color && light.kind !== 'emission') color.fromArray(light.color);
-        else if (dark) color.set(0x1c2028);
-        else if (native) color.setRGB(native.color[0], native.color[1], native.color[2], THREE.LinearSRGBColorSpace);
-        else color.copy(material.color ?? new THREE.Color(1, 1, 1));
-        // 玻璃罩：冷色半透明打底，向自身配色偏移 35%（参考实现同款）
+
+        // 颜色策略（对齐 dsp2b）：导入的模型贴图里**已经烘进游戏的 _Color**（约 30% 的像素
+        // 带色相，如 Mk.I 橙 / Mk.II 青 / Mk.III 蓝），所以这里**不再做整体染色**，
+        // 直接用材质原始色（白）× 贴图，颜色由贴图和光照决定。
+        // 只有两类例外需要显式给色：
+        // - 纯黑部件（-black 后缀，贴图无意义）
+        // - 玻璃罩（半透明冷色打底）
+        // 遮罩涂装（native.mask）仍然保留：那是「分区」染色，与整体染色不是一回事。
+        const color = new THREE.Color(1, 1, 1);
+        if (dark) color.set(0x1c2028);
+        // 玻璃罩：冷色半透明打底
         if (glass) color.setRGB(0.42, 0.6, 0.78).lerp(color, 0.35);
 
-        // 免光照 Basic 材质：底色贴图 × 颜色；命中遮罩的原生部件走着色器补丁做分区染色
-        const partMaterial = new THREE.MeshBasicMaterial({
+        // 受光材质（对齐 dsp2b 的 MeshStandardMaterial）：
+        // - 底色贴图 + 材质色；启用地形图自带的自发光贴图（游戏里机器发光的部件靠它）
+        // - 玻璃/特效仍走不受光的 Basic（它们本身是辉光/透明面片，吃光照会变脏）
+        // - emissions 用 Lambert 而非 Standard：我们不需要 PBR 的金属/粗糙度，
+        //   Lambert 更便宜，且与项目"轻量预览"的定位一致
+        const useLighting = !glass;
+        const base = {
             color,
             map: material.map ?? null,
+            emissiveMap: material.emissiveMap ?? null,
             transparent: glass || Boolean(material.transparent),
             opacity: glass ? 0.45 : (material.opacity ?? 1),
             depthWrite: !glass,
             side: material.side ?? THREE.FrontSide,
-        });
+        };
+        const partMaterial = useLighting
+            ? new THREE.MeshLambertMaterial({...base, emissive: new THREE.Color(0xffffff)})
+            : new THREE.MeshBasicMaterial(base);
+        if (useLighting && !base.emissiveMap) partMaterial.emissive.setRGB(0, 0, 0);
         partMaterial.name = material.name; // 保留源材质名，便于诊断配色
         const maskId = native && !glass ? native.mask : null;
         if (maskId) maskTasks.push({partMaterial, maskId, maskTask: loadMask(maskId)});

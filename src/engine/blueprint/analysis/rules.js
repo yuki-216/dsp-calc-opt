@@ -30,8 +30,38 @@ export const DEFENSE_ITEM_MAX = 3010;
 /** 增产剂物品 ID（供料带标记 → 等级） */
 export const PROLIFERATOR_ITEM_LEVEL = {1141: 1, 1142: 2, 1143: 3};
 
-/** 增产模式（机器 parameters[0]，与源项目 ProductionMode 对齐） */
-export const PRODUCTION_MODE = {NONE: 0, SPEED: 1, PRODUCT: 2, LENS: 3};
+/**
+ * 增产模式的语义值（分析器与选中面板用，与计算器的增产模式值同序；**不是蓝图编码**）。
+ *
+ * 游戏里制造设备/研究站只有一个布尔量 forceAccMode——制造设备存 `parameters[0] > 0`，
+ * 研究站存 `parameters[1] == 1`（`BuildingParameters`）——开关在「额外产出」和「加速生产」
+ * 之间切换，没有“未启用”这一档：效果生不生效只看原料有没有被喷涂。见 resolveProductionMode。
+ */
+export const PRODUCTION_MODE = {SPEED: 1, PRODUCT: 2};
+
+/**
+ * 配方能否额外产出：`Proliferator` 位掩码的 bit1（游戏 `RecipeProto.productive`：
+ * 配方非 NonProductive 且所有原料都可增产）。只能加速的配方（X射线裂解、重整精炼、
+ * 重氢分馏…）即使开关停在「额外产出」，游戏也按加速处理。数据集缺这个字段时按可增产。
+ * @param {Object} recipe
+ * @returns {boolean}
+ */
+export function recipeAllowsExtraProduct(recipe) {
+    const mask = recipe?.Proliferator;
+    return !Number.isInteger(mask) || (mask & 2) !== 0;
+}
+
+/**
+ * 机器实际使用的增产模式。
+ * @param {boolean} forceAccMode 强制加速（制造设备 parameters[0] > 0 / 研究站 parameters[1] == 1）
+ * @param {Object} recipe
+ * @returns {number} PRODUCTION_MODE.PRODUCT | PRODUCTION_MODE.SPEED
+ */
+export function resolveProductionMode(forceAccMode, recipe) {
+    return !forceAccMode && recipeAllowsExtraProduct(recipe)
+        ? PRODUCTION_MODE.PRODUCT
+        : PRODUCTION_MODE.SPEED;
+}
 
 /**
  * 增产剂效果（game_data.js 同源）：level → {product, speed}
@@ -43,6 +73,12 @@ export const PROLIFERATOR_EFFECTS = [
     {product: 1.2, speed: 1.5},
     {product: 1.25, speed: 2},
 ];
+
+/**
+ * 每个增产剂可喷涂的货物数，下标为等级（game_data.js「喷涂次数」同源）。
+ * 游戏里喷涂机取 `ItemProto.HpMax` 作为喷涂次数，每喷 1 个货物扣 1 次，与堆叠无关。
+ */
+export const PROLIFERATOR_SPRAY_TIMES = [1, 12, 24, 60];
 
 /** 信号格式：AAAABC = 速率4/喷涂1/层数1；BCAAAA = 喷涂1/层数1/速率4 */
 export const SIGNAL_FORMAT = {AAAABC: 'AAAABC', BCAAAA: 'BCAAAA'};
@@ -83,7 +119,6 @@ export const ANALYSIS_WARNING = {
     MERGE_LAYER_MISMATCH: 'AN_W_MERGE_LAYER_MISMATCH',
     EXTERNAL_SUPPLY: 'AN_W_EXTERNAL_SUPPLY',
     OUTPUT_UNCONNECTED: 'AN_W_OUTPUT_UNCONNECTED',
-    LENS_UNSUPPORTED: 'AN_W_LENS_UNSUPPORTED',
     SPRAYER_FEED_DEFAULT: 'AN_W_SPRAYER_FEED_DEFAULT',
     UNSUPPORTED_BUILDING: 'AN_W_UNSUPPORTED_BUILDING',
     POWER_UNCOVERED: 'AN_W_POWER_UNCOVERED',
@@ -93,6 +128,10 @@ export const ANALYSIS_WARNING = {
     COLLISION_UNVERIFIED: 'AN_W_COLLISION_UNVERIFIED',
     COLLISION_CONSERVATIVE: 'AN_W_COLLISION_CONSERVATIVE',
     BELT_TOO_STEEP: 'AN_W_BELT_TOO_STEEP',
+    /** 物流塔间距不足（游戏 TowerTooClose，与碰撞盒无关的独立规则） */
+    STATION_TOO_CLOSE: 'AN_W_STATION_TOO_CLOSE',
+    /** 孤立带（未连接任何建筑的单独带格）：不参与物流，按提示处理 */
+    ISOLATED_BELT: 'AN_I_ISOLATED_BELT',
 };
 
 /** 携带错误码的分析错误；analyze 捕获后转为 ok:false 报告 */
@@ -338,9 +377,9 @@ export function recipeFullRates(recipe, machineSpeed = 1) {
 }
 
 /**
- * 增产倍率；模式 0 或无等级返回 1。
+ * 增产倍率；无等级、或不是加速/增产模式时返回 1。
  * @param {number} level 0..3
- * @param {number} mode 0..3
+ * @param {number} mode PRODUCTION_MODE
  * @returns {number}
  */
 export function proliferatorMultiplier(level, mode) {

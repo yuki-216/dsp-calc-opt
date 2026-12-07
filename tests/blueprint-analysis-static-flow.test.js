@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
+import {analyzeBlueprint, createAnalysisContext} from '../src/engine/blueprint/analysis/analyze.js';
 import {ANALYSIS_ERROR, ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
@@ -153,7 +153,7 @@ test('增产模式 + 有效喷涂 → 产出乘 1.25', () => {
     const doc = singleMachineDoc({
         inputItem: IRON_ORE,
         outputItem: IRON_PLATE,
-        mode: 2,
+        mode: 0, // 游戏中 parameters[0]=0 → 开关停在「额外产出」
     });
     // 输入带中段放喷涂机；供料带 [1143,0]
     const spray = sprayer(300, {x: 2, y: 0, z: 0});
@@ -168,6 +168,199 @@ test('增产模式 + 有效喷涂 → 产出乘 1.25', () => {
     assert.ok(Math.abs(plate.rate - 75) < 1e-6, `实际 ${plate.rate}`);
     const machineRate = report.diagnostics.machineRates[0];
     assert.equal(machineRate.sprayEffected, true);
+    // 喷涂机消耗 = 被喷涂的铁矿 60/min ÷ Mk.III 喷涂次数 60
+    assert.equal(report.spray.usage.length, 1);
+    assert.equal(report.spray.usage[0].index, 300);
+    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 1) < 1e-6,
+        `实际 ${report.spray.usage[0].feedPerMinute}`);
+});
+
+test('蓝图参数缺省（未写 parameters）= 开关停在额外产出，有喷涂就按增产算', () => {
+    // 游戏里制造设备只存一个 forceAccMode 布尔：parameters[0] > 0 才是强制加速，
+    // 缺省/0 都是「额外产出」。作者不点开关时蓝图里就是 0。
+    const doc = singleMachineDoc({inputItem: IRON_ORE, outputItem: IRON_PLATE});
+    doc.buildings = doc.buildings.map((building) => (building.recipeId > 0
+        ? {...building, parameters: []}
+        : building));
+    doc.buildings.push(sprayer(300, {x: 2, y: 0, z: 0}));
+    doc.buildings.push(belt(301, {x: 10, y: 0, z: 0, parameters: [1143, 0], output: 300}));
+    const report = analyzeBlueprint(makeDoc(doc.buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const machineRate = report.diagnostics.machineRates.find((entry) => entry.index === 100);
+    assert.equal(machineRate.productionMode, 2, '默认应是增产（额外产出）');
+    assert.equal(machineRate.sprayEffected, true);
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    assert.ok(Math.abs(plate.rate - 75) < 1e-6, `实际 ${plate.rate}`);
+});
+
+test('只能加速的配方：开关停在额外产出也按加速算（游戏 productive=false）', () => {
+    // X射线裂解 Proliferator=1（只可加速）。合成数据里把原料设成可减产、配方不可减产
+    const refineCtx = createAnalysisContext({
+        items: [
+            {ID: 8101, Name: '原油'}, {ID: 8102, Name: '精炼油'}, {ID: 8103, Name: '氢'},
+            {ID: 1143, Name: '增产剂 Mk.III'},
+            {ID: 9901, Name: '炼油厂', Speed: 1},
+        ],
+        recipes: [{
+            ID: 9301, Name: 'X射线裂解', Type: 2,
+            Items: [8103], ItemCounts: [1], Results: [8102], ResultCounts: [1],
+            TimeSpend: 60, Proliferator: 1, Factories: [9901],
+        }],
+    });
+    const input = beltChain(1, 3, {y: 0, parameters: [8103, 0]});
+    const output = beltChain(10, 2, {y: 5, parameters: [8102, 0]});
+    const report = analyzeBlueprint(makeDoc([
+        ...input.buildings, ...output.buildings,
+        machine(100, {itemId: 9901, recipeId: 9301, parameters: [0]}),
+        inserter(200, {from: input.last, to: 100}),
+        inserter(201, {from: 100, to: output.first}),
+        sprayer(300, {x: 2, y: 0, z: 0}),
+        belt(301, {x: 10, y: 0, z: 0, parameters: [1143, 0], output: 300}),
+    ]), refineCtx);
+    assert.equal(report.ok, true, report.message);
+    const machineRate = report.diagnostics.machineRates.find((entry) => entry.index === 100);
+    assert.equal(machineRate.productionMode, 1, '不可额外产出的配方应走加速');
+    assert.equal(machineRate.sprayEffected, true);
+    // 加速 ×2：60 craft/min → 120 craft/min；输出黄抓 90/min 是瓶颈，最终 90/min
+    const oil = report.products.find((product) => product.itemId === 8102);
+    assert.ok(Math.abs(oil.rate - 90) < 1e-6, `实际 ${oil.rate}`);
+    assert.ok(Math.abs(machineRate.outputs.get(8102) - 120) < 1e-9, '机器满速产出应是加速后的 120');
+});
+
+test('加速模式 + 有效喷涂 → 原料与产出同比 ×2', () => {
+    const doc = singleMachineDoc({inputItem: IRON_ORE, outputItem: IRON_PLATE, mode: 1});
+    doc.buildings.push(sprayer(300, {x: 2, y: 0, z: 0}));
+    doc.buildings.push(belt(301, {x: 10, y: 0, z: 0, parameters: [1143, 0], output: 300}));
+    // 满负荷 120/min：输入/输出分拣器换成蓝抓（360/min），不让分拣器先成为瓶颈
+    doc.buildings = doc.buildings.map((building) => (building.itemId === 2011
+        ? inserter(building.index, {
+            level: 3, from: building.inputObjIdx, to: building.outputObjIdx, filterId: building.filterId,
+        })
+        : building));
+    const report = analyzeBlueprint(makeDoc(doc.buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    // 熔炉 60/min × 2 = 120/min；输入铁矿同样是 120/min。只放大原料需求、不放大产出的话，
+    // 加速熔炉会被算成“吃 120 矿、出 60 锭”
+    assert.ok(Math.abs(plate.rate - 120) < 1e-6, `实际 ${plate.rate}`);
+    const machineRate = report.diagnostics.machineRates[0];
+    assert.equal(machineRate.productionMode, 1);
+    assert.equal(machineRate.sprayEffected, true);
+    assert.ok(Math.abs(machineRate.rate - 1) < 1e-9);
+    assert.ok(Math.abs(machineRate.inputs.get(IRON_ORE) - 120) < 1e-9);
+    assert.ok(Math.abs(machineRate.outputs.get(IRON_PLATE) - 120) < 1e-9);
+    // 输入带按加速后的需求 120 供料；喷涂机消耗 = 被喷涂的 120 ÷ 60
+    const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
+    assert.ok(Math.abs(flowOf(1) - 120) < 1e-6, `输入带首格 ${flowOf(1)}`);
+    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 2) < 1e-6,
+        `增产剂消耗 ${report.spray.usage[0].feedPerMinute}`);
+    assert.equal(report.bottlenecks.some((entry) => entry.type === 'sorter'), false);
+});
+
+test('喷涂机从供料带按消耗取货：供料带流量 = 被喷涂货物流量 ÷ 喷涂次数', () => {
+    const output = beltChain(10, 2, {y: 5});
+    const buildings = [
+        // 货物带：铁矿 60/min 经过喷涂机后进熔炉
+        belt(1, {x: 10, y: 10, z: 0, yaw: 0, parameters: [IRON_ORE, 0], output: 2}),
+        belt(2, {x: 10, y: 11, z: 0, yaw: 0}),
+        sprayer(5, {x: 10, y: 10, z: 0}),
+        // 高处供料带（原生 addon1）：喷涂机的取货格是第 3 格
+        belt(3, {x: 8, y: 9, z: 1, yaw: 90, parameters: [1143, 0], output: 4}),
+        belt(4, {x: 9, y: 9, z: 1, yaw: 90, output: 6}),
+        belt(6, {x: 10, y: 9, z: 1, yaw: 90, output: 7}),
+        belt(7, {x: 11, y: 9, z: 1, yaw: 90}),
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: 0}),
+        inserter(200, {from: 2, to: 100}),
+        inserter(201, {from: 100, to: output.first, filterId: IRON_PLATE}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.equal(report.spray.level, 3);
+    const usage = report.diagnostics.sprayerUsage;
+    assert.equal(usage.length, 1);
+    assert.equal(usage[0].index, 5);
+    assert.ok(Math.abs(usage[0].itemsPerMinute - 60) < 1e-6, `被喷涂货物 ${usage[0].itemsPerMinute}`);
+    assert.ok(Math.abs(usage[0].feedPerMinute - 1) < 1e-6, `增产剂消耗 ${usage[0].feedPerMinute}`);
+    // 供料带只送消耗量：取货格上游 1/min，下游被取空
+    const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
+    assert.ok(Math.abs(flowOf(3) - 1) < 1e-6, `供料带首格 ${flowOf(3)}`);
+    assert.ok(Math.abs(flowOf(4) - 1) < 1e-6, `取货格上游 ${flowOf(4)}`);
+    assert.equal(flowOf(7), 0);
+});
+
+test('货物已被上游喷涂机喷过：下游喷涂机不再消耗增产剂', () => {
+    const output = beltChain(10, 2, {y: 5});
+    const buildings = [
+        belt(1, {x: 10, y: 10, z: 0, yaw: 0, parameters: [IRON_ORE, 0], output: 2}),
+        belt(2, {x: 10, y: 11, z: 0, yaw: 0, output: 8}),
+        belt(8, {x: 10, y: 12, z: 0, yaw: 0}),
+        sprayer(5, {x: 10, y: 10, z: 0}),
+        sprayer(9, {x: 10, y: 12, z: 0}),
+        belt(3, {x: 8, y: 9, z: 1, yaw: 90, parameters: [1143, 0], output: 4}),
+        belt(4, {x: 9, y: 9, z: 1, yaw: 90, output: 6}),
+        belt(6, {x: 10, y: 9, z: 1, yaw: 90}),
+        // 第二台喷涂机的供料带：独立一条（其 addon1 位置），同样标记 Mk.III
+        belt(13, {x: 10, y: 11, z: 1, yaw: 90, parameters: [1143, 0], output: 14}),
+        belt(14, {x: 11, y: 11, z: 1, yaw: 90}),
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: 0}),
+        inserter(200, {from: 8, to: 100}),
+        inserter(201, {from: 100, to: output.first, filterId: IRON_PLATE}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const usage = new Map(report.diagnostics.sprayerUsage.map((entry) => [entry.index, entry]));
+    assert.ok(Math.abs(usage.get(5).feedPerMinute - 1) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
+    assert.equal(usage.get(9).feedPerMinute, 0);
+    const secondFeed = report.diagnostics.beltUtilization.filter((cell) => cell.index === 13 || cell.index === 14);
+    assert.equal(secondFeed.length, 2);
+    assert.ok(secondFeed.every((cell) => cell.flow === 0), '第二台喷涂机的供料带应无流量');
+});
+
+test('供料带中途分出带↔带转送：转送按目标需求走，整条供料带不被灌满', () => {
+    const outputA = beltChain(10, 2, {y: 5});
+    const outputB = beltChain(30, 2, {y: 15});
+    const buildings = [
+        // 两条货物带：铁矿 60/min 各经一台喷涂机后进熔炉
+        belt(1, {x: 10, y: 10, z: 0, yaw: 0, parameters: [IRON_ORE, 0], output: 2}),
+        belt(2, {x: 10, y: 11, z: 0, yaw: 0}),
+        belt(41, {x: 10, y: 20, z: 0, yaw: 0, parameters: [IRON_ORE, 0], output: 42}),
+        belt(42, {x: 10, y: 21, z: 0, yaw: 0}),
+        sprayer(5, {x: 10, y: 10, z: 0}),
+        sprayer(9, {x: 10, y: 20, z: 0}),
+        // 主供料带：经过喷涂机 5 的取货格后，由带↔带分拣器转送给第二条供料带
+        belt(3, {x: 8, y: 9, z: 1, yaw: 90, parameters: [1143, 0], output: 4}),
+        belt(4, {x: 9, y: 9, z: 1, yaw: 90, output: 6}),
+        belt(6, {x: 10, y: 9, z: 1, yaw: 90, output: 7}),
+        belt(7, {x: 11, y: 9, z: 1, yaw: 90}),
+        belt(13, {x: 9, y: 19, z: 1, yaw: 90, output: 14}),
+        belt(14, {x: 10, y: 19, z: 1, yaw: 90, output: 15}),
+        belt(15, {x: 11, y: 19, z: 1, yaw: 90}),
+        inserter(310, {from: 7, to: 13}),
+        ...outputA.buildings, ...outputB.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: 0}),
+        machine(101, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: 0, y: 10}),
+        inserter(200, {from: 2, to: 100}),
+        inserter(201, {from: 100, to: outputA.first, filterId: IRON_PLATE}),
+        inserter(202, {from: 42, to: 101}),
+        inserter(203, {from: 101, to: outputB.first, filterId: IRON_PLATE}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const usage = new Map(report.diagnostics.sprayerUsage.map((entry) => [entry.index, entry]));
+    assert.ok(Math.abs(usage.get(5).feedPerMinute - 1) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
+    assert.ok(Math.abs(usage.get(9).feedPerMinute - 1) < 1e-6, `第二台靠转送供料 ${usage.get(9).feedPerMinute}`);
+    const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
+    // 整条供料带只送两台的消耗 2/min；转送若按无限需求，首格会被灌到满带速 360
+    assert.ok(Math.abs(flowOf(3) - 2) < 1e-6, `主供料带首格 ${flowOf(3)}`);
+    assert.ok(Math.abs(flowOf(6) - 1) < 1e-6, `取货格下游 ${flowOf(6)}`);
+    assert.equal(flowOf(7), 0);
+    assert.ok(Math.abs(flowOf(13) - 1) < 1e-6, `转送目标首格 ${flowOf(13)}`);
+    assert.equal(flowOf(15), 0);
+    // 两台熔炉都吃到 Mk.III 增产：铁块 75/min × 2
+    const plate = report.products.find((product) => product.itemId === IRON_PLATE);
+    assert.ok(Math.abs(plate.rate - 150) < 1e-6, `实际 ${plate.rate}`);
 });
 
 test('带环 → AN_E_UNSUPPORTED_FLOW，不输出产量', () => {
@@ -273,4 +466,234 @@ test('堆叠研究站按层数放大产能；带↔带输出末端计入最终�
     const root = report.diagnostics.machineRates.find((machineRate) => machineRate.index === 100);
     assert.equal(root.stackSize, 2);
     assert.equal(root.rate, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 机器↔机器直连分拣器（熔炉直连制造台，不经传送带）
+// ---------------------------------------------------------------------------
+
+const GEAR = itemId('齿轮');
+const GEAR_RECIPE = recipeId('齿轮', 4);
+const MAGNET_RECIPE = recipeId('磁铁', 1);
+const COIL = itemId('磁线圈');
+const COIL_RECIPE = recipeId('磁线圈', 4);
+
+const rateOf = (report, index) => report.diagnostics.machineRates.find((entry) => entry.index === index);
+const sorterFlow = (report, index) => report.diagnostics.sorterUtilization.find((entry) => entry.index === index);
+
+/** 铁矿带 → 熔炉(铁块) → 直连分拣器 300 → 制造台 Mk.I(齿轮) → 输出带 */
+function directLinkDoc(linkOptions = {}) {
+    const input = beltChain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const output = beltChain(10, 2, {y: 5});
+    return makeDoc([
+        ...input.buildings, ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE}),
+        machine(101, {itemId: 2303, recipeId: GEAR_RECIPE, x: 8, y: 0}),
+        inserter(200, {from: input.last, to: 100}),
+        inserter(300, {from: 100, to: 101, ...linkOptions}),
+        inserter(301, {from: 101, to: output.first, filterId: GEAR}),
+    ]);
+}
+
+test('机器↔机器直连：熔炉的铁块直接进制造台，按目标需求搬运', () => {
+    const report = analyzeBlueprint(directLinkDoc(), ctx);
+    assert.equal(report.ok, true, report.message);
+    const ignored = report.warnings.find((warning) =>
+        warning.code === ANALYSIS_WARNING.UNSUPPORTED_BUILDING && warning.message.includes('分拣器 300'));
+    assert.equal(ignored, undefined, '直连分拣器不应再被忽略');
+    const gear = report.products.find((product) => product.itemId === GEAR);
+    assert.ok(gear, '应产出齿轮');
+    // 制造台 Mk.I 0.75 速：45 craft/min，只需铁块 45/min；熔炉跟着降到 0.75
+    assert.ok(Math.abs(gear.rate - 45) < 1e-6, `实际 ${gear.rate}`);
+    assert.ok(Math.abs(rateOf(report, 101).rate - 1) < 1e-9);
+    assert.ok(Math.abs(rateOf(report, 100).rate - 0.75) < 1e-9);
+    assert.ok(Math.abs(sorterFlow(report, 300).flow - 45) < 1e-9);
+    // 运行图：熔炉没有输出带，它的输入带链接到制造台的产物带链，两台机器并作一条边
+    const {nodes, edges} = report.diagnostics.runGraph;
+    const machineEdges = edges.filter((edge) => edge.kind === 'machine');
+    assert.equal(machineEdges.length, 1);
+    const nodeName = (id) => nodes.find((node) => node.id === id).itemName;
+    assert.equal(nodeName(machineEdges[0].from), '铁矿');
+    assert.equal(nodeName(machineEdges[0].to), '齿轮');
+    assert.deepEqual(machineEdges[0].machines, [101, 100]);
+    assert.deepEqual(machineEdges[0].recipes, [GEAR_RECIPE, IRON_RECIPE]);
+});
+
+test('直连分拣器运力不足：距 3 黄抓 30/min 卡住制造台，报告分拣器瓶颈', () => {
+    const report = analyzeBlueprint(directLinkDoc({distance: 3}), ctx);
+    assert.equal(report.ok, true, report.message);
+    const gear = report.products.find((product) => product.itemId === GEAR);
+    assert.ok(Math.abs(gear.rate - 30) < 1e-6, `实际 ${gear.rate}`);
+    assert.ok(Math.abs(rateOf(report, 101).rate - 30 / 45) < 1e-9);
+    const sorter = report.bottlenecks.find((entry) => entry.type === 'sorter' && entry.index === 300);
+    assert.ok(sorter, JSON.stringify(report.bottlenecks));
+    assert.ok(sorter.utilization >= 0.999);
+});
+
+test('一个源直连两台机器：按权重平分，不会先到先得锁死一侧', () => {
+    // 磁铁炉 100/101/102 各产 40/min，101 同时直连两台磁线圈台 110/111。
+    // 两台磁线圈台满速各需磁铁 90/min，铜块管够 → 各拿 60，三台炉全部满速。
+    // 先到先得会让 110 独占 101 的产出，111 拿不够而降速，连带 102 停在半速。
+    const ore = beltChain(1, 6, {y: 0, parameters: [IRON_ORE, 0]});
+    const copper = beltChain(10, 6, {y: 3, parameters: [COPPER_PLATE, 0]});
+    const outA = beltChain(20, 2, {y: 6});
+    const outB = beltChain(30, 2, {y: 9});
+    const buildings = [
+        ...ore.buildings, ...copper.buildings, ...outA.buildings, ...outB.buildings,
+        machine(100, {itemId: 2302, recipeId: MAGNET_RECIPE}),
+        machine(101, {itemId: 2302, recipeId: MAGNET_RECIPE, y: 1}),
+        machine(102, {itemId: 2302, recipeId: MAGNET_RECIPE, y: 2}),
+        machine(110, {itemId: 2303, recipeId: COIL_RECIPE, y: 6}),
+        machine(111, {itemId: 2303, recipeId: COIL_RECIPE, y: 9}),
+        inserter(200, {from: ore.first + 1, to: 100}),
+        inserter(201, {from: ore.first + 2, to: 101}),
+        inserter(202, {from: ore.first + 3, to: 102}),
+        inserter(300, {from: 100, to: 110, distance: 2}),
+        inserter(301, {from: 101, to: 110, distance: 2}),
+        inserter(302, {from: 101, to: 111, distance: 2}),
+        inserter(303, {from: 102, to: 111, distance: 2}),
+        inserter(210, {from: copper.first + 1, to: 110}),
+        inserter(211, {from: copper.first + 2, to: 111}),
+        inserter(220, {from: 110, to: outA.first, filterId: COIL}),
+        inserter(221, {from: 111, to: outB.first, filterId: COIL}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    for (const index of [100, 101, 102]) {
+        assert.ok(Math.abs(rateOf(report, index).rate - 1) < 1e-9, `磁铁炉 ${index} 应满速`);
+    }
+    for (const index of [110, 111]) {
+        assert.ok(Math.abs(rateOf(report, index).rate - 60 / 90) < 1e-9, `磁线圈台 ${index} 拿到 60/min`);
+    }
+    assert.ok(Math.abs(sorterFlow(report, 300).flow - 40) < 1e-9);
+    assert.ok(Math.abs(sorterFlow(report, 301).flow - 20) < 1e-9);
+    assert.ok(Math.abs(sorterFlow(report, 302).flow - 20) < 1e-9);
+    assert.ok(Math.abs(sorterFlow(report, 303).flow - 40) < 1e-9);
+    const coil = report.products.find((product) => product.itemId === COIL);
+    assert.ok(Math.abs(coil.rate - 120) < 1e-6, `实际 ${coil.rate}`);
+});
+
+test('直连的目标配方不需要源的产物：警告并忽略，不算物流', () => {
+    const copper = beltChain(10, 3, {y: 3, parameters: [COPPER_PLATE, 0]});
+    const output = beltChain(20, 2, {y: 6});
+    // 熔炉产铁块，磁线圈台只要磁铁和铜块：游戏里这条分拣器永远取不到货
+    const report = analyzeBlueprint(makeDoc([
+        ...copper.buildings, ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, x: 8, y: 0}),
+        machine(101, {itemId: 2303, recipeId: COIL_RECIPE}),
+        inserter(300, {from: 100, to: 101}),
+        inserter(210, {from: copper.last, to: 101}),
+        inserter(220, {from: 101, to: output.first, filterId: COIL}),
+    ]), ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.ok(report.warnings.some((warning) =>
+        warning.code === ANALYSIS_WARNING.UNSORTED_FLOW && warning.message.includes('分拣器 300')));
+    assert.ok(rateOf(report, 101).rate < 1e-9, '磁铁没有来源，磁线圈台停机');
+    assert.equal(sorterFlow(report, 300), undefined);
+});
+
+test('直连分拣器的过滤物品不在「源产物 ∩ 目标原料」→ AN_E_ITEM_CONFLICT', () => {
+    const report = analyzeBlueprint(directLinkDoc({filterId: COPPER_PLATE}), ctx);
+    assert.equal(report.ok, false);
+    assert.equal(report.code, ANALYSIS_ERROR.ITEM_CONFLICT);
+});
+
+test('白抓的两端都是机器：没有带速可依，仍按无效端点组合忽略', () => {
+    const report = analyzeBlueprint(directLinkDoc({level: 4}), ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.ok(report.warnings.some((warning) =>
+        warning.code === ANALYSIS_WARNING.UNSUPPORTED_BUILDING && warning.message.includes('分拣器 300')));
+    assert.ok(rateOf(report, 101).rate < 1e-9, '铁块没有来源，制造台停机');
+});
+
+test('机器↔机器直连成环 → AN_E_UNSUPPORTED_FLOW', () => {
+    const loopCtx = createAnalysisContext({
+        items: [{ID: 8002, Name: '甲'}, {ID: 8003, Name: '乙'}, {ID: 9901, Name: '合成炉', Speed: 1}],
+        recipes: [
+            {ID: 9101, Name: '乙变甲', Type: 1, Items: [8003], ItemCounts: [1], Results: [8002], ResultCounts: [1], TimeSpend: 60},
+            {ID: 9102, Name: '甲变乙', Type: 1, Items: [8002], ItemCounts: [1], Results: [8003], ResultCounts: [1], TimeSpend: 60},
+        ],
+    });
+    const report = analyzeBlueprint(makeDoc([
+        machine(100, {itemId: 9901, recipeId: 9101}),
+        machine(101, {itemId: 9901, recipeId: 9102, x: 8, y: 0}),
+        inserter(300, {from: 100, to: 101}),
+        inserter(301, {from: 101, to: 100}),
+    ]), loopCtx);
+    assert.equal(report.ok, false);
+    assert.equal(report.code, ANALYSIS_ERROR.UNSUPPORTED_FLOW);
+    assert.deepEqual(report.products, []);
+});
+
+test('无过滤直连有多个候选物品：运力按目标满负荷需求分摊，给提示', () => {
+    // 合成炉：原矿 → 粗锭 + 副气；合成台：粗锭 + 副气 → 精件。一条黄抓搬两种物品
+    const multiCtx = createAnalysisContext({
+        items: [
+            {ID: 8001, Name: '原矿'}, {ID: 8002, Name: '粗锭'}, {ID: 8003, Name: '副气'}, {ID: 8004, Name: '精件'},
+            {ID: 9901, Name: '合成炉', Speed: 1}, {ID: 9902, Name: '合成台', Speed: 1},
+        ],
+        recipes: [
+            {ID: 9201, Name: '合成冶炼', Type: 1, Items: [8001], ItemCounts: [1],
+                Results: [8002, 8003], ResultCounts: [1, 1], TimeSpend: 60},
+            {ID: 9202, Name: '合成加工', Type: 4, Items: [8002, 8003], ItemCounts: [1, 1],
+                Results: [8004], ResultCounts: [1], TimeSpend: 60},
+        ],
+    });
+    const input = beltChain(1, 3, {y: 0, parameters: [8001, 0]});
+    const output = beltChain(10, 2, {y: 5});
+    const report = analyzeBlueprint(makeDoc([
+        ...input.buildings, ...output.buildings,
+        machine(100, {itemId: 9901, recipeId: 9201}),
+        machine(101, {itemId: 9902, recipeId: 9202, x: 8, y: 0}),
+        inserter(200, {from: input.last, to: 100}),
+        inserter(300, {from: 100, to: 101}), // 距 1 黄抓 90/min：粗锭、副气各 45
+        inserter(301, {from: 101, to: output.first, filterId: 8004}),
+    ]), multiCtx);
+    assert.equal(report.ok, true, report.message);
+    const hint = report.warnings.find((warning) =>
+        warning.code === ANALYSIS_WARNING.UNSORTED_FLOW && warning.message.includes('分拣器 300'));
+    assert.ok(hint, JSON.stringify(report.warnings));
+    assert.equal(hint.severity, 'hint');
+    assert.ok(hint.message.includes('粗锭') && hint.message.includes('副气'));
+    const fine = report.products.find((product) => product.itemId === 8004);
+    assert.ok(Math.abs(fine.rate - 45) < 1e-6, `实际 ${fine.rate}`);
+    assert.ok(Math.abs(sorterFlow(report, 300).flow - 90) < 1e-9);
+    const sorter = report.bottlenecks.find((entry) => entry.type === 'sorter' && entry.index === 300);
+    assert.ok(sorter, '分拣器满载应报告为瓶颈');
+});
+
+// ---------------------------------------------------------------------------
+// 需求运力口径 beltDemand（与 F/C 实际负载并存）
+// ---------------------------------------------------------------------------
+
+test('beltDemand：需求按「该格及下游取料事件满负荷需求」的后缀和递减', () => {
+    // 一条带上两台熔炉各取 60/min（满负荷），链首供 360
+    const buildings = [];
+    const input = beltChain(1, 6, {y: 0, parameters: [IRON_ORE, 0]});
+    buildings.push(...input.buildings);
+    for (let i = 0; i < 2; i += 1) {
+        const out = beltChain(10 + i * 5, 2, {y: 5 + i * 2});
+        buildings.push(...out.buildings);
+        buildings.push(machine(100 + i, {itemId: 2302, recipeId: IRON_RECIPE}));
+        buildings.push(inserter(200 + i, {from: input.first + 1 + i * 2, to: 100 + i}));
+        buildings.push(inserter(210 + i, {from: 100 + i, to: out.first}));
+    }
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const demand = report.diagnostics.beltDemand;
+    assert.ok(Array.isArray(demand) && demand.length > 0, '应输出 beltDemand');
+    const byIndex = new Map(demand.map((e) => [e.index, e]));
+    // 逐格需求单调不增（后缀和）
+    const cells = input.buildings.map((b) => byIndex.get(b.index)).filter(Boolean);
+    for (let i = 1; i < cells.length; i += 1) {
+        assert.ok(cells[i].demand <= cells[i - 1].demand + 1e-9,
+            `需求应沿链递减：cell${i - 1}=${cells[i - 1].demand} → cell${i}=${cells[i].demand}`);
+    }
+    // 链首需求 = 两台满负荷 60 + 60
+    assert.ok(Math.abs(cells[0].demand - 120) < 1e-6, `链首需求 ${cells[0].demand}`);
+    // 需求口径 ≠ 实际流量口径（F/C）：这里带容量 360，实际流量 120
+    assert.equal(cells[0].capacity, 360);
+    const actual = report.diagnostics.beltUtilization.find((c) => c.index === cells[0].index);
+    assert.ok(Math.abs(actual.flow - 120) < 1e-6);
+    assert.ok(Math.abs(actual.utilization - 120 / 360) < 1e-9);
 });

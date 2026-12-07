@@ -71,7 +71,7 @@ export function buildFailureReport({doc, graph, code, message, warnings, unsuppo
         stats: buildStats(doc, graph),
         products: [],
         bottlenecks: [],
-        spray: {level: 0, sources: []},
+        spray: {level: 0, sources: [], usage: []},
         power: null,
         collision: null,
         warnings: warnings || graph?.warnings || [],

@@ -56,6 +56,7 @@ export function analyzeCollision(graph, options = {}) {
     }
     checkInserterGeometry(graph, conflicts, ew);
     checkInserterPairs(graph, catalog, conflicts, unverified, ew);
+    const stationWarnings = checkStationSpacing(graph, ew);
 
     const warnings = [];
     if (conflicts.length > 0) {
@@ -65,6 +66,7 @@ export function analyzeCollision(graph, options = {}) {
             message: `源项目离线模型判定 ${conflicts.length} 处冲突（首个：${first.message}）`,
         });
     }
+    warnings.push(...stationWarnings);
     const steepCount = unverified.filter((entry) => entry.reason === 'belt-too-steep').length;
     if (steepCount > 0) {
         warnings.push({
@@ -615,6 +617,91 @@ function inserterDynamicBox(inserter, base, ew = {}) {
 
 function isBelt(itemId) {
     return itemId >= 2001 && itemId <= 2003;
+}
+
+// ---------------------------------------------------------------------------
+// 物流塔间距（与碰撞盒无关的独立规则）
+// ---------------------------------------------------------------------------
+
+/**
+ * 物流塔专属间距阈值（平方距离，米²）——**不是碰撞盒，是纯距离检查**。
+ *
+ * 来源：`BuildTool_BlueprintPaste.CheckBuildConditions` 的 `if (desc.isStation)` 分支。
+ * 游戏在那里遍历三个来源（世界已有 stationPool / 待建 prebuildPool / 蓝图内 bpPool），
+ * 用**平方距离**与阈值比较，命中即 `EBuildCondition.TowerTooClose`：
+ *
+ * ```
+ * float num67 = 225f;    // 15²  普通物流站 ↔ 普通物流站
+ * float num68 = 625f;    // 25²  采矿机（大矿机）
+ * float num69 = 841f;    // 29²  任一方是星际物流塔
+ * float num70 = 14297f;  // ≈119.57²  轨道采集器
+ * num69 = (isCollectStation ? num70 : num69);
+ * float num72 = ((other.isStellar || self.isStellarStation) ? num69 : num67);
+ * if ((otherPos - lpos).sqrMagnitude < num72) → TowerTooClose
+ * ```
+ *
+ * **关键点**：这条规则和 `buildColliders`（OBB/SAT 碰撞）是两套独立机制。
+ * 塔的建造盒只有 8×26×5.5 左右，但间距要求是 15/29 m —— 远大于盒子，
+ * 所以两个塔"盒子没碰"并不代表游戏认为能放下。
+ *
+ * 本函数只检查**蓝图内**的塔与塔之间（跨蓝图/世界已有塔需要世界数据，不在范围内）。
+ *
+ * @returns {Array<{code: string, message: string}>}
+ */
+export function checkStationSpacing(graph, ew = {}) {
+    const warnings = [];
+    const stations = [...(graph.stations?.values?.() ?? [])].sort((a, b) => a.index - b.index);
+    if (stations.length < 2) return warnings;
+
+    /** 轨道采集器（模型 371）：119.57² 阈值 */
+    const COLLECT_STATION = 2107;
+    /** 采矿机（大矿机）：25² 阈值 */
+    const VEIN_COLLECTOR = 2306;
+    /** 星际物流塔：与任何塔都要 29² */
+    const STELLAR_STATION = 2104;
+
+    /**
+     * 两座塔之间的最小间距平方。对应游戏：
+     *   num72 = ((other.isStellar || self.isStellarStation) ? num69 : num67)
+     * 其中 num69=841（29²）覆盖"任一方是星际塔"，num67=225（15²）是普通站。
+     * 采矿机/轨道采集器各自有独立分支。
+     */
+    const threshold2 = (itemA, itemB) => {
+        if (itemA === COLLECT_STATION || itemB === COLLECT_STATION) return 14297;
+        if (itemA === VEIN_COLLECTOR || itemB === VEIN_COLLECTOR) return 625;
+        if (itemA === STELLAR_STATION || itemB === STELLAR_STATION) return 841;
+        return 225;
+    };
+
+    const points = stations.map((s) => ({
+        station: s,
+        point: blueprintPointToMeters(s.record.localOffset, ew),
+    }));
+
+    for (let i = 0; i < points.length; i += 1) {
+        for (let j = i + 1; j < points.length; j += 1) {
+            const a = points[i];
+            const b = points[j];
+            if (a.station.record.areaIndex !== b.station.record.areaIndex) continue;
+            const dx = a.point.x - b.point.x;
+            const dy = a.point.y - b.point.y;
+            const dz = a.point.z - b.point.z;
+            const distance2 = dx * dx + dy * dy + dz * dz;
+            const limit2 = threshold2(a.station.itemId, b.station.itemId);
+            if (distance2 >= limit2) continue;
+            const distance = Math.sqrt(distance2);
+            const minimum = Math.sqrt(limit2);
+            warnings.push({
+                code: ANALYSIS_WARNING.STATION_TOO_CLOSE,
+                message: `物流塔 ${a.station.index} 与 ${b.station.index} 间距 ${distance.toFixed(1)} m，`
+                    + `小于游戏要求的 ${minimum} m（原生 TowerTooClose；纯距离检查，与碰撞盒无关）`,
+                stations: [a.station.index, b.station.index],
+                distance: Math.round(distance * 100) / 100,
+                minimum,
+            });
+        }
+    }
+    return warnings;
 }
 
 function isInserter(itemId) {

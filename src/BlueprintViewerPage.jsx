@@ -4,7 +4,9 @@ import BlueprintPreviewPanel from './BlueprintPreviewPanel';
 import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
 import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
+import SelectedBuildingPanel from './SelectedBuildingPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
+import {persistGet, persistRemove, persistSet} from './sandbox.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
 import atlasGenesisBook from '../icon/GenesisBook.json';
@@ -38,13 +40,39 @@ const rawDataBySource = Object.fromEntries(
         .map(([p, v]) => [p.replace(/^.*\/data\//, '').replace(/\.json$/, ''), v]),
 );
 
+/**
+ * 预览区高度（px）。预览在页面最上方、高度不随下方面板展开变化，
+ * 这样展开/收起分析、优化面板时 3D 画面完全不动。
+ * 底部手柄可上下拖动改高度（双击复位），拖后的值持久化到 localStorage。
+ */
+const PREVIEW_HEIGHT = 480;
+const PREVIEW_MIN_HEIGHT = 240;
+const PREVIEW_HEIGHT_KEY = 'bp-preview-height';
+
 /** 大蓝图提示阈值：纯展示策略，不限制预览打开（docs/蓝图生成与布局.md §8） */
 const SLOW_PREVIEW_THRESHOLD = 10000;
 
 export default function BlueprintViewerPage({onBack}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
-    const [showGrid, set_showGrid] = useState(true);
+    // 格点常开（不再提供开关）：球面经纬网/平面网格是判断落位与对齐的基准
+    const showGrid = true;
+    const [beltFlow, set_belt_flow] = useState(true);
+    /** 货物流模式：'flow-through' 末端湮灭 | 'jam' 堵塞（v2） */
+    const [cargoMode, set_cargo_mode] = useState('flow-through');
+    // 系统要求减少动态效果时，默认关掉传送带流动（用户仍可手动开启）
+    const [reducedMotion, set_reduced_motion] = useState(false);
+    useEffect(() => {
+        if (typeof matchMedia === 'undefined') return undefined;
+        const mq = matchMedia('(prefers-reduced-motion: reduce)');
+        const apply = () => {
+            set_reduced_motion(mq.matches);
+            if (mq.matches) set_belt_flow(false);
+        };
+        apply();
+        mq.addEventListener('change', apply);
+        return () => mq.removeEventListener('change', apply);
+    }, []);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
     const [input, set_input] = useState('');
     const [editing_input, set_editing_input] = useState(false);
@@ -57,8 +85,72 @@ export default function BlueprintViewerPage({onBack}) {
     const [buildAnimSpeed, set_build_anim_speed] = useState(1);
     const [autoPlayToken, set_auto_play_token] = useState(0);
     const [blueprintSettings, set_blueprint_settings] = useState(DEFAULT_BLUEPRINT_SETTINGS);
+    // 3D 里点击选中建筑 → 侧栏详情（{indexes, primary, building} | null）
+    const [selection, set_selection] = useState(null);
     const panelRef = useRef(null);
     const fileInputRef = useRef(null);
+
+    // 预览高度可拖：初值取上次拖动结果（沙盒窗口走 sessionStorage，见 sandbox.js）
+    const [previewHeight, set_preview_height] = useState(() => {
+        const saved = Number(persistGet(PREVIEW_HEIGHT_KEY));
+        return Number.isFinite(saved) && saved >= PREVIEW_MIN_HEIGHT ? saved : PREVIEW_HEIGHT;
+    });
+    const previewDragRef = useRef(null);
+    // 双击判定基准时间戳：pointerdown 常被 preventDefault，个别内核因此不再派发 dblclick
+    const lastResizeDownRef = useRef(0);
+
+    // 双击复位：时间戳判定与 onDoubleClick 两条路都保留，谁先到谁生效（复位是幂等的）。
+    const reset_preview_height = () => {
+        previewDragRef.current = null;
+        set_preview_height(PREVIEW_HEIGHT);
+        persistRemove(PREVIEW_HEIGHT_KEY);
+    };
+
+    // 拖动期间在 window 上监听：蓝图分析是同步重活，元素级 pointermove 会被卡掉/丢帧，
+    // 窗口级监听能补齐拖动中断后的事件，指针离开手柄也不断线。
+    const handle_resize_start = (event) => {
+        if (event.button !== 0) return;
+        const now = event.timeStamp || performance.now();
+        const isDoubleClick = now - lastResizeDownRef.current < 350;
+        lastResizeDownRef.current = now;
+        if (isDoubleClick) {
+            reset_preview_height();
+            return;
+        }
+        event.preventDefault();
+        const drag = {
+            pointerId: event.pointerId,
+            startY: event.clientY,
+            startHeight: previewHeight,
+            currentHeight: previewHeight,
+        };
+        previewDragRef.current = drag;
+
+        const onMove = (moveEvent) => {
+            if (moveEvent.pointerId !== drag.pointerId) return;
+            const dragState = previewDragRef.current;
+            if (!dragState) return;
+            // 上限给到 1.5 倍视口高：再大就只能靠页面滚动看完整，拖拽已失去意义
+            const maxHeight = Math.max(PREVIEW_MIN_HEIGHT + 100, Math.round(window.innerHeight * 1.5));
+            const next = Math.round(
+                Math.min(maxHeight, Math.max(PREVIEW_MIN_HEIGHT, dragState.startHeight + moveEvent.clientY - dragState.startY)),
+            );
+            dragState.currentHeight = next;
+            set_preview_height(next);
+        };
+        const onUp = (upEvent) => {
+            if (upEvent.pointerId !== drag.pointerId) return;
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            const dragState = previewDragRef.current;
+            previewDragRef.current = null;
+            if (dragState) persistSet(PREVIEW_HEIGHT_KEY, String(dragState.currentHeight));
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+    };
 
     // 游戏数据查询：名称映射 + 配方图标解析（recipeId → 主产物 → IconName → 图集坐标，回退链同 UI）
     const gameDataLookup = useMemo(() => {
@@ -69,6 +161,7 @@ export default function BlueprintViewerPage({onBack}) {
         const chain = [sourceName, 'Vanilla'].filter((v, i, a) => a.indexOf(v) === i);
         return {
             itemName: (id) => itemById.get(id)?.Name || ('#' + id),
+            recipeName: (id) => recipeById.get(id)?.Name || null,
             resolveIcon: (recipeId) => {
                 const productId = recipeById.get(recipeId)?.Results?.[0];
                 const iconKey = productId ? itemById.get(productId)?.IconName : null;
@@ -101,8 +194,42 @@ export default function BlueprintViewerPage({onBack}) {
         itemName: gameDataLookup.itemName,
     }), [gameDataLookup]);
 
+    /**
+     * 单机满速速率（分析失败时的兜底）：配方 TimeSpend（tick, 60/s）× 机器 Speed。
+     * 返回与 report.diagnostics.machineRates 同形状，面板无需分叉。
+     */
+    const recipeRates = useMemo(() => {
+        const sourceName = game_info?.game_name || 'Vanilla';
+        const raw = rawDataBySource[sourceName] || rawDataBySource.Vanilla;
+        const recipeById = new Map((raw.recipes || []).map((r) => [r.ID, r]));
+        const itemById = new Map((raw.items || []).map((i) => [i.ID, i]));
+        return (building) => {
+            const recipe = recipeById.get(building.recipeId);
+            if (!recipe) return null;
+            const timeSpend = Number(recipe.TimeSpend);
+            if (!Number.isFinite(timeSpend) || timeSpend <= 0) return null;
+            // 机器 Speed：建筑物品的 Speed 字段（1 = 1x），缺省 1x
+            const machineSpeed = Number(itemById.get(building.itemId)?.Speed) || 1;
+            const craftsPerMinute = (3600 / timeSpend) * machineSpeed;
+            const inputs = new Map();
+            const outputs = new Map();
+            (recipe.Items || []).forEach((itemId, index) => {
+                if (itemId > 0 && recipe.ItemCounts?.[index] > 0) {
+                    inputs.set(itemId, recipe.ItemCounts[index] * craftsPerMinute);
+                }
+            });
+            (recipe.Results || []).forEach((itemId, index) => {
+                if (itemId > 0 && recipe.ResultCounts?.[index] > 0) {
+                    outputs.set(itemId, recipe.ResultCounts[index] * craftsPerMinute);
+                }
+            });
+            return {index: building.index, recipeId: building.recipeId, inputs, outputs, stackSize: 1};
+        };
+    }, [game_info?.game_name]);
+
     const load_text = useCallback((text, sourceLabel) => {
         set_renderStats(null);
+        set_selection(null);
         const trimmed = (text || '').trim();
         if (!trimmed) {
             set_doc(null);
@@ -159,6 +286,19 @@ export default function BlueprintViewerPage({onBack}) {
         return () => { delete window.__bpViewer; };
     }, [load_text]);
 
+    // Esc 取消选中（与 3D 预览的选中状态同步）
+    useEffect(() => {
+        const onKeyDown = (event) => {
+            if (event.key !== 'Escape') return;
+            const target = event.target;
+            if (target instanceof HTMLElement
+                && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+            panelRef.current?.clearSelection();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
     // 建筑类型统计（按数量降序取前 8，配合 id 便于核对蓝图构成）
     const itemCounts = doc
         ? Object.entries(doc.summary.itemCounts)
@@ -202,17 +342,6 @@ export default function BlueprintViewerPage({onBack}) {
                     粘贴或导入蓝图串，预览行星布局
                 </span>
             </div>
-            <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
-            <BlueprintAnalysisPanel
-                blueprint={doc?.rawText}
-                onReport={set_analysis_report}
-            />
-            <BlueprintOptimizerPanel
-                blueprint={doc?.rawText}
-                settings={blueprintSettings}
-                onSettingsChange={update_blueprint_settings}
-                onApplied={handle_applied}
-            />
             <div className="d-flex gap-2 mb-2 align-items-stretch" style={{position: 'relative'}}>
                 <div style={{position: 'relative', flex: 1, minWidth: 0, height: 44}}>
                     <textarea
@@ -308,8 +437,10 @@ export default function BlueprintViewerPage({onBack}) {
                 </div>
             )}
             {doc && (
-                // 预览最小 360px；上方面板展开后整页滚动，而不是把预览挤到视口外
-                <div style={{position: 'relative', flex: '1 0 360px', minHeight: 360, display: 'flex'}}>
+                // 预览用**固定高度**（不参与 flex 分配）：预览在页面最上方，
+                // 下面的分析/优化面板展开收起不会改变它的尺寸，画面不会跳动。
+                // mb-2 与下方各栏保持同一条间隙；高度由底部手柄拖动调整。
+                <div style={{position: 'relative', height: previewHeight, minHeight: PREVIEW_MIN_HEIGHT, display: 'flex', flex: '0 0 auto', marginBottom: 8}}>
                     <BlueprintPreviewPanel
                         ref={panelRef}
                         code={doc.rawText}
@@ -318,13 +449,21 @@ export default function BlueprintViewerPage({onBack}) {
                         icons={iconsOption}
                         iconsVisible={showIcons}
                         gridVisible={showGrid}
+                        beltFlow={beltFlow && !reducedMotion}
+                        cargoMode={cargoMode}
+                        beltUtilization={analysisReport?.ok ? analysisReport.diagnostics?.beltUtilization : null}
+                        beltRuns={analysisReport?.ok ? analysisReport.diagnostics?.runs : null}
+                        beltTransfers={analysisReport?.ok ? analysisReport.diagnostics?.beltTransfers : null}
                         beltItems={analysisReport?.diagnostics?.beltItems || []}
+                        machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
+                        sprayLevel={analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0}
                         buildSequenceDoc={doc.buildings}
                         autoPlayToken={autoPlayToken}
                         onBuildAnimChange={set_build_anim}
                         issueMarkers={issueMarkers}
                         onError={handle_render_error}
                         onReady={set_renderStats}
+                        onSelectionChange={set_selection}
                     />
                     {/* 渲染窗口右上角覆盖控件：与左上角操作提示对称 */}
                     <div
@@ -351,18 +490,43 @@ export default function BlueprintViewerPage({onBack}) {
                         </label>
                         <label
                             className="d-inline-flex align-items-center gap-1 mb-0"
-                            style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}
+                            style={{color: reducedMotion ? '#6f7f93' : '#cfd8e3', cursor: reducedMotion ? 'default' : 'pointer', height: 24, lineHeight: 1}}
+                            title={reducedMotion ? '系统设置了减少动态效果，流向动画已停止' : '传送带箭头流动'}
                         >
                             <input
                                 type="checkbox"
                                 className="form-check-input"
-                                id="toggle-sphere-grid"
-                                checked={showGrid}
-                                onChange={(e) => set_showGrid(e.target.checked)}
+                                id="toggle-belt-flow"
+                                checked={beltFlow && !reducedMotion}
+                                disabled={reducedMotion}
+                                onChange={(e) => set_belt_flow(e.target.checked)}
                                 style={{margin: 0, width: 14, height: 14}}
                             />
-                            <span>格点</span>
+                            <span>流向</span>
                         </label>
+                        <span className="d-inline-flex align-items-center gap-1" style={{height: 24, lineHeight: 1}}>
+                            <span style={{color: '#8fa3bf'}}>货物</span>
+                            <span className="btn-group" role="group" aria-label="货物出带方式" style={{height: 24}}>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${cargoMode === 'flow-through' ? 'btn-info' : 'btn-outline-secondary'}`}
+                                    style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
+                                    title="默认：货物走到链尾即离开（带子匀速，密度反映实际流量）"
+                                    onClick={() => set_cargo_mode('flow-through')}
+                                >
+                                    湮灭
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${cargoMode === 'jam' ? 'btn-info' : 'btn-outline-secondary'}`}
+                                    style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
+                                    title="堵塞：链尾是硬墙，货物在带上压实堆积、上游被顶停（游戏真实边界）"
+                                    onClick={() => set_cargo_mode('jam')}
+                                >
+                                    堵塞
+                                </button>
+                            </span>
+                        </span>
                         <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
                             <button
                                 type="button"
@@ -416,8 +580,52 @@ export default function BlueprintViewerPage({onBack}) {
                             </span>
                         </span>
                     </div>
+                    {/* 底部高度手柄：拖动改预览高度，双击复位到默认 480 */}
+                    <div
+                        role="separator"
+                        aria-orientation="horizontal"
+                        title="拖动调整预览高度，双击复位"
+                        onPointerDown={handle_resize_start}
+                        onDoubleClick={reset_preview_height}
+                        style={{
+                            position: 'absolute', left: '50%', bottom: -8, transform: 'translateX(-50%)',
+                            width: 64, height: 8, zIndex: 6, cursor: 'ns-resize',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            touchAction: 'none',
+                        }}
+                    >
+                        <span style={{
+                            width: 32, height: 3, borderRadius: 1.5,
+                            // 用主题次要文字色：深色页面上是浅灰、浅色页面自动变深灰
+                            background: 'var(--bs-secondary-color)',
+                            opacity: 0.9,
+                        }}/>
+                    </div>
                 </div>
             )}
+            {doc && selection?.building && (
+                <SelectedBuildingPanel
+                    selection={selection}
+                    doc={doc}
+                    machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
+                    lookup={gameDataLookup}
+                    recipeRates={recipeRates}
+                    sprayLevel={analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0}
+                    onSelectAll={(itemId) => panelRef.current?.selectAllByItem(itemId)}
+                    onClose={() => panelRef.current?.clearSelection()}
+                />
+            )}
+            <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
+            <BlueprintAnalysisPanel
+                blueprint={doc?.rawText}
+                onReport={set_analysis_report}
+            />
+            <BlueprintOptimizerPanel
+                blueprint={doc?.rawText}
+                settings={blueprintSettings}
+                onSettingsChange={update_blueprint_settings}
+                onApplied={handle_applied}
+            />
         </div>
     );
 }

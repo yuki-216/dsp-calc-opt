@@ -10,7 +10,8 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    PRODUCTION_MODE, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS,
+    resolveProductionMode, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS,
+    WHITE_INSERTER_ITEM_ID,
     beltLevelOfItem, buildingCategory, inserterDistance, inserterLevelOfItem, inserterCapacity,
     recipeFullRates,
 } from './rules.js';
@@ -190,12 +191,13 @@ export function buildAnalysisGraph(doc, ctx) {
             }
             const full = recipeFullRates(recipe, machineSpeed);
             // 研究站参数是 [mode0, mode1]：mode0=1 表示生产模式（不是增产模式），
-            // mode1=forceAccMode（1=强制加速，0=默认增产）。制造设备仍是 [生产模式]。
+            // mode1=forceAccMode（1=强制加速，0=默认额外产出）；制造设备是 [forceAccMode]。
+            // 游戏只有「额外产出 ↔ 加速」一个开关，没有“未启用”。
             const isLab = LAB_ITEM_IDS.includes(b.itemId);
-            const labAccelerate = Number(b.parameters?.[1]) === 1;
-            const mode = isLab
-                ? (labAccelerate ? PRODUCTION_MODE.SPEED : PRODUCTION_MODE.PRODUCT)
-                : (Number.isInteger(b.parameters?.[0]) ? b.parameters[0] : 0);
+            const forceAccMode = isLab
+                ? Number(b.parameters?.[1]) === 1
+                : Number(b.parameters?.[0]) > 0;
+            const mode = resolveProductionMode(forceAccMode, recipe);
             graph.machines.set(b.index, {
                 index: b.index,
                 record: b,
@@ -203,7 +205,7 @@ export function buildAnalysisGraph(doc, ctx) {
                 recipeId: b.recipeId,
                 recipe,
                 machineSpeed,
-                productionMode: mode >= 0 && mode <= 3 ? mode : PRODUCTION_MODE.NONE,
+                productionMode: mode,
                 craftsPerMinute: full.craftsPerMinute,
                 baseInputs: full.inputs,
                 baseOutputs: full.outputs,
@@ -339,11 +341,14 @@ export function buildAnalysisGraph(doc, ctx) {
             });
         }
         const endpointKinds = [from.kind, to.kind];
-        // 分拣器允许 带↔带（把物品从一条带搬到另一条带）；机器↔机器、分拣器端点无效
+        const machineToMachine = from.kind === 'machine' && to.kind === 'machine';
+        // 分拣器允许 带↔带（把物品从一条带搬到另一条带）与 机器↔机器（熔炉直连制造台，
+        // 不经传送带）；端点为其它建筑/分拣器无效。白抓运力按所连带速定义，两端都不是带
+        // 的组合没有带速可依，仍按无效处理。
         const invalidPair =
-            (endpointKinds[0] === 'machine' && endpointKinds[1] === 'machine') ||
             endpointKinds.includes('other') ||
-            endpointKinds.includes('inserter');
+            endpointKinds.includes('inserter') ||
+            (machineToMachine && ins.itemId === WHITE_INSERTER_ITEM_ID);
         ins.invalid = invalidPair;
         if (invalidPair) {
             warnings.push({

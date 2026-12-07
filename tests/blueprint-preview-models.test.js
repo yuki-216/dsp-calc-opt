@@ -44,9 +44,14 @@ test('collectParts：LOD/碰撞体/隐藏特效跳过，世界变换烘焙进几
 
     const [solid, glass] = result.parts;
     assert.equal(solid.material.transparent, false, '机身不透明');
-    // 原生颜色表：assembler-mk-1 = [1, 0.393, 0.077]（线性空间）
-    assert.ok(Math.abs(solid.material.color.r - 1) < 1e-6);
-    assert.ok(Math.abs(solid.material.color.g - 0.393) < 1e-5);
+    // 方案 A（对齐 dsp2b）：颜色在贴图里，**不再做整体染色** —— 材质色保持纯白
+    assert.ok(Math.abs(solid.material.color.r - 1) < 1e-6, `机身色应为白（贴图自带颜色），实际 r=${solid.material.color.r}`);
+    assert.ok(Math.abs(solid.material.color.g - 1) < 1e-6, `机身色应为白，实际 g=${solid.material.color.g}`);
+    assert.ok(Math.abs(solid.material.color.b - 1) < 1e-6, `机身色应为白，实际 b=${solid.material.color.b}`);
+    // 机身走受光材质（吃场景光照），玻璃仍走 Basic（辉光面片吃光照会变脏）
+    assert.ok(solid.material.isMeshLambertMaterial || solid.material.isMeshStandardMaterial,
+        '机身应为受光材质');
+    assert.ok(glass.material.isMeshBasicMaterial, '玻璃应为不受光材质');
     // 世界变换已烘焙：盒子位于 x=0 → 包围盒中心 x=0
     solid.geometry.computeBoundingBox();
     const solidCenter = new THREE.Vector3();

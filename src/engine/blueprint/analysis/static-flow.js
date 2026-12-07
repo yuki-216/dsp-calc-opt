@@ -4,6 +4,8 @@
  * 模型边界（docs/蓝图分析器.md §5）：
  *  - 只支持有序、流向确定的图：带链由 outputObjIdx 方向确定，并带由多个上游汇入；
  *  - 环路（带环或机器依赖环）→ AN_E_UNSUPPORTED_FLOW，不使用 LP 兜底；
+ *  - 机器↔机器直连分拣器（熔炉直连制造台，不经带）每轮搬运
+ *    min(源机器产出, 目标机器需求, 分拣器运力)，并作为依赖边参与环检测；
  *  - 同一带链有多个消费者时按带位上游优先分配（游戏里上游端口先拿到物品），
  *    不静默均分；多个不同配方消费者共享且供给不足时给出 AN_W_UNSORTED_FLOW；
  *  - 机器执行率迭代到稳定；不收敛视为不支持。
@@ -15,13 +17,15 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    PRODUCTION_MODE, PROLIFERATOR_EFFECTS,
+    PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
 import {buildRunGraph} from './run-graph.js';
 
 const MAX_SOLVE_ITERATIONS = 80;
 const RATE_EPSILON = 1e-7;
+/** 喷涂机消耗跟随带格载荷收敛用的相对容差 */
+const LOAD_EPSILON = 1e-6;
 const BOTTLENECK_LIMIT = 100;
 const UTILIZATION_REPORT_THRESHOLD = 0.9;
 
@@ -34,7 +38,8 @@ const UTILIZATION_REPORT_THRESHOLD = 0.9;
  */
 export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
     const runs = buildRuns(graph, beltItems);
-    if (runs.length === 0 && graph.belts.size > 0) {
+    // 孤立带不建 run，不算“没有起点”
+    if (runs.length === 0 && [...graph.belts.values()].some((belt) => !belt.isolated)) {
         throw new AnalysisError(
             ANALYSIS_ERROR.UNSUPPORTED_FLOW,
             '传送带图没有可确定的起点（可能是环带）',
@@ -52,13 +57,25 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
     computeCellStates(order, runs, devices);
 
     const specs = collectMachinePorts(graph, beltItems, runOfBelt);
+    const machineLinks = collectMachineLinks(graph, specs, options.items);
+    const intakes = collectSprayerIntakes(graph, runOfBelt);
     const effects = prepareMachineRates(graph, specs, sprayInfo, runs);
-    detectMachineCycles(graph);
-    const events = buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects);
+    detectMachineCycles(graph, machineLinks);
+    const events = buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intakes, machineLinks);
     warnUnsortedConsumers(runs, events, graph);
 
-    const flow = solveWithConservation(order, runs, events, effects, graph);
+    const flow = solveWithConservation(order, runs, events, effects, graph, intakes);
     addMachineFlowBottlenecks(flow, graph, effects);
+
+    // 并带目标：支带 run 链尾的下游带 → 它所属的 run。主带满了要回压支带，
+    // 所以这个关系必须输出给预览（湮灭模式不用它，堵塞模式靠它把支带的推力接力过来）。
+    for (const run of runs) {
+        const tail = run.cells[run.cells.length - 1];
+        const downstream = tail?.downstream;
+        if (downstream?.kind !== 'belt') continue;
+        const target = runOfBelt.get(downstream.index);
+        if (target && target.runId !== run.id) run.mergeTargetRunId = target.runId;
+    }
 
     return {
         runs: runs.map((run) => ({
@@ -66,9 +83,29 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
             head: run.head,
             belts: run.cells.map((belt) => belt.index),
             itemId: run.itemId,
+            // 链首实际入流与链尾剩余：预览的纸带按 headFlow 注入、按 tailFlow 判工况
+            headFlow: Number.isFinite(run.headFlow) ? run.headFlow : 0,
             tailFlow: run.tailFlow,
+            // 链上沿途插入总量（机器并带/转送汇入）。生产链的 headFlow 常为 0，
+            // 货物是中途上带的；预览需要它来判断「这条带上到底有没有货」。
+            insertedFlow: Number.isFinite(run.insertedFlow) ? run.insertedFlow : 0,
+            // 链尾出口类型：'none' = 没有任何下游建筑（地面尽头，会堵）；
+            // 其余是能排空的口（塔/仓/机器/带）。预览的堵塞模式按它判相。
+            tailKind: run.tailKind || 'none',
+            // 链尾排空能力（件/min）：能排空的口按此速率出货。
+            // ⚠️ 并带出口（tailKind === 'belt'）不是排空口——支带是**推**货进主带，
+            // 主带满了就要回压住支带。预览据此把并带从「按需排空」改成「推到主带」。
+            tailCapacity: Number.isFinite(run.tailCapacity) ? run.tailCapacity : 0,
+            // 并带上游：支带 run → 主带 run（按链尾 `downstream` 及其 run 解析）
+            mergeTargetRunId: Number.isInteger(run.mergeTargetRunId) ? run.mergeTargetRunId : null,
+            // 链首格容量（含集装层数）：预览把件/min 折算成「每块货物板」
+            cellCapacity: run.cellStates[0]?.capacity || 0,
             hasProducer: run.hasProducer,
         })),
+        // 带↔带转送的推力边：`{inserterIndex, capacity, itemId, fromRunId, fromCellIndex,
+        // toRunId, toCellIndex}`。堵塞模式按它逐件搬运（源带抓一件、目标带收一件），
+        // capacity 是分拣器运力，这是分带的**注入速率**，不是按需求值。
+        beltTransfers: events.transferLinks || [],
         runGraph: buildRunGraph({graph, runs, specs, flow, items: options.items || null}),
         machineRates: [...graph.machines.values()].map((machine) => {
             const effect = effects.get(machine.index);
@@ -85,6 +122,14 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
                 outputs: effect?.fullOutputs ?? new Map(),
             };
         }),
+        // 每台有效喷涂机：被喷涂货物流量与增产剂消耗（供料带利用率 = 消耗 ÷ 带容量）
+        sprayerUsage: intakes.map((intake) => ({
+            index: intake.sprayerIndex,
+            itemId: intake.event?.itemId ?? intake.itemId,
+            itemsPerMinute: intake.itemsPerMinute,
+            feedPerMinute: intake.feedPerMinute,
+            sprayTimes: intake.sprayTimes,
+        })),
         bottlenecks: flow.bottlenecks,
         produced: flow.produced,
         consumed: flow.consumed,
@@ -96,6 +141,8 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         storageOut: flow.storageOut,
         sprayerFeed: flow.sprayerFeed,
         beltUsage: flow.beltUsage,
+        // 需求运力口径（D/C）：该格及下游的满负荷需求，与 F/C 实际负载并存
+        beltDemand: flow.beltDemand || [],
         inserterUsage: flow.inserterUsage,
     };
 }
@@ -111,7 +158,9 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
  * @returns {Array}
  */
 function buildRuns(graph, beltItems) {
-    const belts = [...graph.belts.values()].sort((a, b) => a.index - b.index);
+    // 孤立带（items.js 标记）不参与物流，不建 run
+    const belts = [...graph.belts.values()].filter((belt) => !belt.isolated)
+        .sort((a, b) => a.index - b.index);
     const runs = [];
     const assigned = new Set();
     for (const start of belts) {
@@ -147,7 +196,7 @@ function buildRuns(graph, beltItems) {
         runs.push(run);
     }
 
-    if (assigned.size !== graph.belts.size) {
+    if (assigned.size !== belts.length) {
         const missing = belts.filter((belt) => !assigned.has(belt.index)).map((belt) => belt.index);
         throw new AnalysisError(
             ANALYSIS_ERROR.UNSUPPORTED_FLOW,
@@ -281,12 +330,56 @@ function computeCellStates(order, runs, devices) {
             upstreamSprayLevels,
         });
         run.cellStates = [];
+        // 每格进入前的状态：喷涂机只喷尚未喷涂的货物，判断消耗要看入口喷涂等级
+        run.cellInputs = [];
         for (const belt of run.cells) {
+            run.cellInputs.push(state);
             state = advanceCell(belt, state, devices);
             run.cellStates.push(state);
         }
         run.tailState = state;
     }
+}
+
+// ---------------------------------------------------------------------------
+// 喷涂机取货
+// ---------------------------------------------------------------------------
+
+/**
+ * 有效喷涂机的增产剂取货点。
+ *
+ * 游戏里喷涂机直接从供料带格取货（addon1 高处供料带，不经分拣器），每喷 1 个货物扣
+ * 1 次喷涂；同一货物带格上多台喷涂机只有第一台在消耗（后面的货物已被喷过）。
+ * @param {Object} graph
+ * @param {Map<number, {runId: number, cellIndex: number}>} runOfBelt
+ * @returns {Array<Object>} 每项含 sprayerIndex / cargo（货物带格）/ feed（供料带格或 null）
+ */
+function collectSprayerIntakes(graph, runOfBelt) {
+    const intakes = [];
+    const claimedCargo = new Set();
+    const sprayers = [...graph.sprayers.values()].sort((a, b) => a.index - b.index);
+    for (const sprayer of sprayers) {
+        if (!sprayer.effective || !sprayer.feed) continue;
+        const cargo = runOfBelt.get(sprayer.attachedBelt);
+        if (!cargo || claimedCargo.has(sprayer.attachedBelt)) continue;
+        const byInserter = sprayer.feed.kind === 'inserter';
+        const feed = byInserter ? null : runOfBelt.get(sprayer.feed.index);
+        if (!byInserter && !feed) continue;
+        // 供料带格与货物带格重合：无法既是货物又是涂料，不建模消耗
+        if (feed && feed.runId === cargo.runId && feed.cellIndex === cargo.cellIndex) continue;
+        claimedCargo.add(sprayer.attachedBelt);
+        intakes.push({
+            sprayerIndex: sprayer.index,
+            itemId: sprayer.feed.itemId || 0,
+            sprayTimes: PROLIFERATOR_SPRAY_TIMES[sprayer.level] || 1,
+            cargo,
+            feed,
+            event: null,
+            itemsPerMinute: 0,
+            feedPerMinute: 0,
+        });
+    }
+    return intakes;
 }
 
 // ---------------------------------------------------------------------------
@@ -319,6 +412,8 @@ function collectMachinePorts(graph, beltItems, runOfBelt) {
         const position = belt ? runOfBelt.get(belt.index) : null;
 
         if (other.kind === 'machine') {
+            // 机器↔机器直连没有带侧端口，由 collectMachineLinks 建模
+            if (!beltSide) continue;
             const machine = graph.machines.get(other.index);
             if (!machine) continue;
             const spec = ensure(machine);
@@ -374,6 +469,102 @@ function collectMachinePorts(graph, beltItems, runOfBelt) {
 }
 
 /**
+ * 机器↔机器直连分拣器（熔炉直连制造台等，不经传送带）。
+ *
+ * 游戏里无过滤的分拣器按**目标机器的需求**从源机器产出中取货（`InserterComponent.InternalUpdate`
+ * 把 `needsPool[insertTarget]` 传给 `PickFrom`），运力公式与机器↔带相同。
+ * 每条 link 是一个物品方向；搬运量在 runPass 里同时受源产出、目标需求与分拣器运力限制。
+ *
+ * 端口记账只往 specs 的 directLinks 写 `kind: 'machine'`（不加 directCapacity——那一路按
+ * 无限源/汇处理），运行图沿它追溯上游机器的输入带链。
+ *
+ * @param {Object} graph
+ * @param {Map<number, Object>} specs collectMachinePorts 结果（原地追加 directLinks）
+ * @param {Map<number, Object>} [items] 物品表（警告文案用）
+ * @returns {Array<{inserterIndex: number, from: number, to: number, itemId: number, capacity: number}>}
+ */
+function collectMachineLinks(graph, specs, items) {
+    const links = [];
+    const label = (itemId) => items?.get?.(itemId)?.Name || `物品 ${itemId}`;
+    const notePort = (machineIndex, itemId, peerIndex, onOutputSide) => {
+        if (!specs.has(machineIndex)) {
+            specs.set(machineIndex, {inputs: new Map(), outputs: new Map()});
+        }
+        const spec = specs.get(machineIndex);
+        const map = onOutputSide ? spec.outputs : spec.inputs;
+        if (!map.has(itemId)) map.set(itemId, {points: [], directCapacity: 0, directLinks: []});
+        map.get(itemId).directLinks.push({kind: 'machine', index: peerIndex, capacity: 0});
+    };
+
+    for (const ins of [...graph.inserters.values()].sort((a, b) => a.index - b.index)) {
+        if (ins.invalid) continue;
+        if (ins.from.kind !== 'machine' || ins.to.kind !== 'machine') continue;
+        const source = graph.machines.get(ins.from.index);
+        const target = graph.machines.get(ins.to.index);
+        if (!source || !target) continue;
+
+        let candidates;
+        if (ins.filterId > 0) {
+            const fromOutputs = source.baseOutputs.some((entry) => entry.itemId === ins.filterId);
+            const intoInputs = target.baseInputs.some((entry) => entry.itemId === ins.filterId);
+            if (!fromOutputs || !intoInputs) {
+                throw new AnalysisError(
+                    ANALYSIS_ERROR.ITEM_CONFLICT,
+                    `分拣器 ${ins.index} 直连机器 ${source.index} → ${target.index}，` +
+                        `过滤物品 ${ins.filterId} 不在「源机器产物 ∩ 目标机器原料」中`,
+                    {inserterIndex: ins.index, itemId: ins.filterId},
+                );
+            }
+            candidates = [ins.filterId];
+        } else {
+            candidates = source.baseOutputs
+                .filter((entry) => target.baseInputs.some((input) => input.itemId === entry.itemId))
+                .map((entry) => entry.itemId);
+        }
+
+        const pair = `分拣器 ${ins.index} 直连机器 ${source.index} → ${target.index}`;
+        if (candidates.length === 0) {
+            // 目标配方不需要源机器的任何产物：游戏里这条分拣器永远取不到货
+            graph.warnings.push({
+                code: ANALYSIS_WARNING.UNSORTED_FLOW,
+                message: `${pair}，但目标配方不需要源机器的任何产物，已忽略`,
+            });
+            continue;
+        }
+        if (candidates.length > 1) {
+            graph.warnings.push({
+                code: ANALYSIS_WARNING.UNSORTED_FLOW,
+                severity: 'hint',
+                message: `${pair} 有多个候选物品（${candidates.map(label).join('、')}），` +
+                    '运力按目标满负荷需求比例分摊',
+            });
+        }
+
+        // 多个候选共用这条分拣器的时间：运力按目标机器对各物品的满负荷需求分摊
+        const demands = candidates.map((itemId) => {
+            const entry = target.baseInputs.find((input) => input.itemId === itemId);
+            return entry.perCraft * target.craftsPerMinute;
+        });
+        const totalDemand = demands.reduce((sum, value) => sum + value, 0);
+        for (let i = 0; i < candidates.length; i += 1) {
+            const share = candidates.length === 1 ? 1
+                : (totalDemand > 0 ? demands[i] / totalDemand : 1 / candidates.length);
+            const itemId = candidates[i];
+            links.push({
+                inserterIndex: ins.index,
+                from: source.index,
+                to: target.index,
+                itemId,
+                capacity: ins.capacityPerMinute * share,
+            });
+            notePort(source.index, itemId, target.index, true);
+            notePort(target.index, itemId, source.index, false);
+        }
+    }
+    return links;
+}
+
+/**
  * 机器全负荷速率与喷涂效果；sprayed 依据输入端口所在带格的喷涂状态。
  */
 function prepareMachineRates(graph, specs, sprayInfo, runs) {
@@ -401,22 +592,19 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
         let speedMultiplier = 1;
         let productMultiplier = 1;
         let effectApplied = false;
-        if (sprayed && sprayInfo.level > 0 && mode !== PRODUCTION_MODE.NONE) {
+        // 原料全部被喷涂才有增产等级（游戏取所有原料增产等级的最小值）；
+        // 模式只有加速/额外产出两种，没有“未启用”
+        if (sprayed && sprayInfo.level > 0) {
             const effect = PROLIFERATOR_EFFECTS[sprayInfo.level];
             if (mode === PRODUCTION_MODE.SPEED) {
                 speedMultiplier = effect.speed;
-                effectApplied = true;
-            } else if (mode === PRODUCTION_MODE.PRODUCT) {
+            } else {
                 productMultiplier = effect.product;
-                effectApplied = true;
-            } else if (mode === PRODUCTION_MODE.LENS) {
-                graph.warnings.push({
-                    code: ANALYSIS_WARNING.LENS_UNSUPPORTED,
-                    message: `机器 ${machine.index} 使用透镜增产模式，分析按无效果处理`,
-                });
             }
+            effectApplied = true;
         }
 
+        // 加速模式每分钟完成更多次配方：原料与产出同比放大；增产模式只放大产出
         const fullInputs = new Map();
         const fullOutputs = new Map();
         for (const entry of machine.baseInputs) {
@@ -424,7 +612,7 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
             if (rate > 0) fullInputs.set(entry.itemId, (fullInputs.get(entry.itemId) || 0) + rate);
         }
         for (const entry of machine.baseOutputs) {
-            const rate = entry.perCraft * machine.craftsPerMinute * productMultiplier;
+            const rate = entry.perCraft * machine.craftsPerMinute * speedMultiplier * productMultiplier;
             if (rate > 0) fullOutputs.set(entry.itemId, (fullOutputs.get(entry.itemId) || 0) + rate);
         }
         effects.set(machine.index, {fullInputs, fullOutputs, sprayEffected: effectApplied});
@@ -434,8 +622,12 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
 
 /**
  * 机器依赖环：输出带链 → 同带链上的输入机器。塔/仓是边界，不在此连边。
+ * 机器↔机器直连分拣器是直接的依赖边（源机器 → 目标机器）。
+ *
+ * @param {Object} graph
+ * @param {Array<{inserterIndex: number, from: number, to: number}>} machineLinks
  */
-function detectMachineCycles(graph) {
+function detectMachineCycles(graph, machineLinks = []) {
     const componentOf = buildBeltComponents(graph);
     const producers = new Map();
     const consumers = new Map();
@@ -475,6 +667,17 @@ function detectMachineCycles(graph) {
                 edges.get(producer).add(consumer);
             }
         }
+    }
+    for (const link of machineLinks) {
+        if (link.from === link.to) {
+            throw new AnalysisError(
+                ANALYSIS_ERROR.UNSUPPORTED_FLOW,
+                `机器 ${link.from} 经分拣器 ${link.inserterIndex} 直连自身（依赖环）`,
+                {machineIndex: link.from},
+            );
+        }
+        if (!edges.has(link.from)) edges.set(link.from, new Set());
+        edges.get(link.from).add(link.to);
     }
 
     const color = new Map();
@@ -527,12 +730,15 @@ function buildBeltComponents(graph) {
 // run 事件
 // ---------------------------------------------------------------------------
 
-function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
+function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intakes = [], machineLinks = []) {
     const removals = runs.map((run) => run.cells.map(() => []));
     const insertions = runs.map((run) => run.cells.map(() => []));
     const directInputs = new Map();
     const directOutputs = new Map();
+    const sprayerSinks = new Map();
 
+    /** 带↔带转送的**推力**边（供预览堵塞模式逐件搬运；与 buildRuns 的 merge 边无关） */
+    const transferLinks = [];
     const push = (target, belt, event) => {
         const position = runOfBelt.get(belt.index);
         if (!position) return null;
@@ -611,7 +817,7 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
             const targetRun = targetPos ? runs[targetPos.runId] : null;
             const headTransfer = targetPos?.cellIndex === 0 && targetRun?.transferHeadEdges.some(
                 (edge) => edge.inserterIndex === ins.index);
-            push(removals, fromBelt, {
+            const pushedRemoval = push(removals, fromBelt, {
                 kind: 'sink-transfer',
                 itemId,
                 capacity: ins.capacityPerMinute,
@@ -625,6 +831,20 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
                     itemId,
                     capacity: ins.capacityPerMinute,
                     inserterIndexes: [ins.index],
+                });
+            }
+            // 带↔带转送的**推力**边：分拣器按自己的运力从源带抓货、塞进目标带。
+            // 目标带满了就抓不动（回压）——预览的堵塞模式按这条边逐件搬运，
+            // 不能用「按需求分配到的流量」当注入速率，那样分带永远不会堵。
+            if (pushedRemoval && targetPos) {
+                transferLinks.push({
+                    inserterIndex: ins.index,
+                    capacity: ins.capacityPerMinute,
+                    itemId,
+                    fromRunId: pushedRemoval.runId,
+                    fromCellIndex: pushedRemoval.cellIndex,
+                    toRunId: targetPos.runId,
+                    toCellIndex: targetPos.cellIndex,
                 });
             }
         } else if (fromBelt && (ins.to.kind === 'station' || ins.to.kind === 'storage')) {
@@ -645,14 +865,32 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
                 inserterIndexes: [ins.index],
             });
         } else if (fromBelt && ins.to.kind === 'sprayer') {
-            push(removals, fromBelt, {
+            const pushed = push(removals, fromBelt, {
                 kind: 'sink-sprayer',
                 index: ins.to.index,
                 itemId: ins.filterId || itemFromBelt(fromBelt),
+                // 分拣器额定容量只是初值；有效喷涂机的容量每轮按实际消耗重算（见 runPass）
                 capacity: ins.capacityPerMinute,
                 inserterIndexes: [ins.index],
             });
+            if (pushed) sprayerSinks.set(ins.to.index, pushed);
         }
+    }
+
+    // 喷涂机从供料带格直接取增产剂（游戏里的实际接法，不经分拣器）；
+    // 分拣器供料的有效喷涂机沿用上面已建的事件，只把事件挂到取货点上。
+    for (const intake of intakes) {
+        if (!intake.feed) {
+            intake.event = sprayerSinks.get(intake.sprayerIndex) || null;
+            continue;
+        }
+        intake.event = push(removals, runs[intake.feed.runId].cells[intake.feed.cellIndex], {
+            kind: 'sink-sprayer',
+            index: intake.sprayerIndex,
+            itemId: intake.itemId || runs[intake.feed.runId].itemId || 0,
+            capacity: 0,
+            inserterIndexes: [],
+        });
     }
 
     // 直连：机器 → 带（头）/ 带 → 机器（尾）
@@ -690,12 +928,104 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects) {
 
     assignEventFullDemand(removals, effects, 'fullInputs');
     assignEventFullDemand(insertions, effects, 'fullOutputs');
+    assignLinkFullDemand(machineLinks, effects);
 
     const sortEvents = (list) => list.sort((a, b) =>
         (a.inserterIndexes[0] ?? 0) - (b.inserterIndexes[0] ?? 0));
     removals.forEach((run) => run.forEach(sortEvents));
     insertions.forEach((run) => run.forEach(sortEvents));
-    return {removals, insertions, directInputs, directOutputs};
+    return {removals, insertions, directInputs, directOutputs, machineLinks, transferLinks};
+}
+
+/**
+ * 机器↔机器直连的份额权重与“满负荷需求”：源满产出按运力分摊到它的各去向、
+ * 目标满需求按运力分摊到它的各来源，取两侧较小者。单源单目标时就是
+ * min(源满产出, 目标满需求)；满负荷需求超过分拣器运力即静态瓶颈（口径同
+ * assignEventFullDemand）。
+ */
+function assignLinkFullDemand(machineLinks, effects) {
+    const outTotal = new Map();
+    const inTotal = new Map();
+    for (const link of machineLinks) {
+        const outKey = `${link.from}|${link.itemId}`;
+        const inKey = `${link.to}|${link.itemId}`;
+        outTotal.set(outKey, (outTotal.get(outKey) || 0) + link.capacity);
+        inTotal.set(inKey, (inTotal.get(inKey) || 0) + link.capacity);
+    }
+    for (const link of machineLinks) {
+        const produced = effects.get(link.from)?.fullOutputs.get(link.itemId) || 0;
+        const wanted = effects.get(link.to)?.fullInputs.get(link.itemId) || 0;
+        link.weight = Math.min(
+            produced * (link.capacity / (outTotal.get(`${link.from}|${link.itemId}`) || 1)),
+            wanted * (link.capacity / (inTotal.get(`${link.to}|${link.itemId}`) || 1)),
+        );
+        link.fullDemand = link.weight;
+    }
+}
+
+/**
+ * 目标机器“不算本物品”时上一轮达到的执行率：其它输入的获得率与输出的插入率的最小值。
+ *
+ * 直连的目标侧需求用它缩放，而不是“当前执行率 × 满负荷需求”——那会自我实现：
+ * 目标因缺本物品而降速后需求跟着缩，来源被回压，再也回不到满速。
+ * 本物品是目标的瓶颈（其它约束允许更高）就放开了要；别的物品才是瓶颈才回压来源。
+ *
+ * @param {number} machineIndex
+ * @param {number} itemId
+ * @param {Map} effects
+ * @param {Object|null} previous 上一轮 runPass 结果（received/inserted）；首轮按满需求
+ * @returns {number} 0..1
+ */
+function wantedRate(machineIndex, itemId, effects, previous) {
+    if (!previous) return 1;
+    const received = previous.received.get(machineIndex) || new Map();
+    const inserted = previous.inserted.get(machineIndex) || new Map();
+    const effect = effects.get(machineIndex);
+    let rate = 1;
+    for (const [other, full] of effect?.fullInputs || []) {
+        if (other !== itemId && full > 0) rate = Math.min(rate, (received.get(other) || 0) / full);
+    }
+    for (const [other, full] of effect?.fullOutputs || []) {
+        if (full > 0) rate = Math.min(rate, (inserted.get(other) || 0) / full);
+    }
+    return rate;
+}
+
+/**
+ * 给每条机器直连定本轮的搬运上限与目标侧需求。
+ *
+ * 权重是满负荷份额（assignLinkFullDemand）。一个源分给多台机器、或一台机器由多个源
+ * 供料时按权重平分，两侧各自再按“产出 / 权重和”“需求 / 权重和”缩放——
+ * 同带流的 applyOutputShares / applyFairShares。先到先得会把共享的源锁死在先处理的一侧。
+ *
+ * @param {Array} machineLinks
+ * @param {Map} effects
+ * @param {Map} remainingOutput 各机器本轮剩余产出（未扣直连）
+ * @param {Object|null} previous
+ */
+function applyMachineLinks(machineLinks, effects, remainingOutput, previous) {
+    const outTotal = new Map();
+    const inTotal = new Map();
+    const demand = new Map();
+    for (const link of machineLinks) {
+        const outKey = `${link.from}|${link.itemId}`;
+        const inKey = `${link.to}|${link.itemId}`;
+        outTotal.set(outKey, (outTotal.get(outKey) || 0) + link.weight);
+        inTotal.set(inKey, (inTotal.get(inKey) || 0) + link.weight);
+        // 目标对该物品的直连总需求；同一目标的各来源共用一份，逐条扣减
+        if (!demand.has(inKey)) {
+            demand.set(inKey, (effects.get(link.to)?.fullInputs.get(link.itemId) || 0)
+                * wantedRate(link.to, link.itemId, effects, previous));
+        }
+    }
+    for (const link of machineLinks) {
+        const produced = remainingOutput.get(link.from)?.get(link.itemId) || 0;
+        const outShare = Math.min(1, produced / (outTotal.get(`${link.from}|${link.itemId}`) || Infinity));
+        const inKey = `${link.to}|${link.itemId}`;
+        const inShare = Math.min(1, demand.get(inKey) / (inTotal.get(inKey) || Infinity));
+        link.limit = Math.min(link.capacity, link.weight * outShare, link.weight * inShare);
+        link.demand = demand.get(inKey);
+    }
 }
 
 /**
@@ -778,13 +1108,14 @@ function warnUnsortedConsumers(runs, events, graph) {
  * @param {Object} events
  * @param {Map} effects
  * @param {Object} graph
+ * @param {Array} intakes 有效喷涂机取货点
  * @returns {Object} flow
  */
-function solveWithConservation(order, runs, events, effects, graph) {
+function solveWithConservation(order, runs, events, effects, graph, intakes = []) {
     const caps = new Map();
     let flow = null;
     for (let round = 0; round < 12; round += 1) {
-        flow = solveRates(order, runs, events, effects, graph, caps);
+        flow = solveRates(order, runs, events, effects, graph, caps, intakes);
         let changed = false;
         for (const [itemId, consumed] of flow.consumed) {
             if (!(consumed > 1e-9)) continue;
@@ -795,6 +1126,27 @@ function solveWithConservation(order, runs, events, effects, graph) {
                 const effect = effects.get(machine.index);
                 if (!(effect?.fullInputs.get(itemId) > 0)) continue;
                 const next = Math.max(0, machine.rate * factor);
+                const previous = caps.get(machine.index) ?? 1;
+                if (next < previous - 1e-9) {
+                    caps.set(machine.index, next);
+                    changed = true;
+                }
+            }
+        }
+        // 对偶的一面：中间产物（图内有设备在消耗）产大于耗，多出来的部分没有出口——
+        // 传送带末端没有建筑时货物不会消失，只会堆满后把生产者顶停。把生产者压到
+        // 「内部消耗 + 送进塔/仓」的量，省下的原料才流得给别的消费者。
+        // 只被内部消耗、没有被任何设备消耗的产物不在此列（那是最终产物）。
+        for (const [itemId, produced] of flow.produced) {
+            const consumed = flow.consumed.get(itemId) || 0;
+            if (!(consumed > 1e-9) || produced <= consumed + 1e-7) continue;
+            const shipped = (flow.stationIn.get(itemId) || 0) + (flow.storageIn.get(itemId) || 0);
+            const wanted = Math.min(produced, consumed + shipped);
+            if (wanted <= 1e-9 || produced <= wanted + 1e-7) continue;
+            const factor = wanted / produced;
+            for (const machine of graph.machines.values()) {
+                if (!(effects.get(machine.index)?.fullOutputs.get(itemId) > 0)) continue;
+                const next = machine.rate * factor;
                 const previous = caps.get(machine.index) ?? 1;
                 if (next < previous - 1e-9) {
                     caps.set(machine.index, next);
@@ -824,13 +1176,19 @@ function solveWithConservation(order, runs, events, effects, graph) {
     return flow;
 }
 
-function solveRates(order, runs, events, effects, graph, rateCaps = null) {
+function solveRates(order, runs, events, effects, graph, rateCaps = null, intakes = []) {
     const machines = [...graph.machines.values()];
     for (const machine of machines) machine.rate = rateCaps?.get(machine.index) ?? 1;
 
     let pass = null;
+    // 上一轮各带格载荷：喷涂机消耗由被喷涂货物的流量决定，取货点读的是上一轮数据
+    let loads = null;
+    // 上一轮各机器的获得/插入量：机器直连的目标侧需求读的是上一轮数据
+    let previous = null;
+    for (const link of events.machineLinks) link.lastMoved = 0;
     for (let iteration = 0; iteration < MAX_SOLVE_ITERATIONS; iteration += 1) {
-        pass = runPass(order, runs, events, effects, graph);
+        pass = runPass(order, runs, events, effects, graph, intakes, loads, previous, rateCaps);
+        previous = pass;
         let maxDelta = 0;
         for (const machine of machines) {
             const effect = effects.get(machine.index);
@@ -839,7 +1197,14 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null) {
             maxDelta = Math.max(maxDelta, Math.abs(newRate - machine.rate));
             machine.rate = newRate;
         }
-        if (maxDelta < RATE_EPSILON) break;
+        let settled = maxDelta < RATE_EPSILON
+            && linkDelta(events.machineLinks) < RATE_EPSILON;
+        if (intakes.length > 0) {
+            // 带格载荷没稳定之前不能停，否则供料带用的是过期消耗
+            settled = settled && loadDelta(pass.cellLoads, loads) < LOAD_EPSILON;
+            loads = pass.cellLoads;
+        }
+        if (settled) break;
         if (iteration === MAX_SOLVE_ITERATIONS - 1) {
             throw new AnalysisError(
                 ANALYSIS_ERROR.UNSUPPORTED_FLOW,
@@ -874,6 +1239,8 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null) {
         inserterUsage: pass.inserterUsage,
         beltUsage: runs.flatMap((run, runId) => run.cells.map((belt, cellIndex) => {
             const cell = pass.cellLoads[runId][cellIndex];
+            const removal = pass.cellRemovals?.[runId]?.[cellIndex];
+            const insertion = pass.cellInsertions?.[runId]?.[cellIndex];
             return {
                 index: belt.index,
                 runId,
@@ -882,12 +1249,79 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null) {
                 flow: cell.load,
                 capacity: cell.capacity,
                 utilization: cell.capacity > 0 ? cell.load / cell.capacity : 0,
+                // 本格实际被取走的量（诊断用：分拣器/喷涂机在这一格搬走多少）
+                removed: removal?.removed || 0,
+                // 本格实际被放进的量（预览补洞用；镜像 removed）
+                inserted: insertion?.inserted || 0,
             };
         })),
+        // 需求运力 vs 最大提供运力：优化器判「该不该升级/降级」用，预览的诊断口径用。
+        // 与 F/C 的区别：F 是实际流量（已收敛），D 是**设计需求**——机器满负荷时这条带
+        // 应该提供多少。两者对「堵」和「空」给出不同信号，必须分别报、不互相替代。
+        beltDemand: buildBeltDemand(runs, events),
     };
 }
 
-function runPass(order, runs, events, effects, graph) {
+/**
+ * 逐格「需求运力 / 供给能力 / 最大提供运力」。
+ *
+ * 纯派生量，不参与 runPass 迭代，所以不会像 F 那样随收敛抖动。
+ *
+ * - `demand`：从该格到链尾所有取料事件 `fullDemand` 的**后缀和**——
+ *   这一格及其下游一共需要多少。段边界=有取料事件的带格，中间无事件的格需求相同。
+ * - `supply`：链首的实际可供量（`headFlow`，由塔/机器/边界决定）。
+ * - `capacity`：该格的带容量（带速 × 层数）。
+ *
+ * @param {Array} runs
+ * @param {Object} events buildRunEvents 结果（含 removals，事件上已带 fullDemand）
+ * @returns {Array<{index: number, runId: number, cellIndex: number, itemId: number,
+ *                  demand: number, supply: number, capacity: number}>}
+ */
+function buildBeltDemand(runs, events) {
+    const out = [];
+    for (const run of runs) {
+        const cells = run.cells;
+        if (cells.length === 0) continue;
+        // 后缀和：suffix[i] = 第 i 格及之后所有取料事件的满负荷需求
+        const perCell = cells.map(() => 0);
+        for (let i = 0; i < cells.length; i += 1) {
+            for (const event of events.removals[run.id][i]) {
+                if (event.kind === 'machine-input') {
+                    perCell[i] += Number.isFinite(event.fullDemand) ? event.fullDemand : 0;
+                } else if (event.kind === 'sink-sprayer') {
+                    // 喷涂机按实际消耗取货，满负荷口径取它当前的容量
+                    perCell[i] += Number.isFinite(event.capacity) ? event.capacity : 0;
+                } else {
+                    // 塔/仓汇是无限需求：这一段及其上游没有有限需求上限
+                    perCell[i] = Infinity;
+                }
+            }
+        }
+        const suffix = new Array(cells.length).fill(0);
+        let acc = 0;
+        let infinite = false;
+        for (let i = cells.length - 1; i >= 0; i -= 1) {
+            if (perCell[i] === Infinity) infinite = true;
+            if (!infinite) acc += perCell[i];
+            suffix[i] = infinite ? Infinity : acc;
+        }
+        const supply = Number.isFinite(run.headFlow) ? run.headFlow : 0;
+        for (let i = 0; i < cells.length; i += 1) {
+            out.push({
+                index: cells[i].index,
+                runId: run.id,
+                cellIndex: i,
+                itemId: run.itemId,
+                demand: suffix[i],
+                supply,
+                capacity: run.cellStates[i]?.capacity || 0,
+            });
+        }
+    }
+    return out;
+}
+
+function runPass(order, runs, events, effects, graph, intakes = [], loads = null, previous = null, rateCaps = null) {
     const received = new Map();
     const inserted = new Map();
     const remainingInput = new Map();
@@ -917,6 +1351,10 @@ function runPass(order, runs, events, effects, graph) {
         sprayerFeed: new Map(),
         externalSupply: new Map(),
         cellLoads: runs.map((run) => run.cells.map(() => ({load: 0, capacity: 0, itemId: 0}))),
+        /** 每格被取走的量：{removed, capacity}。预览按它打洞，不能用逐格 flow 落差反推 */
+        cellRemovals: runs.map((run) => run.cells.map(() => ({removed: 0, capacity: 0}))),
+        /** 每格被放进的量：{inserted, capacity}。预览按它补洞（镜像 removals） */
+        cellInsertions: runs.map((run) => run.cells.map(() => ({inserted: 0, capacity: 0}))),
         beltCapped: [],
         sorterLimited: new Map(),
         inserterUsage: new Map(),
@@ -926,6 +1364,49 @@ function runPass(order, runs, events, effects, graph) {
         if (!(amount > 0)) return;
         map.set(itemId, (map.get(itemId) || 0) + amount);
     };
+
+    // 机器↔机器直连：搬运量 = min(源产出, 目标需求, 运力)，先于带事件和塔/仓直连结算
+    // （塔/仓直连是无限源/汇，不能套用那一套）
+    applyMachineLinks(events.machineLinks, effects, remainingOutput, previous);
+    // 同一目标的各条直连共用一份需求，逐条扣减
+    const linkDemand = new Map();
+    const movedByInserter = new Map();
+    const saturated = new Set();
+    for (const link of events.machineLinks) {
+        const inKey = `${link.to}|${link.itemId}`;
+        if (!linkDemand.has(inKey)) linkDemand.set(inKey, link.demand);
+        const remainingOut = remainingOutput.get(link.from)?.get(link.itemId) || 0;
+        const wanted = linkDemand.get(inKey);
+        const moved = Math.min(remainingOut, wanted, link.limit);
+        link.moved = Math.max(0, moved);
+        if (moved <= 0) continue;
+        remainingOutput.get(link.from).set(link.itemId, remainingOut - moved);
+        const insertedFrom = inserted.get(link.from);
+        insertedFrom.set(link.itemId, (insertedFrom.get(link.itemId) || 0) + moved);
+        linkDemand.set(inKey, wanted - moved);
+        // 目标的带侧取料只能拿“当前执行率的需求 − 直连已给”；本物品是瓶颈时直连会
+        // 超过当前需求，剩余记 0
+        const targetInput = remainingInput.get(link.to);
+        targetInput.set(link.itemId,
+            Math.max(0, (targetInput.get(link.itemId) || 0) - moved));
+        const receivedBy = received.get(link.to);
+        receivedBy.set(link.itemId, (receivedBy.get(link.itemId) || 0) + moved);
+        movedByInserter.set(link.inserterIndex,
+            (movedByInserter.get(link.inserterIndex) || 0) + moved);
+        // 这份运力搬满，源还有货或目标还想要
+        if (moved + 1e-9 >= link.capacity
+            && (remainingOut - moved > 1e-9 || wanted - moved > 1e-9)) {
+            saturated.add(link.inserterIndex);
+        }
+    }
+    // 分拣器利用率按整台分拣器计（多个候选物品共用同一份运力）
+    for (const [inserterIndex, moved] of movedByInserter) {
+        const capacity = graph.inserters.get(inserterIndex)?.capacityPerMinute;
+        noteInserterUsage(pass, {inserterIndexes: [inserterIndex], capacity}, moved);
+        if (saturated.has(inserterIndex) && moved + 1e-9 >= capacity) {
+            noteSorterLimit(pass, {inserterIndexes: [inserterIndex], capacity}, moved);
+        }
+    }
 
     // 无带直连的机器输入/输出
     for (const machine of graph.machines.values()) {
@@ -957,6 +1438,8 @@ function runPass(order, runs, events, effects, graph) {
             }
         }
     }
+
+    applySprayerIntakes(intakes, runs, loads);
 
     const demands = computeRunDemands(order, runs, events, effects);
     for (const run of order) {
@@ -990,7 +1473,7 @@ function runPass(order, runs, events, effects, graph) {
         // 同一带链上的多个相同机器按需求比例分享可得流量（等价机器对称分配），
         // 避免"第一台先拿光、其余全饿死"的假瓶颈。
         applyOutputShares(run, runs, events, remainingOutput, demands);
-        applyFairShares(run, runs, events, remainingInput, remainingOutput, demands);
+        applyFairShares(run, runs, events, remainingInput, remainingOutput, demands, rateCaps);
 
         for (let cellIndex = 0; cellIndex < run.cells.length; cellIndex += 1) {
             const belt = run.cells[cellIndex];
@@ -1017,6 +1500,8 @@ function runPass(order, runs, events, effects, graph) {
                     const take = Math.min(want, flow, event.takeCap ?? Infinity);
                     if (take > 0) {
                         flow -= take;
+                        // 记录本格被谁取走多少：预览的打洞按逐格真实取料挖货
+                        noteRemoval(pass, run.id, cellIndex, event, take);
                         received.get(event.machineIndex).set(event.itemId,
                             (received.get(event.machineIndex).get(event.itemId) || 0) + take);
                         remainingInput.get(event.machineIndex).set(event.itemId, remaining - take);
@@ -1030,6 +1515,7 @@ function runPass(order, runs, events, effects, graph) {
                     const take = Math.min(event.capacity, flow, event.takeCap ?? Infinity);
                     if (take > 0) {
                         flow -= take;
+                        noteRemoval(pass, run.id, cellIndex, event, take);
                         if (event.kind === 'sink-station') addTo(pass.stationIn, event.itemId, take);
                         else if (event.kind === 'sink-storage') addTo(pass.storageIn, event.itemId, take);
                         else if (event.kind === 'sink-sprayer') addTo(pass.sprayerFeed, event.itemId, take);
@@ -1066,6 +1552,7 @@ function runPass(order, runs, events, effects, graph) {
                         else if (event.sourceKind === 'storage') addTo(pass.storageOut, event.itemId, add);
                     }
                     noteInserterUsage(pass, event, add);
+                    noteInsertion(pass, run.id, cellIndex, event, add);
                     if (add + 1e-9 < want && add + 1e-9 >= event.capacity) {
                         noteSorterLimit(pass, event, add);
                     }
@@ -1084,8 +1571,21 @@ function runPass(order, runs, events, effects, graph) {
         }
 
         run.tailFlow = flow;
+        // 沿途插入合计（生产链的货是中段上带的，headFlow 常为 0）
+        run.insertedFlow = pass.cellInsertions[run.id]
+            .reduce((sum, cell) => sum + (cell.inserted || 0), 0);
         const tail = run.cells[run.cells.length - 1];
         const downstream = tail.downstream;
+        // 链尾出口类型：没有下游建筑 = 尽头（堵），否则是能排空的口
+        run.tailKind = downstream?.kind || 'none';
+        // 并带：支带推到主带。主带满了要回压支带，所以这不是「排空口」。
+        // `mergeTargetRunId` 由 solveStaticFlow 在拿到全部 run 之后回填（这里只有单 run 视角）。
+        // 出口排空能力：塔/仓按无限吐（§12 惯例），机器按一个分拣器吞吐估，并带口为 0。
+        run.tailCapacity = downstream?.kind === 'station' || downstream?.kind === 'storage'
+            ? Infinity
+            : downstream?.kind === 'machine'
+                ? (downstream.capacityPerMinute || 0)
+                : 0;
         if (!downstream) {
             if (run.hasProducer) {
                 addTo(pass.groundExit, run.itemId, flow);
@@ -1098,11 +1598,10 @@ function runPass(order, runs, events, effects, graph) {
         } else if (downstream.kind === 'storage') {
             addTo(pass.storageIn, run.itemId, flow);
             attributeExternalOutflow(run, pass, run.externalRemaining);
-        } else if (downstream.kind === 'sprayer') {
-            addTo(pass.sprayerFeed, run.itemId, flow);
-            attributeExternalOutflow(run, pass, run.externalRemaining);
-        } else if (downstream.kind === 'machine' || downstream.kind === 'belt') {
-            // 机器直连在事件里处理；并带由下游 run 汇总
+        } else if (downstream.kind === 'machine' || downstream.kind === 'belt'
+            || downstream.kind === 'sprayer') {
+            // 机器直连在事件里处理；并带由下游 run 汇总。
+            // 喷涂机只按消耗从供料格取货（sink-sprayer 事件），末端剩余回压、不算流出
         } else {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
@@ -1112,6 +1611,75 @@ function runPass(order, runs, events, effects, graph) {
         }
     }
     return pass;
+}
+
+/**
+ * 两轮之间带格载荷的最大相对变化；没有上一轮数据时视为未收敛。
+ * @param {Array<Array<{load: number}>>} current
+ * @param {Array<Array<{load: number}>>|null} previous
+ * @returns {number}
+ */
+function loadDelta(current, previous) {
+    if (!previous) return Infinity;
+    let maxDelta = 0;
+    for (let runId = 0; runId < current.length; runId += 1) {
+        const cells = current[runId];
+        for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+            const now = cells[cellIndex].load;
+            const before = previous[runId]?.[cellIndex]?.load ?? 0;
+            if (!(now > 0) && !(before > 0)) continue;
+            maxDelta = Math.max(maxDelta, Math.abs(now - before) / Math.max(1, now, before));
+        }
+    }
+    return maxDelta;
+}
+
+/**
+ * 两轮之间机器直连搬运量的最大变化，并把本轮搬运量记为上一轮。
+ * 份额随两侧的产出/需求变化，稳定之前不能停。
+ * @param {Array} machineLinks
+ * @returns {number}
+ */
+function linkDelta(machineLinks) {
+    let maxDelta = 0;
+    for (const link of machineLinks) {
+        const moved = link.moved || 0;
+        maxDelta = Math.max(maxDelta, Math.abs(moved - (link.lastMoved || 0)));
+        link.lastMoved = moved;
+    }
+    return maxDelta;
+}
+
+/**
+ * 按上一轮被喷涂货物的流量刷新每台喷涂机的增产剂消耗，并写进取货事件容量。
+ * 第一轮没有上一轮数据，消耗为 0；由 solveRates 的收敛判断保证迭代到稳定。
+ * @param {Array} intakes
+ * @param {Array} runs
+ * @param {Array<Array<{load: number}>>|null} loads 上一轮各带格载荷
+ */
+function applySprayerIntakes(intakes, runs, loads) {
+    for (const intake of intakes) {
+        const sprayed = loads ? cargoInflow(loads, runs[intake.cargo.runId], intake.cargo.cellIndex) : 0;
+        // 货物进入该格前已被上游喷涂机喷过：同级不再重复消耗
+        const incoming = runs[intake.cargo.runId]?.cellInputs[intake.cargo.cellIndex]?.sprayLevel ?? 0;
+        intake.itemsPerMinute = incoming > 0 ? 0 : Math.max(0, sprayed);
+        intake.feedPerMinute = intake.itemsPerMinute / intake.sprayTimes;
+        if (intake.event) intake.event.capacity = intake.feedPerMinute;
+    }
+}
+
+/**
+ * 经过某带格的货物量：带格载荷按「该格取料之后」记录，喷涂机与取料分拣器同格时
+ * 出格流量已被扣掉，所以要取上游格出流（或链首入流）与该格出流中的较大者。
+ * @param {Array<Array<{load: number}>>} loads 上一轮各带格载荷
+ * @param {Object} run
+ * @param {number} cellIndex
+ * @returns {number}
+ */
+function cargoInflow(loads, run, cellIndex) {
+    const here = loads[run.id]?.[cellIndex]?.load ?? 0;
+    const upstream = cellIndex > 0 ? (loads[run.id]?.[cellIndex - 1]?.load ?? 0) : (run.headFlow ?? 0);
+    return Math.max(here, upstream);
 }
 
 /**
@@ -1154,16 +1722,22 @@ function applyOutputShares(run, runs, events, remainingOutput, demands) {
 }
 
 /**
- * 按“本 run 可得流量 / 全体消费者满负荷需求”的比例给每个取料事件设置上限。
+ * 按“本 run 可得流量 / 全体消费者需求”的比例给每个取料事件设置上限。
  * 只有多个消费者时才生效；单消费者保持原样。
- * 权重用满负荷需求（fullDemand / 下游 run 需求），不用当前剩余需求：
- * 否则被饿死的消费者权重会随迭代继续下降，共享带上的转送份额一路倾斜到
- * 转送分拣器满容量，形成正反馈（静态带流把共享输出道判成单侧饥饿）。
+ *
+ * 权重 = 满负荷需求 × 产出侧执行率上限（rateCaps）：产出被拥堵顶住的生产者
+ * （例如金刚石炉的下游只吃得下 120/min）要按它实际能跑的量去分上游原料，多出来的
+ * 才流得给同一带上的其他消费者——这正是带流回归要解决的问题。
+ * rateCaps 来自产出侧/全局守恒，在单轮迭代内固定，不会随本带供给来回摆。
+ *
+ * 不能直接用「当前剩余需求」：被饿死的消费者权重会随迭代继续下降，共享带上的转送
+ * 份额一路倾斜到转送分拣器满容量，形成正反馈（静态带流把共享输出道判成单侧饥饿）。
  */
-function applyFairShares(run, runs, events, remainingInput, remainingOutput, demands) {
+function applyFairShares(run, runs, events, remainingInput, remainingOutput, demands, rateCaps) {
     const weightOf = (event) => {
         if (event.kind === 'machine-input') {
-            if (Number.isFinite(event.fullDemand)) return event.fullDemand;
+            const rateCap = rateCaps?.get(event.machineIndex) ?? 1;
+            if (Number.isFinite(event.fullDemand)) return event.fullDemand * rateCap;
             const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
             return Math.min(remaining, event.capacity);
         }
@@ -1242,6 +1816,39 @@ function attributeExternalOutflow(run, pass, amount) {
 }
 
 /**
+ * 记录某格被取走的量（机器输入/塔仓汇/喷涂机取货）。
+ *
+ * 预览的打洞要用这个，而不是逐格 flow 落差：分析里的 flow 是「按下游需求分配到的量」，
+ * 塔出带在无人消耗的那一段 flow 就已经低于容量，落差会被误读成取料。
+ * 这里记的是 runPass 里真正被 take 掉的量。
+ */
+function noteRemoval(pass, runId, cellIndex, event, amount) {
+    if (!(amount > 0)) return;
+    const cells = pass.cellRemovals?.[runId];
+    const cell = cells?.[cellIndex];
+    if (!cell) return;
+    cell.removed += amount;
+    if (Number.isFinite(event.capacity) && event.capacity > cell.capacity) {
+        cell.capacity = event.capacity;
+    }
+}
+
+/**
+ * 记录逐格补入量（镜像 noteRemoval）。预览的补洞按这个速率走，不能用
+ * 「上游流入 − 本格流出」反推：那个差值混了需求分配，不是真实插入。
+ */
+function noteInsertion(pass, runId, cellIndex, event, amount) {
+    if (!(amount > 0)) return;
+    const cells = pass.cellInsertions?.[runId];
+    const cell = cells?.[cellIndex];
+    if (!cell) return;
+    cell.inserted += amount;
+    if (Number.isFinite(event.capacity) && event.capacity > cell.capacity) {
+        cell.capacity = event.capacity;
+    }
+}
+
+/**
  * 记录分拣器实际搬运量；一个事件可能聚合同机器的多臂，按臂数均分。
  * 优化器用它判断某分拣器是否接近容量。
  */
@@ -1273,7 +1880,8 @@ function noteSorterLimit(pass, event, actual) {
 /**
  * 边界输入按“下游需要多少供多少”计算：需求有限时不得凭空把整条带灌满，
  * 否则输入带利用率与瓶颈会被高估。需求来自本 run 的取料事件（按分拣器容量
- * 分摊机器满负荷需求）以及下游并带 run 的需求份额；汇（塔/仓/喷涂机）视为无限需求。
+ * 分摊机器满负荷需求）以及下游并带 run 的需求份额；塔/仓汇视为无限需求，
+ * 喷涂机汇按实际消耗（事件容量 = 被喷涂货物流量 ÷ 喷涂次数）。
  */
 function computeRunDemands(order, runs, events, effects) {
     const local = new Map();
@@ -1289,6 +1897,15 @@ function computeRunDemands(order, runs, events, effects) {
                         groups.set(key, {machineIndex: event.machineIndex, itemId: event.itemId, events: []});
                     }
                     groups.get(key).events.push(event);
+                } else if (event.kind === 'sink-sprayer') {
+                    // 喷涂机只按消耗取货：供料带的边界供料跟着消耗走，不灌满整条带
+                    addLocal(event, event.capacity);
+                } else if (event.kind === 'sink-transfer') {
+                    // 带↔带转送搬多少由目标带链决定，同样不是无限需求（否则一条只在
+                    // 中途分出转送分支的供料带会被整条灌满）。目标为首格的转送经下面的
+                    // transferSuccessors 反向传播；落到目标中段的转送没有那条边（目标端
+                    // 另有补料事件），按一个分拣器运力计
+                    if (event.transferTargetRunId === undefined) addLocal(event, event.capacity);
                 } else {
                     local.set(run.id, Infinity);
                 }
@@ -1297,7 +1914,7 @@ function computeRunDemands(order, runs, events, effects) {
         const tail = run.cells[run.cells.length - 1];
         const downstream = tail?.downstream;
         if (downstream && (downstream.kind === 'station' ||
-            downstream.kind === 'storage' || downstream.kind === 'sprayer')) {
+            downstream.kind === 'storage')) {
             local.set(run.id, Infinity);
         }
     }
@@ -1354,6 +1971,15 @@ function computeRunDemands(order, runs, events, effects) {
         }
     }
 
+    // 转送目标带链末端直接输出（途中没有消费者）：带端出口是无限需求，
+    // 与 headFlow 对 transfer 头的特判同口径——否则源带链不会为它供料
+    for (const run of runs) {
+        if (run.head.kind === 'transfer' && run.hasProducer
+            && !run.cells[run.cells.length - 1]?.downstream
+            && local.get(run.id) === 0) {
+            local.set(run.id, Infinity);
+        }
+    }
     const effective = new Map();
     const reverseOrder = [...order].reverse();
     for (const run of reverseOrder) {
@@ -1539,6 +2165,20 @@ function mergePortBottlenecks(bottlenecks, events) {
                 });
             }
         }
+    }
+    // 机器↔机器直连：两端满负荷需求超过分拣器运力时同样算静态瓶颈
+    for (const link of events.machineLinks || []) {
+        if (!(link.capacity > 0) || !(link.fullDemand > link.capacity + 1e-9)) continue;
+        if (seen.has(link.inserterIndex)) continue;
+        seen.add(link.inserterIndex);
+        bottlenecks.push({
+            type: 'sorter',
+            index: link.inserterIndex,
+            itemId: link.itemId,
+            flow: link.capacity,
+            capacity: link.capacity,
+            utilization: 1,
+        });
     }
     bottlenecks.sort(compareBottlenecks);
     return bottlenecks.slice(0, BOTTLENECK_LIMIT);

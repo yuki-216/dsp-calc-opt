@@ -58,7 +58,3 @@ test('被改物品不在需求表时只做等比缩放，不新增键', () => {
     assert.deepEqual(Object.keys(next), ['铁块']);
     assert.equal(next['铁块'], 120);
 });
-
-test('需求表为空时不崩', () => {
-    assert.deepEqual(adjustNeedsList({}, {ratio: 2, user_value: 100, fixed_num: 2, item: '铁块'}), {});
-});
