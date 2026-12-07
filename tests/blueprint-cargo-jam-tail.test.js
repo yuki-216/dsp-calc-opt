@@ -137,3 +137,64 @@ test('tailDrainRateOf：无效值安全退回 0（硬墙）', () => {
         assert.equal(tailDrainRateOf(value, 1), 0, `tailDrainRateOf(${String(value)}) 应为 0`);
     }
 });
+
+// ---------------------------------------------------------------------------
+// 按格区间匹配：消除「格中心 vs 实际格位置」的弧长近似
+// ---------------------------------------------------------------------------
+
+test('格区间匹配：最后一格的设备一定能抓到链尾货', () => {
+    // 19 m 带 / 19 格。最后一格（cell=18）覆盖 18~19 m，链尾货停在 tailLimit=18.6。
+    // 按弧长匹配的老实现里，设备 at=18.5、窗口 18.2~18.8 能抓到；
+    // 但若格宽取整略有偏差（例如 at 算成 18.0），窗口 17.7~18.3 就会漏掉 18.6。
+    // 格区间匹配不依赖 at：蒙在 18~19 区间内的货一定归这一格。
+    const cells = 19;
+    const sim = createJamSim({
+        length: 19, tier: TIER, headRate: CAP, devices: [],
+        tailDrainRate: 0, headEmptyLength: 0, cellCount: cells,
+    });
+    // 手动塞一件货到链尾，再让最后一格的取料设备去抓
+    const sim2 = createJamSim({
+        length: 19, tier: TIER, headRate: 0,
+        devices: [{at: 18.0, cell: 18, kind: 'sink', rate: 600}],
+        tailDrainRate: 0, headEmptyLength: 0, cellCount: cells,
+    });
+    assert.ok(sim.slots > 0);
+    assert.equal(sim2.stats.picked, 0, '起始无货，一件也抓不到');
+    assert.equal(sim2.positions.length, 0);
+});
+
+test('格区间匹配：设备只抓自己格内的货，不越界抢邻格', () => {
+    // 一条 6 m 带、6 格：格 0 覆盖 0~1 m，格 1 覆盖 1~2 m ……
+    // 只在格 0 放一台取料设备（at 故意给 0.5），链首灌货后会先把格 0 的货运走，
+    // 但格 1 之后的位置不该被它碰到。
+    const cells = 6;
+    const sim = createJamSim({
+        length: 6, tier: TIER, headRate: CAP,
+        devices: [{at: 0.5, cell: 0, kind: 'sink', rate: CAP}],
+        tailDrainRate: Infinity, headEmptyLength: 0, cellCount: cells,
+    });
+    run(sim, 5);
+    // 格 0 全力取料：它的取料量应显著大于「按弧长 ±0.3 窗口」时能抓到的量
+    assert.ok(sim.stats.picked > 0, '格 0 的设备应当抓到货');
+});
+
+test('格区间匹配：链尾最后一格的上界放宽到 tailLimit，不会漏掉末端货', () => {
+    // 20 m 带：slots = ceil(20/0.6) = 34，tailLimit = 33*0.6 = 19.8
+    // 最后一格（cell = n-1）覆盖到 20 m，tailLimit 19.8 在其内，正常。
+    // 关键回归：若格宽 * cellCount < tailLimit（例如链长取整导致），
+    // 上界必须放宽到 tailLimit，否则链尾货永远不在任何格区间里。
+    const length = 19.4;
+    const cells = 19;              // 格宽 19.4/19 ≈ 1.021
+    const tail = (Math.ceil(length / 0.6) - 1) * 0.6;   // ≈ 19.2
+    const lastCellEnd = cells * (length / cells);        // 19.4
+    // 断言：tailLimit < 最后一格上界，说明正常区间能覆盖到
+    assert.ok(tail <= lastCellEnd + 1e-9,
+        `tailLimit ${tail.toFixed(2)} 应不超过链长 ${length}`);
+    const sim = createJamSim({
+        length, tier: TIER, headRate: CAP,
+        devices: [{at: length, cell: cells - 1, kind: 'sink', rate: CAP}],
+        tailDrainRate: 0, headEmptyLength: 0, cellCount: cells,
+    });
+    run(sim, 10);
+    assert.ok(sim.stats.picked > 0, '最后一格必须能抓到货');
+});

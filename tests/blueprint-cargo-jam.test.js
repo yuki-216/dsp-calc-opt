@@ -196,33 +196,46 @@ test('并带：主带有空位时才接收（一件一格）', () => {
 // 带↔带转送：按分拣器运力逐件搬运，目标满了回压
 // ---------------------------------------------------------------------------
 
-test('转送：用 pickAt/dropAt 逐件搬运，源带少一件、目标带多一件', () => {
-    const source = createJamSim({length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0});
-    const target = createJamSim({length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0});
+test('转送：用 pickInCell/dropInCell 逐件搬运，源带少一件、目标带多一件', () => {
+    // 30 m / 30 格：格宽 1 m。转送按**格**匹配，与分析层 cellIndex 同源。
+    const source = createJamSim({
+        length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
+    const target = createJamSim({
+        length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
     runSeconds(source, 0.2);
     const beforeSource = source.offsets().length;
 
-    assert.equal(source.pickAt(15), true, '源带 15 m 处有货应能抓到');
-    assert.equal(target.dropAt(10), true, '空目标带应能放下');
+    assert.equal(source.pickInCell(15), true, '源带第 15 格有货应能抓到');
+    assert.equal(target.dropInCell(10), true, '空目标带应能放下');
     assert.equal(source.offsets().length, beforeSource - 1, '源带少一件');
-    assert.ok(target.offsets().some((x) => Math.abs(x - 10) < 1e-6), '目标带 10 m 处有货');
+    assert.ok(target.offsets().some((x) => x >= 10 && x <= 11), '目标带第 10 格应有货');
 });
 
-test('转送：目标带该位置已满时放不下（回压）', () => {
-    const target = createJamSim({length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0});
+test('转送：目标带该格已满时放不下（回压）', () => {
+    const target = createJamSim({
+        length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
     runSeconds(target, 0.2);
-    assert.equal(target.dropAt(10), false, '满带同一位置不能再放');
+    assert.equal(target.dropInCell(10), false, '满带同一格不能再放');
 });
 
-test('转送：源带该位置没货时抓不到', () => {
-    const source = createJamSim({length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0});
-    assert.equal(source.pickAt(15), false, '空带抓不到货');
+test('转送：源带该格没货时抓不到', () => {
+    const source = createJamSim({
+        length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
+    assert.equal(source.pickInCell(15), false, '空带抓不到货');
 });
 
 test('转送：分带按分拣器运力灌入，不是按需求（运力足够时会被灌满）', () => {
     // 分带：30 m、链首无注入、完全靠转送供料；分拣器运力 = 满带容量
-    const feeder = createJamSim({length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0});
-    const branch = createJamSim({length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0});
+    const feeder = createJamSim({
+        length: 30, tier: 1, headRate: 360, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
+    const branch = createJamSim({
+        length: 30, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 30,
+    });
     runSeconds(feeder, 0.2);
     // 模拟 12 秒的转送搬运（运力 360/min = 6 件/s）
     let credit = 0;
@@ -232,8 +245,8 @@ test('转送：分带按分拣器运力灌入，不是按需求（运力足够�
         credit += (360 / 60) * 0.05;
         if (credit >= 1) {
             // 先看目标能不能收，再抓源
-            if (branch.dropAt(0)) {
-                if (feeder.pickAt(29)) credit -= 1;
+            if (branch.dropInCell(0)) {
+                if (feeder.pickInCell(29)) credit -= 1;
                 else branch.positions.pop();
                 credit = Math.max(0, credit);
             } else {

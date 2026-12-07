@@ -1905,6 +1905,9 @@ varying vec4 vRect;
             // 前 20 m 初始留空：让每条带都能看到「货流进来 → 堆满 → 堵死」的启动过程。
             // 不留空的话，满速供料的带一上来就是稳态，画面永远静止（看起来像坏了）。
             headEmptyLength: JAM_HEAD_EMPTY,
+            // 格区间匹配：设备项带 `cell` 下标时按「货落在哪一格」取/补货，
+            // 不再依赖「格中心 ≈ 实际格位置」的弧长近似（弯道/混合带级时误差可达半格）。
+            cellCount: belt.buildingIndices?.length ?? 0,
         });
         this._cargoJam.set(belt.index, sim);
         // 并带回压按 run 查仿真：一条 run 可能被等级变化拆成多段 path，
@@ -2017,16 +2020,17 @@ varying vec4 vRect;
             state.credit += (capacityPerMin / 60) * dt;
             if (state.credit < 1) continue;
             // 抓取点/放置点的弧长：按该 run 的格序 × 槽长估算（与孔图口径一致）
-            const fromAt = this._transferOffsetOf(link.fromRunId, link.fromCellIndex);
-            const toAt = this._transferOffsetOf(link.toRunId, link.toCellIndex);
-            if (fromAt === null || toAt === null) continue;
+            // 转送两端都按**格**匹配（与分析层 `fromCellIndex`/`toCellIndex` 同源），
+            // 不把格序号乘 0.6 当弧长——那在格长约 1 m 时会严重错位。
+            const fromCell = Number.isInteger(link.fromCellIndex) ? link.fromCellIndex : 0;
+            const toCell = Number.isInteger(link.toCellIndex) ? link.toCellIndex : 0;
             // 先看目标能不能收（省得抓了又放不回去）
             const before = to.positions.length;
-            if (!to.dropAt(toAt)) {
+            if (!to.dropInCell(toCell)) {
                 state.credit = 1; // 目标满了：等（回压）
                 continue;
             }
-            if (from.pickAt(fromAt)) {
+            if (from.pickInCell(fromCell)) {
                 state.credit = Math.max(0, state.credit - 1);
                 changed = true;
             } else {
@@ -2036,24 +2040,6 @@ varying vec4 vRect;
             }
         }
         return changed;
-    }
-
-    /**
-     * 把 (runId, cellIndex) 换算成链上弧长（米）。
-     *
-     * 用「格序号 × 槽长」——与孔图/纸带的槽位口径一致；采样点比带格密，
-     * 按格均分的偏差远小于一个货物板。
-     * @param {number} runId
-     * @param {number} cellIndex
-     * @returns {number|null}
-     */
-    _transferOffsetOf(runId, cellIndex) {
-        const run = this._cargoRuns?.find((item) => item.id === runId);
-        if (!run) return null;
-        const sim = this._jamByRunId(runId);
-        if (!sim) return null;
-        const index = Number.isInteger(cellIndex) ? Math.max(0, cellIndex) : 0;
-        return Math.min((sim.slots - 1) * CARGO_SPACING_FULL, index * CARGO_SPACING_FULL);
     }
 
     /**

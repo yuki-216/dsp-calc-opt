@@ -43,8 +43,9 @@ const MAX_SIM_DT = 0.1;
  * @param {number} options.length 链长（米）
  * @param {number} options.tier 带级
  * @param {number} [options.headRate] 链首注入率（件/min，已折算到每块板）
- * @param {Array<{at: number, kind: 'sink'|'source', rate: number}>} [options.devices]
- *        设备表：`at` 沿链弧长（米），`rate` 件/min（已折算到每块板）
+ * @param {Array<{at: number, cell?: number, kind: 'sink'|'source', rate: number}>} [options.devices]
+ *        设备表：`at` 沿链弧长（米）、`cell` 格序号（有则按格区间抓取）、`rate` 件/min（已折算到每块板）
+ * @param {number} [options.cellCount] 格总数：与 `device.cell` 一起决定格区间边界
  * @param {number} [options.tailDrainRate] 链尾排空能力（件/min）；0 = 硬墙
  * @param {Object} [options.merge] 并带出口：`{rate, accept(n) => number}`，
  *        `rate` 是支带**推**货进主带的能力（一个分拣器/一条带的运力，件/min），
@@ -58,7 +59,7 @@ const MAX_SIM_DT = 0.1;
  */
 export function createJamSim({
     length, tier, headRate = 0, devices = [], tailDrainRate = 0, merge = null,
-    headEmptyLength = 0,
+    headEmptyLength = 0, cellCount = 0,
 }) {
     const capacity = singleLayerCapacity(tier);
     const speed = cargoSpeed(tier);
@@ -68,46 +69,34 @@ export function createJamSim({
     const head = Number.isFinite(headRate) ? Math.min(capacity, Math.max(0, headRate)) : 0;
     const drain = Number.isFinite(tailDrainRate)
         ? Math.max(0, Math.min(capacity, tailDrainRate)) : capacity;
+    /**
+     * 格区间宽度（米）：仅在 `cellCount > 0` 且设备带 `cell` 下标时生效。
+     *
+     * 分析层的取料数据本来就是**逐格**的（`removed` 挂在带格 index 上），
+     * 格才是最贴合语义的空间单位。按弧长换算成「某一点」再用 ±0.3 m 窗口匹配，
+     * 会引入「格中心 vs 实际格位置」的近似误差（弯道、带级混合时可达半格以上）。
+     * 改成「货落在这一格的弧长区间内就归这格取」，把近似彻底消掉。
+     */
+    const cellSpan = cellCount > 0 && length > 0 ? length / cellCount : 0;
+    const useCells = cellSpan > 0;
 
     const sinks = [];
     const sources = [];
     for (const device of Array.isArray(devices) ? devices : []) {
         if (!device || !(device.rate > 0) || !Number.isFinite(device.rate)) continue;
         const at = Math.min(tailLimit, Math.max(0, Number.isFinite(device.at) ? device.at : 0));
-        const entry = {at, rate: Math.min(capacity, device.rate), credit: 0, own: null};
+        // 格序号：缺省时按弧长反推（`at` 是格中心，见 cargo-model 的 devicesForChain）
+        const cell = Number.isInteger(device.cell) && device.cell >= 0
+            ? Math.min(Math.max(0, cellCount - 1), device.cell)
+            : (useCells ? Math.min(cellCount - 1, Math.floor(at / cellSpan)) : 0);
+        const entry = {at, cell, rate: Math.min(capacity, device.rate), credit: 0};
         if (device.kind === 'source') sources.push(entry);
         else sinks.push(entry);
     }
-    /**
-     * 每台取料设备的**专属抓取窗口**（材料槽位，含端点）。
-     *
-     * 真实游戏里一台分拣器只抓自己那一格，同带多台各占一格、互不抢货。若这里让所有
-     * 设备都按「离 at 最近的一件」抓，相邻设备会反复抢同一件：抢到的那台 credit 扣掉、
-     * 没抢到的空抓，累计下来吞吐系统性偏低（实测 6 台各 2 件/min 的 run 只有 75%）。
-     *
-     * 分配规则：按设备在链上的先后排序，各自认领离自己最近的槽位；同一槽位有多台时，
-     * 按运力比例分摊该槽位的抓取次数（用各自的 credit 上限表示份额）。
-     */
-    sinks.sort((a, b) => a.at - b.at);
-    for (const sink of sinks) {
-        sink.own = Math.round(sink.at / CARGO_SPACING_FULL);
-    }
-    // 同槽位多台：把这一格的产出按运力比例摊开（credit 累加已按各自 rate，天然按比例）
-    const slotSinks = new Map();
-    for (const sink of sinks) {
-        if (!slotSinks.has(sink.own)) slotSinks.set(sink.own, []);
-        slotSinks.get(sink.own).push(sink);
-    }
-    for (const [, group] of slotSinks) {
-        if (group.length <= 1) continue;
-        // 同格多台共享一个槽位：总取料速率不能超过「该槽位能提供的量」，
-        // 即带宽容量；把每台的 rate 按组内比例缩到组总和 ≤ capacity。
-        const total = group.reduce((sum, sink) => sum + sink.rate, 0);
-        if (total > capacity) {
-            const scale = capacity / total;
-            for (const sink of group) sink.rate *= scale;
-        }
-    }
+    // 同一格只有一台分拣器（游戏里扭转角度限制），所以不需要「同槽位多台分摊运力」
+    // 之类的仲裁逻辑：一台设备独占一格，抓取窗口就是这一格的弧长区间。
+    sinks.sort((a, b) => a.cell - b.cell);
+
 
     /**
      * 初始状态：按链首注入率铺成自然间距。
@@ -146,53 +135,53 @@ export function createJamSim({
         return true;
     }
 
-    /**
-     * 抓取/占位窗口：半个槽位（含边界）。
-     *
-     * ⚠️ 必须是 `<=`：堵塞态下货物被压实到 0.6 的整数倍，若设备弧长正好落在两件
-     * 货正中（距各 0.3 m），严格 `<` 会让它**永远抓不到货**，表现为「这条带的消耗
-     * 比账本慢」，进而堆积、回压上游。
-     */
-    const REACH = CARGO_SPACING_FULL * 0.5 + 1e-6;
+    /** 第 `cell` 格的弧长区间。最后一格上界放宽到 `tailLimit`：
+     * 货的起点最多到 `tailLimit = (slots−1)×0.6`，而 `slots×0.6` 可能略大于链长。 */
+    function spanOf(cell) {
+        const lo = cell * cellSpan;
+        const hiRaw = (cell + 1) * cellSpan;
+        const last = cell >= cellCount - 1;
+        return {lo, hi: last ? Math.max(hiRaw, tailLimit + 1e-6) : hiRaw};
+    }
 
-    /** 距离 `at` 半格内是否有货 */
-    function occupiedNear(at) {
-        for (const x of positions) {
-            if (x > at + REACH) break;
-            if (Math.abs(x - at) <= REACH) return true;
+    /**
+     * 往设备所在格补一件货（分拣器放货）。
+     *
+     * 格区间内按 0.6 m 槽位对齐——货必须落在槽位上，不能随便插在中间。
+     * 从设备弧长往两侧扩展，先近后远，取第一个放得下的槽位。
+     *
+     * @param {Object} source 补入设备项（含 at / cell）
+     * @returns {boolean} 是否放进去了
+     */
+    function insertInto(source) {
+        const {lo, hi} = spanOf(source.cell);
+        const anchor = Math.max(lo, Math.min(hi, source.at));
+        for (let k = 0; k < slots; k += 1) {
+            const up = anchor + k * CARGO_SPACING_FULL;
+            if (up <= hi && insertSorted(up)) return true;
+            if (k === 0) continue;
+            const down = anchor - k * CARGO_SPACING_FULL;
+            if (down >= lo && insertSorted(down)) return true;
         }
         return false;
     }
 
     /**
-     * 移除距设备最近的一件货（分拣器抓取）。
+     * 移除该设备所在格内的一件货（分拣器抓取）。
      *
-     * 优先取**自己槽位**（`own`）上的那件：真实游戏里一台分拣器只作用于自己脚下
-     * 那一格，同带多台各占一格、互不抢货。若这里让所有设备都抓「离 at 最近的一件」，
-     * 相邻设备会反复抢同一件，累计吞吐系统性偏低。
+     * **按格区间匹配**：分析层的取料数据本来就是逐格记录的（`removed` 挂在带格
+     * index 上），货落在这一格的弧长区间内就归这格取。不做「弧长 → 槽号 → ±0.3 m
+     * 窗口」的换算，因此没有「格中心 ≈ 实际格位置」的近似误差。
      *
-     * ⚠️ 但**不能只认 `own` 槽位**：`own = round(at / 0.6)` 是量化后的槽号，
-     * 而链尾货停在 `tailLimit = (slots−1) × 0.6`，两者可能差出半个槽位。实测
-     * run#12（19 m 带、设备在 18 m）时，第二台设备的窗口是 17.7~18.3，而货停在
-     * 18.6 m —— 永久抓不到，链尾两件货静止卡死，画面上就是「这条支路一直堵」。
+     * 同一格只有一台分拣器（游戏里扭转角度限制），所以不需要「多台分摊」仲裁；
+     * 多台取料点各自独占一格，窗口互不重叠。
      *
-     * 因此分两级：先按 `own` 槽位窗口找（保证多设备不抢货）；没有就退回
-     * `at ± 半格`（真实分拣器能抓到路过脚下的货）。第二级只在专属槽位确实
-     * 没货时才触发，不会破坏「各台认领一格」的分配。
-     *
-     * @param {number} at 设备弧长
-     * @param {number|null} own 该设备认领的槽位（材料槽号）
+     * @param {Object} sink 取料设备项（含 at / cell）
      * @returns {boolean} 是否抓到
      */
-    function removeNear(at, own = null) {
-        // 第一级：专属槽位窗口
-        if (own !== null) {
-            const center = own * CARGO_SPACING_FULL;
-            const hit = takeNearest(at, center - REACH, center + REACH);
-            if (hit) return true;
-        }
-        // 第二级：脚下半格（含链尾被 tailLimit 挡在槽位栅格外的那件）
-        return takeNearest(at, at - REACH, at + REACH);
+    function removeFor(sink) {
+        const {lo, hi} = spanOf(sink.cell);
+        return takeNearest(sink.at, lo, hi);
     }
 
     /**
@@ -312,7 +301,7 @@ export function createJamSim({
         for (const sink of sinks) {
             sink.credit += perStep(sink.rate, step);
             if (sink.credit >= SCALE) {
-                if (removeNear(sink.at, sink.own)) {
+                if (removeFor(sink)) {
                     sink.credit = Math.max(0, sink.credit - SCALE);
                     stats.picked += 1;
                     changed = true;
@@ -324,11 +313,11 @@ export function createJamSim({
             }
         }
 
-        // 4. 设备补入：补在设备位置的空位上
+        // 4. 设备补入：补在设备所在格（无格下标时退回弧长处）
         for (const source of sources) {
             source.credit += perStep(source.rate, step);
             if (source.credit >= SCALE) {
-                if (!occupiedNear(source.at) && insertSorted(source.at)) {
+                if (insertInto(source)) {
                     source.credit = Math.max(0, source.credit - SCALE);
                     stats.inserted += 1;
                     changed = true;
@@ -377,19 +366,34 @@ export function createJamSim({
      * @param {number} at 弧长（米）
      * @returns {boolean} 是否抓到
      */
-    function pickAt(at) {
-        return removeNear(at);
+    /**
+     * 在指定**格**内抓走一件货（带↔带转送的分拣器取货端）。
+     *
+     * 与设备取料同口径：按格区间匹配，不依赖弧长近似。
+     * @param {number} cell 格序号（run 内下标，与 `removed`/`inserted` 的 cellIndex 同源）
+     * @returns {boolean} 是否抓到
+     */
+    function pickInCell(cell) {
+        if (!useCells) return false;
+        const index = Math.min(Math.max(0, Math.floor(cell)), cellCount - 1);
+        const {lo, hi} = spanOf(index);
+        return takeNearest((lo + hi) / 2, lo, hi);
     }
 
     /**
-     * 在当前链的指定弧长处放一件货（带↔带转送的分拣器放货端）。
-     * 目标位置一个槽位内已有货就放不下（回压）。
-     * @param {number} at 弧长（米）
+     * 在指定**格**内放一件货（带↔带转送的分拣器放货端）。
+     * 格内按 0.6 m 槽位对齐找空位；放不下返回 false（回压）。
+     * @param {number} cell 格序号
      * @returns {boolean} 是否放进去了
      */
-    function dropAt(at) {
-        return insertSorted(at);
+    function dropInCell(cell) {
+        if (!useCells) return false;
+        const index = Math.min(Math.max(0, Math.floor(cell)), cellCount - 1);
+        return insertInto({cell: index, at: (spanOf(index).lo + spanOf(index).hi) / 2});
     }
 
-    return {slots, capacity, positions, stats, advance, offsets, density, receive, pickAt, dropAt};
+    return {
+        slots, capacity, positions, stats, advance, offsets, density, receive,
+        pickInCell, dropInCell,
+    };
 }

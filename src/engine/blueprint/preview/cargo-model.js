@@ -444,13 +444,15 @@ export function headRateForRun(run, tier, fallbackFlow = 0) {
 /**
  * 把一条链上的逐格数据整理成纸带设备表。
  *
- * 弧长用**格中心**：第 `i` 格（共 `n` 格）的中心在 `(i + 0.5) / n × total`。
+ * 每个设备项同时带两种位置表示：
  *
- * ⚠️ 不能用 `i / n × total`：那是格**左沿**，会让每台设备的位置整体上游偏半格。
- * 堵塞仿真的抓取窗口只有 ±0.3 m（半个货距），偏半格就足够让设备抓不到路过自己
- * 格子的货——表现为设备长期空转（`idleSink` 暴涨）、上游堆积，而账本上的
- * `removed` 却是满的。真实案例：19 m 带、设备落在最后一格，`at = 18.0` 而链尾货
- * 停在 `tailLimit = 18.6`，差 0.6 m 永远抓不到，链尾货物静止卡死。
+ * - `at`：格中心弧长 `(i + 0.5) / n × total`（米）。纸带模型按弧长建门限用；
+ * - `cell`：格序号 `i`。堵塞仿真按**格区间**匹配用（见 `cargo-jam.js` 的
+ *   `removeInCell`），不依赖任何弧长近似。
+ *
+ * ⚠️ 不能用格左沿 `i / n × total`：那会让设备整体偏上游半格，而抓取窗口只有
+ * ±0.3 m（半个货距），偏半格就抓不到路过自己格子的货——表现为设备长期空转
+ * （`idleSink` 暴涨）、上游堆积，而账本上的 `removed` 却是满的。
  *
  * 速率按该格的「每块板承载物品数」折算；同一格里先取后补。
  *
@@ -459,7 +461,7 @@ export function headRateForRun(run, tier, fallbackFlow = 0) {
  *        utilizationCells 的结果
  * @param {number} total 链总弧长（米）
  * @param {number} layerCapacity 单层容量（件/min）
- * @returns {Array<{at: number, kind: 'sink'|'source', rate: number}>}
+ * @returns {Array<{at: number, cell: number, kind: 'sink'|'source', rate: number}>}
  */
 export function devicesForChain(cellIndexes, cells, total, layerCapacity) {
     const out = [];
@@ -471,8 +473,8 @@ export function devicesForChain(cellIndexes, cells, total, layerCapacity) {
         const plates = platesPerCapacity(cell.capacity, layerCapacity);
         const at = ((i + 0.5) / n) * total;
         // 先 sink 后 source：同一格下游先取、上游再补
-        if (cell.removed > 0) out.push({at, kind: 'sink', rate: cell.removed / plates});
-        if (cell.inserted > 0) out.push({at, kind: 'source', rate: cell.inserted / plates});
+        if (cell.removed > 0) out.push({at, cell: i, kind: 'sink', rate: cell.removed / plates});
+        if (cell.inserted > 0) out.push({at, cell: i, kind: 'source', rate: cell.inserted / plates});
     }
     return out;
 }
