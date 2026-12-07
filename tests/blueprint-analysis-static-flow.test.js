@@ -168,10 +168,10 @@ test('增产模式 + 有效喷涂 → 产出乘 1.25', () => {
     assert.ok(Math.abs(plate.rate - 75) < 1e-6, `实际 ${plate.rate}`);
     const machineRate = report.diagnostics.machineRates[0];
     assert.equal(machineRate.sprayEffected, true);
-    // 喷涂机消耗 = 被喷涂的铁矿 60/min ÷ Mk.III 喷涂次数 60
+    // 喷涂机消耗 = 被喷涂的铁矿 60/min ÷ Mk.III 喷涂次数 75（游戏 ItemProto.HpMax）
     assert.equal(report.spray.usage.length, 1);
     assert.equal(report.spray.usage[0].index, 300);
-    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 1) < 1e-6,
+    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 0.8) < 1e-6,
         `实际 ${report.spray.usage[0].feedPerMinute}`);
 });
 
@@ -249,10 +249,10 @@ test('加速模式 + 有效喷涂 → 原料与产出同比 ×2', () => {
     assert.ok(Math.abs(machineRate.rate - 1) < 1e-9);
     assert.ok(Math.abs(machineRate.inputs.get(IRON_ORE) - 120) < 1e-9);
     assert.ok(Math.abs(machineRate.outputs.get(IRON_PLATE) - 120) < 1e-9);
-    // 输入带按加速后的需求 120 供料；喷涂机消耗 = 被喷涂的 120 ÷ 60
+    // 输入带按加速后的需求 120 供料；喷涂机消耗 = 被喷涂的 120 ÷ Mk.III 的次数 75
     const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
     assert.ok(Math.abs(flowOf(1) - 120) < 1e-6, `输入带首格 ${flowOf(1)}`);
-    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 2) < 1e-6,
+    assert.ok(Math.abs(report.spray.usage[0].feedPerMinute - 1.6) < 1e-6,
         `增产剂消耗 ${report.spray.usage[0].feedPerMinute}`);
     assert.equal(report.bottlenecks.some((entry) => entry.type === 'sorter'), false);
 });
@@ -281,11 +281,12 @@ test('喷涂机从供料带按消耗取货：供料带流量 = 被喷涂货物�
     assert.equal(usage.length, 1);
     assert.equal(usage[0].index, 5);
     assert.ok(Math.abs(usage[0].itemsPerMinute - 60) < 1e-6, `被喷涂货物 ${usage[0].itemsPerMinute}`);
-    assert.ok(Math.abs(usage[0].feedPerMinute - 1) < 1e-6, `增产剂消耗 ${usage[0].feedPerMinute}`);
-    // 供料带只送消耗量：取货格上游 1/min，下游被取空
+    // 60/min ÷ Mk.III 的 75 次 = 0.8/min
+    assert.ok(Math.abs(usage[0].feedPerMinute - 0.8) < 1e-6, `增产剂消耗 ${usage[0].feedPerMinute}`);
+    // 供料带只送消耗量：取货格上游 0.8/min，下游被取空
     const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
-    assert.ok(Math.abs(flowOf(3) - 1) < 1e-6, `供料带首格 ${flowOf(3)}`);
-    assert.ok(Math.abs(flowOf(4) - 1) < 1e-6, `取货格上游 ${flowOf(4)}`);
+    assert.ok(Math.abs(flowOf(3) - 0.8) < 1e-6, `供料带首格 ${flowOf(3)}`);
+    assert.ok(Math.abs(flowOf(4) - 0.8) < 1e-6, `取货格上游 ${flowOf(4)}`);
     assert.equal(flowOf(7), 0);
 });
 
@@ -311,7 +312,7 @@ test('货物已被上游喷涂机喷过：下游喷涂机不再消耗增产剂',
     const report = analyzeBlueprint(makeDoc(buildings), ctx);
     assert.equal(report.ok, true, report.message);
     const usage = new Map(report.diagnostics.sprayerUsage.map((entry) => [entry.index, entry]));
-    assert.ok(Math.abs(usage.get(5).feedPerMinute - 1) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
+    assert.ok(Math.abs(usage.get(5).feedPerMinute - 0.8) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
     assert.equal(usage.get(9).feedPerMinute, 0);
     const secondFeed = report.diagnostics.beltUtilization.filter((cell) => cell.index === 13 || cell.index === 14);
     assert.equal(secondFeed.length, 2);
@@ -349,14 +350,14 @@ test('供料带中途分出带↔带转送：转送按目标需求走，整条�
     const report = analyzeBlueprint(makeDoc(buildings), ctx);
     assert.equal(report.ok, true, report.message);
     const usage = new Map(report.diagnostics.sprayerUsage.map((entry) => [entry.index, entry]));
-    assert.ok(Math.abs(usage.get(5).feedPerMinute - 1) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
-    assert.ok(Math.abs(usage.get(9).feedPerMinute - 1) < 1e-6, `第二台靠转送供料 ${usage.get(9).feedPerMinute}`);
+    assert.ok(Math.abs(usage.get(5).feedPerMinute - 0.8) < 1e-6, `第一台 ${usage.get(5).feedPerMinute}`);
+    assert.ok(Math.abs(usage.get(9).feedPerMinute - 0.8) < 1e-6, `第二台靠转送供料 ${usage.get(9).feedPerMinute}`);
     const flowOf = (index) => report.diagnostics.beltUtilization.find((cell) => cell.index === index)?.flow;
-    // 整条供料带只送两台的消耗 2/min；转送若按无限需求，首格会被灌到满带速 360
-    assert.ok(Math.abs(flowOf(3) - 2) < 1e-6, `主供料带首格 ${flowOf(3)}`);
-    assert.ok(Math.abs(flowOf(6) - 1) < 1e-6, `取货格下游 ${flowOf(6)}`);
+    // 整条供料带只送两台的消耗 1.6/min（各 0.8）；转送若按无限需求，首格会被灌到满带速 360
+    assert.ok(Math.abs(flowOf(3) - 1.6) < 1e-6, `主供料带首格 ${flowOf(3)}`);
+    assert.ok(Math.abs(flowOf(6) - 0.8) < 1e-6, `取货格下游 ${flowOf(6)}`);
     assert.equal(flowOf(7), 0);
-    assert.ok(Math.abs(flowOf(13) - 1) < 1e-6, `转送目标首格 ${flowOf(13)}`);
+    assert.ok(Math.abs(flowOf(13) - 0.8) < 1e-6, `转送目标首格 ${flowOf(13)}`);
     assert.equal(flowOf(15), 0);
     // 两台熔炉都吃到 Mk.III 增产：铁块 75/min × 2
     const plate = report.products.find((product) => product.itemId === IRON_PLATE);
@@ -382,11 +383,13 @@ test('混带 → AN_E_MIXED_BELT', () => {
     assert.equal(report.code, ANALYSIS_ERROR.MIXED_BELT);
 });
 
-test('同一带链多消费者共享：按上游优先，给出提示但不静默均分', () => {
+test('同一带链多消费者共享：按需求比例分配并给出 UNSORTED_FLOW 提示', () => {
     const buildings = [];
     const input = beltChain(1, 5, {y: 0, parameters: [IRON_PLATE, 0]});
     buildings.push(...input.buildings);
-    // 齿轮厂与电路板厂都需要铁块（不同配方共享同一带链）
+    // 齿轮厂与电路板厂都需要铁块（不同配方共享同一带链）。
+    // 分配口径：按 fullDemand × rateCap 的需求比例切分（均分，不是游戏里的空间先后），
+    // 因此这种结构在真实游戏里可能不稳——给 UNSORTED_FLOW 提示。
     buildings.push(
         machine(100, {itemId: 2303, recipeId: recipeId('齿轮', 4)}),
         machine(101, {itemId: 2303, recipeId: recipeId('电路板', 4)}),
@@ -696,4 +699,37 @@ test('beltDemand：需求按「该格及下游取料事件满负荷需求」的�
     const actual = report.diagnostics.beltUtilization.find((c) => c.index === cells[0].index);
     assert.ok(Math.abs(actual.flow - 120) < 1e-6);
     assert.ok(Math.abs(actual.utilization - 120 / 360) < 1e-9);
+});
+
+
+
+
+
+test('并带上游喷涂状态不一致：报警告并按未喷涂计算', () => {
+    // 两条支路汇入同一条主带（带20）：支路 A 被喷涂机 5 喷过，支路 B 是裸料。
+    // 并带需要两个上游带的 outputObjIdx 都指向带20，且 outputToSlot 分配 1/2 不重复。
+    const output = beltChain(50, 2, {y: 5});
+    const buildings = [
+        // 支路 A：铁矿 → 喷涂机 5 → 并带
+        belt(1, {x: 10, y: 10, z: 0, yaw: 0, parameters: [IRON_ORE, 0], output: 2}),
+        belt(2, {x: 10, y: 11, z: 0, yaw: 0, output: 20, outputToSlot: 1}),
+        sprayer(5, {x: 10, y: 10, z: 0}),
+        belt(3, {x: 8, y: 9, z: 1, yaw: 90, parameters: [1143, 0], output: 4}),
+        belt(4, {x: 9, y: 9, z: 1, yaw: 90, output: 6}),
+        belt(6, {x: 10, y: 9, z: 1, yaw: 90, output: 7}),
+        belt(7, {x: 11, y: 9, z: 1, yaw: 90}),
+        // 支路 B：裸铁矿 → 并带（同一主带，槽位 2）
+        belt(41, {x: 10, y: 12, z: 0, yaw: 90, parameters: [IRON_ORE, 0], output: 20, outputToSlot: 2}),
+        // 主带（并带点下游）
+        belt(20, {x: 11, y: 11, z: 0, yaw: 0}),
+        ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: 0}),
+        inserter(200, {from: 2, to: 100}),
+        inserter(201, {from: 100, to: output.first, filterId: IRON_PLATE}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const codes = report.warnings.map((w) => w.code);
+    assert.ok(codes.includes(ANALYSIS_WARNING.MERGE_SPRAY_MISMATCH),
+        `应报 MERGE_SPRAY_MISMATCH，实际 ${JSON.stringify(codes)}`);
 });

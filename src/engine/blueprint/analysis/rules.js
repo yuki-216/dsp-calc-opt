@@ -77,8 +77,12 @@ export const PROLIFERATOR_EFFECTS = [
 /**
  * 每个增产剂可喷涂的货物数，下标为等级（game_data.js「喷涂次数」同源）。
  * 游戏里喷涂机取 `ItemProto.HpMax` 作为喷涂次数，每喷 1 个货物扣 1 次，与堆叠无关。
+ *
+ * ⚠️ Mk.II / Mk.III 的 `HpMax` 是 **25 / 75**，不是 24 / 60。
+ * 首页计算器算出的 24/60 把「增产剂自身被喷涂一次」的额外加成也算进去了
+ * （`extraIncCount`），本项目不建模自喷涂。分析与生产口径统一按游戏原始 `HpMax`。
  */
-export const PROLIFERATOR_SPRAY_TIMES = [1, 12, 24, 60];
+export const PROLIFERATOR_SPRAY_TIMES = [1, 12, 25, 75];
 
 /** 信号格式：AAAABC = 速率4/喷涂1/层数1；BCAAAA = 喷涂1/层数1/速率4 */
 export const SIGNAL_FORMAT = {AAAABC: 'AAAABC', BCAAAA: 'BCAAAA'};
@@ -117,6 +121,8 @@ export const ANALYSIS_WARNING = {
     STARVED_MACHINE: 'AN_W_STARVED_MACHINE',
     BELT_CAPPED: 'AN_W_BELT_CAPPED',
     MERGE_LAYER_MISMATCH: 'AN_W_MERGE_LAYER_MISMATCH',
+    /** 并带上游喷涂状态不一致：混合流按未喷涂计算（不做分数建模） */
+    MERGE_SPRAY_MISMATCH: 'AN_W_MERGE_SPRAY_MISMATCH',
     EXTERNAL_SUPPLY: 'AN_W_EXTERNAL_SUPPLY',
     OUTPUT_UNCONNECTED: 'AN_W_OUTPUT_UNCONNECTED',
     SPRAYER_FEED_DEFAULT: 'AN_W_SPRAYER_FEED_DEFAULT',

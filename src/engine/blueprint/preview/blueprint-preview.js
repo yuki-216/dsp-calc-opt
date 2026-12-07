@@ -29,7 +29,8 @@ import {
 import {highlightMask} from './selection-model.js';
 import {
     CARGO_SPACING_FULL, FALLBACK_UTILIZATION, cargoSpeed, createCargoTape, devicesForChain,
-    headRateForRun, singleLayerCapacity, slotCountOf, steadyPhase, utilizationCells,
+    headRateForRun, platesPerCapacity, singleLayerCapacity, slotCountOf, steadyPhase,
+    tailDrainRateOf, utilizationCells,
 } from './cargo-model.js';
 import {createJamSim} from './cargo-jam.js';
 import {detectWebglBackend} from './webgl-backend.js';
@@ -1872,8 +1873,11 @@ varying vec4 vRect;
         const head = headRateForRun(run, belt.tier, layerCapacity * FALLBACK_UTILIZATION);
         const devices = this._devicesForBelt(belt, layerCapacity);
         const tailKind = this._beltTailKind(belt.index);
-        const tailFlow = Number.isFinite(run?.tailFlow) ? run.tailFlow / Math.max(1,
-            (Number(run?.cellCapacity) || layerCapacity) / layerCapacity) : 0;
+        const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
+        // 链尾排空速率：用出口的**收料能力**（塔/仓为 Infinity = 送到就收），
+        // 不能用 tailFlow（宏观需求流量）——那会把「下游此刻不要货」误判成堵。
+        // 折算细节见 tailDrainRateOf；Infinity 交给 createJamSim 按带宽钳位。
+        const drainRate = tailDrainRateOf(run?.tailCapacity, plates);
         // 并带：支带是**推**货进主带（不是按需求排空）。主带满了就回压支带，
         // 这样支带会堵、主带会被支带灌满——正是真实并带行为。
         const mergeTargetRunId = Number.isInteger(run?.mergeTargetRunId) ? run.mergeTargetRunId : null;
@@ -1894,8 +1898,9 @@ varying vec4 vRect;
             tier: belt.tier,
             headRate: head.rate,
             devices,
-            // 地面尽头 = 真硬墙；并带 = 推给主带（上面）；塔/仓/机器按实际出流量排空
-            tailDrainRate: tailKind === 'none' || merge ? 0 : Math.max(0, tailFlow),
+            // 地面尽头 = 真硬墙；并带 = 推给主带（上面）；
+            // 塔/仓无限收料（drainRate 已按 plates 折算到每块板）、机器按分拣器吞吐
+            tailDrainRate: tailKind === 'none' || merge ? 0 : Math.max(0, drainRate),
             merge,
             // 前 20 m 初始留空：让每条带都能看到「货流进来 → 堆满 → 堵死」的启动过程。
             // 不留空的话，满速供料的带一上来就是稳态，画面永远静止（看起来像坏了）。

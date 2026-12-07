@@ -216,7 +216,7 @@ test('utilizationCells：保留 removed/inserted，同带取负载更高的那�
     assert.equal(utilizationCells(null).size, 0);
 });
 
-test('devicesForChain：按格均分弧长，同格先取后补', () => {
+test('devicesForChain：设备落在格中心，同格先取后补', () => {
     const cells = new Map([
         [1, {removed: 0, inserted: 0, capacity: 360}],
         [2, {removed: 120, inserted: 0, capacity: 360}],
@@ -224,11 +224,13 @@ test('devicesForChain：按格均分弧长，同格先取后补', () => {
     ]);
     const devices = devicesForChain([1, 2, 3], cells, 30, 360);
     assert.equal(devices.length, 3);
-    assert.equal(devices[0].at, 10, '第 1 格起点在 10 m');
+    // 第 2 格覆盖 10~20 m，设备落在格中心 15 m。
+    // 不能用格左沿 10 m：分拣器抓取窗口只有 ±0.3 m，贴格边界会把货判给相邻格。
+    assert.equal(devices[0].at, 15, '第 2 格（下标 1）的中心在 15 m');
     assert.equal(devices[0].kind, 'sink');
     assert.equal(devices[0].rate, 120);
     assert.equal(devices[1].kind, 'sink');
-    assert.equal(devices[1].at, 20);
+    assert.equal(devices[1].at, 25, '第 3 格的中心在 25 m');
     assert.equal(devices[2].kind, 'source', '同格先 sink 后 source');
     assert.equal(devicesForChain([], cells, 30, 360).length, 0);
 });

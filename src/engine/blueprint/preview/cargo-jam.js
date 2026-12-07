@@ -165,18 +165,44 @@ export function createJamSim({
     }
 
     /**
-     * 移除距离 `at` 半格内最近的一件货（分拣器抓取）。
+     * 移除距设备最近的一件货（分拣器抓取）。
      *
-     * 优先取**自己槽位**（`own`）上或紧邻上游的那件：分拣器只能抓经过自己脚下的货，
-     * 抓不到就等。这样相邻设备不会互相抢货，各台吞吐与自己的速率一致。
+     * 优先取**自己槽位**（`own`）上的那件：真实游戏里一台分拣器只作用于自己脚下
+     * 那一格，同带多台各占一格、互不抢货。若这里让所有设备都抓「离 at 最近的一件」，
+     * 相邻设备会反复抢同一件，累计吞吐系统性偏低。
+     *
+     * ⚠️ 但**不能只认 `own` 槽位**：`own = round(at / 0.6)` 是量化后的槽号，
+     * 而链尾货停在 `tailLimit = (slots−1) × 0.6`，两者可能差出半个槽位。实测
+     * run#12（19 m 带、设备在 18 m）时，第二台设备的窗口是 17.7~18.3，而货停在
+     * 18.6 m —— 永久抓不到，链尾两件货静止卡死，画面上就是「这条支路一直堵」。
+     *
+     * 因此分两级：先按 `own` 槽位窗口找（保证多设备不抢货）；没有就退回
+     * `at ± 半格`（真实分拣器能抓到路过脚下的货）。第二级只在专属槽位确实
+     * 没货时才触发，不会破坏「各台认领一格」的分配。
      *
      * @param {number} at 设备弧长
      * @param {number|null} own 该设备认领的槽位（材料槽号）
      * @returns {boolean} 是否抓到
      */
     function removeNear(at, own = null) {
-        const lo = own === null ? at - REACH : own * CARGO_SPACING_FULL - REACH;
-        const hi = own === null ? at + REACH : own * CARGO_SPACING_FULL + REACH;
+        // 第一级：专属槽位窗口
+        if (own !== null) {
+            const center = own * CARGO_SPACING_FULL;
+            const hit = takeNearest(at, center - REACH, center + REACH);
+            if (hit) return true;
+        }
+        // 第二级：脚下半格（含链尾被 tailLimit 挡在槽位栅格外的那件）
+        return takeNearest(at, at - REACH, at + REACH);
+    }
+
+    /**
+     * 在 `[lo, hi]` 区间里移除离 `at` 最近的一件货。
+     * @param {number} at 设备弧长（用于就近比较）
+     * @param {number} lo 区间下界（含）
+     * @param {number} hi 区间上界（含）
+     * @returns {boolean} 是否抓到
+     */
+    function takeNearest(at, lo, hi) {
         let best = -1;
         let bestDistance = Infinity;
         for (let i = 0; i < positions.length; i += 1) {

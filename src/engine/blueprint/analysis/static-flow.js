@@ -54,7 +54,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
 
     const devices = indexBeltDevices(graph);
     const order = topoOrder(runs);
-    computeCellStates(order, runs, devices);
+    computeCellStates(order, runs, devices, graph);
 
     const specs = collectMachinePorts(graph, beltItems, runOfBelt);
     const machineLinks = collectMachineLinks(graph, specs, options.items);
@@ -93,9 +93,13 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
             // 其余是能排空的口（塔/仓/机器/带）。预览的堵塞模式按它判相。
             tailKind: run.tailKind || 'none',
             // 链尾排空能力（件/min）：能排空的口按此速率出货。
-            // ⚠️ 并带出口（tailKind === 'belt'）不是排空口——支带是**推**货进主带，
+            // ⚠️ 塔/仓是**终端接收方**，收料能力无限（`tailCapacity = Infinity`）。
+            // 不能用 `Number.isFinite` 兜底——那会把 Infinity 判成 0，预览据此把进塔的
+            // 带当成硬墙，堵塞模式里所有进塔的带都会堆死。
+            // 并带出口（tailKind === 'belt'）不是排空口——支带是**推**货进主带，
             // 主带满了就要回压住支带。预览据此把并带从「按需排空」改成「推到主带」。
-            tailCapacity: Number.isFinite(run.tailCapacity) ? run.tailCapacity : 0,
+            tailCapacity: typeof run.tailCapacity === 'number' && !Number.isNaN(run.tailCapacity)
+                ? run.tailCapacity : 0,
             // 并带上游：支带 run → 主带 run（按链尾 `downstream` 及其 run 解析）
             mergeTargetRunId: Number.isInteger(run.mergeTargetRunId) ? run.mergeTargetRunId : null,
             // 链首格容量（含集装层数）：预览把件/min 折算成「每块货物板」
@@ -311,7 +315,7 @@ function topoOrder(runs) {
 // 每格层数/喷涂/容量
 // ---------------------------------------------------------------------------
 
-function computeCellStates(order, runs, devices) {
+function computeCellStates(order, runs, devices, graph = null) {
     for (const run of order) {
         const first = run.cells[0];
         const upstreamLayers = [];
@@ -322,6 +326,35 @@ function computeCellStates(order, runs, devices) {
                 if (state) {
                     upstreamLayers.push(state.layers);
                     upstreamSprayLevels.push(state.sprayLevel);
+                }
+            }
+            /**
+             * 并带的上游喷涂状态不一致 → 警告，并按**未喷涂**处理。
+             *
+             * 真实游戏里汇入主带的是混合流：部分货有涂层、部分没有，下游机器
+             * 取料时随机拿到其中一种，增产效果时有时无。本项目不做混合建模，
+             * 统一按最保守口径——只要有一条支路未喷涂，整条合并链就视为未喷涂。
+             *
+             * 为什么不能取 max（曾如此）：那会把「一条已喷 + 一条裸料」判成全部
+             * 已喷涂，下游机器被错算成拿到增产加成，且后续喷涂机不再计消耗，
+             * 结果既高估产出又少算增产剂。
+             */
+            if (upstreamSprayLevels.length > 1) {
+                const min = Math.min(...upstreamSprayLevels);
+                const max = Math.max(...upstreamSprayLevels);
+                if (max > min) {
+                    const where = run.cells?.[0]
+                        ? `带 ${run.cells[0].index}`
+                        : `run#${run.id}`;
+                    graph?.warnings?.push({
+                        code: ANALYSIS_WARNING.MERGE_SPRAY_MISMATCH,
+                        message: `${where} 的并带上游喷涂状态不一致（等级 ${upstreamSprayLevels.join(' / ')}），`
+                            + '混合流按未喷涂计算，增产效果不生效',
+                        belts: (run.cells ?? []).map((cell) => cell.index),
+                    });
+                    // 按未喷涂算：覆盖 headState 里的 max 结果
+                    upstreamSprayLevels.length = 0;
+                    upstreamSprayLevels.push(0);
                 }
             }
         }
@@ -1439,6 +1472,7 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         }
     }
 
+    // 喷涂机消耗：迭代内用上一轮载荷（滞后一轮），供 runPass 的预算与取料使用。
     applySprayerIntakes(intakes, runs, loads);
 
     const demands = computeRunDemands(order, runs, events, effects);
@@ -1578,14 +1612,17 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         const downstream = tail.downstream;
         // 链尾出口类型：没有下游建筑 = 尽头（堵），否则是能排空的口
         run.tailKind = downstream?.kind || 'none';
-        // 并带：支带推到主带。主带满了要回压支带，所以这不是「排空口」。
-        // `mergeTargetRunId` 由 solveStaticFlow 在拿到全部 run 之后回填（这里只有单 run 视角）。
-        // 出口排空能力：塔/仓按无限吐（§12 惯例），机器按一个分拣器吞吐估，并带口为 0。
+        /**
+         * 链尾排空能力（件/min），只供预览堵塞仿真用，不参与求解。
+         *
+         * - 塔/仓：终端接收方，收料无限（`Infinity`）；
+         * - 其余一律 0：并带口是「推给主带」不是排空口；机器/喷涂机在游戏里
+         *   **不能由传送带直接接入**（只能经分拣器），所以不存在「带尾直连机器」
+         *   这种拓扑，不该为它编一个排空速率。
+         */
         run.tailCapacity = downstream?.kind === 'station' || downstream?.kind === 'storage'
             ? Infinity
-            : downstream?.kind === 'machine'
-                ? (downstream.capacityPerMinute || 0)
-                : 0;
+            : 0;
         if (!downstream) {
             if (run.hasProducer) {
                 addTo(pass.groundExit, run.itemId, flow);

@@ -107,6 +107,28 @@ export function platesPerCapacity(capacity, layerCapacity) {
 }
 
 /**
+ * 链尾排空速率（每块板件/min）＝ 出口**收料能力** ÷ 每块板载货数。
+ *
+ * ⚠️ 输入是「能力」而不是「需求流量」：塔/仓是终端接收方，产能无限
+ * （`tailCapacity = Infinity`）；传给 `createJamSim` 后按带宽钳到满带速，
+ * 语义就是「送到就收」。若误用需求流量，下游此刻不要货就会让带子假堵。
+ *
+ * ⚠️ 不能拿 `Number.isFinite` 当有效性判断——`Infinity` 恰恰是塔/仓的合法值，
+ * 那个判断会把它变成 0（硬墙）。本项目已在这个坑里错过两次。
+ * `NaN > 0` 与 `0 > 0` 都为 false，缺数据/无效值自然退回 0。
+ *
+ * @param {number} tailCapacity 出口收料能力（件/min），塔/仓为 Infinity
+ * @param {number} plates 每块货物板承载的物品数（≥1）
+ * @returns {number} 每块板的排空速率（件/min），可为 Infinity
+ */
+export function tailDrainRateOf(tailCapacity, plates = 1) {
+    const capacity = Number(tailCapacity);
+    if (!(capacity > 0)) return 0;
+    const perPlate = Number(plates) > 1 ? Number(plates) : 1;
+    return capacity / perPlate;
+}
+
+/**
  * 构造一条链的纸带：**材料坐标孔图** + 相位采样。
  *
  * ## 坐标与门限
@@ -395,11 +417,25 @@ export function utilizationCells(beltUtilization) {
 export function headRateForRun(run, tier, fallbackFlow = 0) {
     const layerCapacity = singleLayerCapacity(tier);
     const kind = run?.head?.kind;
-    const greedy = !run?.hasProducer
+    // ⚠️ 并带汇入的链首**不能自己长货**：这条 run 的货物全部来自上游支带
+    // （`mergeTargetRunId` 指向它，支带按 `receive()` 推进来）。此时 `headFlow`
+    // 记录的是「汇入后的总流量」，不是「凭空注入量」。若照它注入，主带会被
+    // 现实中不存在的货灌满，反过来把真正的 merge 通道堵死——画面上表现为
+    // 支路满死（密度 1.0）而主带几乎没在消耗，且整条链比理论更堵。
+    if (kind === 'merge') return {rate: 0, mode: 'metered'};
+    const inserted = Number.isFinite(run?.insertedFlow) ? run.insertedFlow : 0;
+    /**
+     * 塔/仓/外部来料且链上无生产者 = 这条带本身不产货，货是从边界灌进来的。
+     *
+     * ⚠️ 但**只有「链首就是供给口」才能按满带速灌**。若这条带是外部来料
+     * 分流中的一条（沿途 `insertedFlow > 0`），它实际只分到账本里的那一份，
+     * 灌满会凭空放大流量、把下游主带顶死（真实案例：60/min 的支路被按
+     * 1800/min 灌满，密度 1.0 冲进主带，整条链比理论更堵）。
+     */
+    const greedy = !run?.hasProducer && !(inserted > 0)
         && (kind === 'station' || kind === 'storage' || kind === 'external');
     if (greedy) return {rate: layerCapacity, mode: 'saturated'};
     const head = Number.isFinite(run?.headFlow) ? run.headFlow : Number(fallbackFlow) || 0;
-    const inserted = Number.isFinite(run?.insertedFlow) ? run.insertedFlow : 0;
     const flow = head + inserted;
     const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
     return {rate: Math.max(0, flow / plates), mode: 'metered'};
@@ -408,8 +444,13 @@ export function headRateForRun(run, tier, fallbackFlow = 0) {
 /**
  * 把一条链上的逐格数据整理成纸带设备表。
  *
- * 弧长用「格序号 × 链长 / 格数」均分（采样点比带格多，按格等分与真实位置的偏差
- * 在半个带格以内，对梳齿相位的影响远小于货物板尺寸）。
+ * 弧长用**格中心**：第 `i` 格（共 `n` 格）的中心在 `(i + 0.5) / n × total`。
+ *
+ * ⚠️ 不能用 `i / n × total`：那是格**左沿**，会让每台设备的位置整体上游偏半格。
+ * 堵塞仿真的抓取窗口只有 ±0.3 m（半个货距），偏半格就足够让设备抓不到路过自己
+ * 格子的货——表现为设备长期空转（`idleSink` 暴涨）、上游堆积，而账本上的
+ * `removed` 却是满的。真实案例：19 m 带、设备落在最后一格，`at = 18.0` 而链尾货
+ * 停在 `tailLimit = 18.6`，差 0.6 m 永远抓不到，链尾货物静止卡死。
  *
  * 速率按该格的「每块板承载物品数」折算；同一格里先取后补。
  *
@@ -428,7 +469,7 @@ export function devicesForChain(cellIndexes, cells, total, layerCapacity) {
         const cell = cells?.get?.(cellIndexes[i]);
         if (!cell) continue;
         const plates = platesPerCapacity(cell.capacity, layerCapacity);
-        const at = (i / n) * total;
+        const at = ((i + 0.5) / n) * total;
         // 先 sink 后 source：同一格下游先取、上游再补
         if (cell.removed > 0) out.push({at, kind: 'sink', rate: cell.removed / plates});
         if (cell.inserted > 0) out.push({at, kind: 'source', rate: cell.inserted / plates});
