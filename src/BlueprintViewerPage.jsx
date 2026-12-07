@@ -6,6 +6,7 @@ import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
 import SelectedBuildingPanel from './SelectedBuildingPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
+import {describeSoftwareRendering, isMobileBrowser} from './engine/blueprint/preview/webgl-backend.js';
 import {persistGet, persistRemove, persistSet} from './sandbox.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
@@ -85,6 +86,13 @@ export default function BlueprintViewerPage({onBack}) {
     const [buildAnimSpeed, set_build_anim_speed] = useState(1);
     const [autoPlayToken, set_auto_play_token] = useState(0);
     const [blueprintSettings, set_blueprint_settings] = useState(DEFAULT_BLUEPRINT_SETTINGS);
+    // 软件渲染告警：浏览器没有可用 GPU 时（WARP/SwiftShader/llvmpipe）预览会非常吃 CPU，
+    // 网页无法替用户开启硬件加速，只能提示。文案区分桌面端与移动端。
+    const softwareRendering = useMemo(
+        () => describeSoftwareRendering(renderStats?.backend, isMobileBrowser()),
+        [renderStats],
+    );
+
     // 3D 里点击选中建筑 → 侧栏详情（{indexes, primary, building} | null）
     const [selection, set_selection] = useState(null);
     const panelRef = useRef(null);
@@ -405,6 +413,19 @@ export default function BlueprintViewerPage({onBack}) {
                 />
             </div>
             {error && <div className="alert alert-danger py-1 px-2 ssmall mb-2">{error}</div>}
+            {softwareRendering && (
+                <div className="alert alert-warning py-1 px-2 ssmall mb-2 d-flex gap-2">
+                    <span className="fw-bold" style={{whiteSpace: 'nowrap'}}>{softwareRendering.title}</span>
+                    <span className="text-muted flex-grow-1">{softwareRendering.detail}</span>
+                    <span
+                        className="text-muted text-truncate"
+                        style={{maxWidth: 220, whiteSpace: 'nowrap'}}
+                        title={softwareRendering.renderer}
+                    >
+                        {softwareRendering.renderer}
+                    </span>
+                </div>
+            )}
             {doc && (
                 <div
                     className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-2 align-items-center"

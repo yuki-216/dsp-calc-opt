@@ -32,6 +32,7 @@ import {
     headRateForRun, singleLayerCapacity, slotCountOf, steadyPhase, utilizationCells,
 } from './cargo-model.js';
 import {createJamSim} from './cargo-jam.js';
+import {detectWebglBackend} from './webgl-backend.js';
 import {CameraRig, MapControls, frameBounds} from './camera-rig.js';
 import {buildRings, sweepBelt} from './belt-sweep.js';
 import {
@@ -320,6 +321,8 @@ export class BlueprintPreview {
         // （渲染频率低了，此选项的 flush 代价可忽略）
         this.renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        // 探测实际使用的 WebGL 后端：命中软件渲染时由 UI 提示用户开启硬件加速
+        this._backend = detectWebglBackend();
         container.appendChild(this.renderer.domElement);
         this.renderer.domElement.style.display = 'block';
         this.renderer.domElement.style.width = '100%';
@@ -977,7 +980,7 @@ export class BlueprintPreview {
      * 加载解码后的文档并重建场景（异步：首次会拉取用到的 GLB 模型）。
      * @param {Document} doc - decodeBlueprint 的结果
      * @param {{onProgress?: (done: number, total: number) => void}} [options]
-     * @returns {Promise<{buildingCount: number, areaCount: number, warnings: string[]}>}
+     * @returns {Promise<{buildingCount: number, areaCount: number, warnings: string[], backend: object|null}>}
      */
     async load(doc, {onProgress, icons} = {}) {
         this.stopBuildSequence();
@@ -1155,7 +1158,12 @@ export class BlueprintPreview {
         this._rebuildPicker();
         this.setIssueMarkers(this._issueMarkers);
         this.resetView();
-        return {buildingCount: doc.buildings.length, areaCount: doc.areas.length, warnings};
+        return {
+            buildingCount: doc.buildings.length,
+            areaCount: doc.areas.length,
+            warnings,
+            backend: this._backend ?? null,
+        };
     }
 
     /**
