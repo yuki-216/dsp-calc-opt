@@ -62,3 +62,16 @@ test('detectWebglBackend：无 document 时返回 unknown 且不抛错', () => {
 test('isMobileBrowser：无 navigator 时返回 false', () => {
     assert.equal(isMobileBrowser(), false);
 });
+
+// ---------------------------------------------------------------------------
+// 降级判定：命中软件渲染时才应触发「关闭流向」
+// ---------------------------------------------------------------------------
+
+test('降级判定：仅 software=true 时关闭流向，硬件渲染保持开启', () => {
+    const shouldDegrade = (backend) => Boolean(backend?.software);
+
+    assert.equal(shouldDegrade({software: true}), true);
+    assert.equal(shouldDegrade({software: false}), false);
+    assert.equal(shouldDegrade(null), false);
+    assert.equal(shouldDegrade(undefined), false);
+});

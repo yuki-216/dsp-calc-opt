@@ -6,7 +6,7 @@ import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
 import SelectedBuildingPanel from './SelectedBuildingPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
-import {describeSoftwareRendering, isMobileBrowser} from './engine/blueprint/preview/webgl-backend.js';
+import {describeSoftwareRendering, detectWebglBackend, isMobileBrowser} from './engine/blueprint/preview/webgl-backend.js';
 import {persistGet, persistRemove, persistSet} from './sandbox.js';
 import {GameInfoContext} from './contexts.jsx';
 import atlasVanilla from '../icon/Vanilla.json';
@@ -61,8 +61,20 @@ export default function BlueprintViewerPage({onBack}) {
     const [beltFlow, set_belt_flow] = useState(true);
     /** 货物流模式：'flow-through' 末端湮灭 | 'jam' 堵塞（v2） */
     const [cargoMode, set_cargo_mode] = useState('flow-through');
+    // 软件渲染（WARP/SwiftShader/llvmpipe）时软件光栅化每帧要重画整幅画面，
+    // 动画会把 CPU 打满、帧率掉到个位数。检测到就一次性把「流向」降级关掉。
+    // 惰性初始化只执行一次：后端取决于浏览器/驱动，不会在会话中途变化，故无需重测。
+    const [softwareBackend] = useState(() => {
+        const backend = detectWebglBackend();
+        return backend.software ? backend : null;
+    });
+    // 用户在被自动降级后仍可手动重新开启（不反复强制关闭），仅用于切换提示文案
+    const [flowManuallyRestored, set_flow_manually_restored] = useState(false);
     // 系统要求减少动态效果时，默认关掉传送带流动（用户仍可手动开启）
     const [reducedMotion, set_reduced_motion] = useState(false);
+    useEffect(() => {
+        if (softwareBackend) set_belt_flow(false);
+    }, [softwareBackend]);
     useEffect(() => {
         if (typeof matchMedia === 'undefined') return undefined;
         const mq = matchMedia('(prefers-reduced-motion: reduce)');
@@ -88,10 +100,14 @@ export default function BlueprintViewerPage({onBack}) {
     const [blueprintSettings, set_blueprint_settings] = useState(DEFAULT_BLUEPRINT_SETTINGS);
     // 软件渲染告警：浏览器没有可用 GPU 时（WARP/SwiftShader/llvmpipe）预览会非常吃 CPU，
     // 网页无法替用户开启硬件加速，只能提示。文案区分桌面端与移动端。
-    const softwareRendering = useMemo(
-        () => describeSoftwareRendering(renderStats?.backend, isMobileBrowser()),
-        [renderStats],
-    );
+    // 优先用渲染器实测结果（含真实 unmasked renderer）；实例未就绪时用挂载时的探测值。
+    const softwareRendering = useMemo(() => {
+        const tip = describeSoftwareRendering(
+            renderStats?.backend ?? softwareBackend,
+            isMobileBrowser(),
+        );
+        return tip ? {...tip, degraded: !beltFlow, restored: flowManuallyRestored} : null;
+    }, [renderStats, softwareBackend, beltFlow, flowManuallyRestored]);
 
     // 3D 里点击选中建筑 → 侧栏详情（{indexes, primary, building} | null）
     const [selection, set_selection] = useState(null);
@@ -414,16 +430,37 @@ export default function BlueprintViewerPage({onBack}) {
             </div>
             {error && <div className="alert alert-danger py-1 px-2 ssmall mb-2">{error}</div>}
             {softwareRendering && (
-                <div className="alert alert-warning py-1 px-2 ssmall mb-2 d-flex gap-2">
-                    <span className="fw-bold" style={{whiteSpace: 'nowrap'}}>{softwareRendering.title}</span>
-                    <span className="text-muted flex-grow-1">{softwareRendering.detail}</span>
-                    <span
-                        className="text-muted text-truncate"
-                        style={{maxWidth: 220, whiteSpace: 'nowrap'}}
-                        title={softwareRendering.renderer}
-                    >
-                        {softwareRendering.renderer}
-                    </span>
+                <div className="alert alert-warning py-1 px-2 ssmall mb-2 d-flex gap-2 align-items-start">
+                    <div className="flex-grow-1">
+                        <div className="fw-bold">
+                            {softwareRendering.title}
+                            {softwareRendering.degraded && <span className="fw-normal">（已自动关闭「流向」动画以降低占用）</span>}
+                            {softwareRendering.restored && <span className="fw-normal">（已按你的选择重新开启，可能很卡）</span>}
+                        </div>
+                        <div className="text-muted">{softwareRendering.detail}</div>
+                    </div>
+                    {softwareRendering.degraded ? (
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary ssmall py-0 px-2"
+                            style={{whiteSpace: 'nowrap'}}
+                            onClick={() => {
+                                set_belt_flow(true);
+                                set_flow_manually_restored(true);
+                            }}
+                            title="强制开启后帧率可能很低，CPU 占用会很高"
+                        >
+                            仍要开启流向
+                        </button>
+                    ) : (
+                        <span
+                            className="text-muted text-truncate"
+                            style={{maxWidth: 220, whiteSpace: 'nowrap'}}
+                            title={softwareRendering.renderer}
+                        >
+                            {softwareRendering.renderer}
+                        </span>
+                    )}
                 </div>
             )}
             {doc && (
@@ -512,7 +549,13 @@ export default function BlueprintViewerPage({onBack}) {
                         <label
                             className="d-inline-flex align-items-center gap-1 mb-0"
                             style={{color: reducedMotion ? '#6f7f93' : '#cfd8e3', cursor: reducedMotion ? 'default' : 'pointer', height: 24, lineHeight: 1}}
-                            title={reducedMotion ? '系统设置了减少动态效果，流向动画已停止' : '传送带箭头流动'}
+                            title={
+                                reducedMotion
+                                    ? '系统设置了减少动态效果，流向动画已停止'
+                                    : (softwareBackend
+                                        ? '检测到浏览器正在用 CPU 软件渲染，已自动关闭流向动画；手动开启会明显变卡'
+                                        : '传送带箭头流动')
+                            }
                         >
                             <input
                                 type="checkbox"
@@ -520,7 +563,11 @@ export default function BlueprintViewerPage({onBack}) {
                                 id="toggle-belt-flow"
                                 checked={beltFlow && !reducedMotion}
                                 disabled={reducedMotion}
-                                onChange={(e) => set_belt_flow(e.target.checked)}
+                                onChange={(e) => {
+                                    set_belt_flow(e.target.checked);
+                                    // 手动重新开启也让提示文案改口，与「仍要开启流向」按钮保持一致
+                                    if (softwareBackend) set_flow_manually_restored(e.target.checked);
+                                }}
                                 style={{margin: 0, width: 14, height: 14}}
                             />
                             <span>流向</span>
