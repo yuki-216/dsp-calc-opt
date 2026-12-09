@@ -21,7 +21,10 @@ import {
     IconLayer, ICON_WORLD_SIZE, iconPushDistance, PROLIFERATOR_LEVEL_COLORS, PRODUCTION_MODE_COLORS,
 } from './icon-layer.js';
 import {atlasUvRect} from './icon-atlas.js';
-import {cargoPlateGeometry, CARGO_TOP_COLOR, CARGO_SIDE_COLOR, CARGO_ICON_ZOOM} from './cargo-plate.js';
+import {
+    cargoPlateGeometry, cargoStackScale,
+    CARGO_TOP_COLOR, CARGO_SIDE_COLOR, CARGO_ICON_ZOOM, PLATE_HALF_HEIGHT,
+} from './cargo-plate.js';
 import {
     BELT_MARKER_LIFT, SORTER_MARKER_LIFT,
     STATION_SLOT_OFFSETS, STATION_SLOT_HEIGHT_RATIO, stationSlotCenter,
@@ -1711,6 +1714,14 @@ export class BlueprintPreview {
             const geometry = cargoPlateGeometry();
             const rects = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
             geometry.setAttribute('cargoRect', rects);
+            // 每块板代表几件货：由该带容量 ÷ 单层容量反推（塔出带 4 层 → 4）。
+            // 视觉上用高度倍率体现，让俯视能读出这叠货的层数。
+            const stacks = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+            geometry.setAttribute('cargoStack', stacks);
+            // 层数整数（1..4）：片元着色器据此在侧壁上画分层线（与高度倍率分开，
+            // 因为倍率是非线性的 1/1.6/2.2/2.8，不能反推层数）。
+            const layerCounts = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+            geometry.setAttribute('cargoLayers', layerCounts);
             const material = this._cargoMaterial(url);
             const mesh = new THREE.InstancedMesh(geometry, material, capacity);
             mesh.frustumCulled = false;
@@ -1718,7 +1729,7 @@ export class BlueprintPreview {
             // 层级：货物在设备之上（不透明设备先画），但要低于图标(10)/选中(12)/徽章(20)
             mesh.renderOrder = 2;
             group.add(mesh);
-            this._cargoMeshes.push({mesh, rects, lanes: list});
+            this._cargoMeshes.push({mesh, rects, stacks, layerCounts, lanes: list});
             // 相位 = 已流过链首的槽位数；从稳态相位起步，窗口里直接是稳态图案
             for (const lane of list) {
                 this._cargoPhases.set(lane.belt.index, steadyPhase(slotCountOf(lane.belt.arcLength)));
@@ -1745,18 +1756,39 @@ export class BlueprintPreview {
         };
         material.onBeforeCompile = (shader) => {
             Object.assign(shader.uniforms, uniforms);
-            shader.vertexShader = 'attribute vec4 cargoRect;\nvarying vec2 vIconUv;\nvarying vec4 vRect;\n'
+            // cargoStack：本实例代表的堆叠层数对应的**高度倍率**（1..2.8）。
+            // 顶点着色器按底面锚点（局部 z = -PLATE_HALF_HEIGHT）向上拉伸，
+            // 这样 4 层的货是一叠更高的板，而不是一整块更大的方块——俯视能读出层数。
+            // cargoLayers：层数整数（1..4），片元据此在侧壁画分层线——对应游戏本体
+            // cargo-batch 着色器的 _StackNumber1..4 变体（按堆叠数分别处理侧面）。
+            shader.vertexShader = 'attribute vec4 cargoRect;\nattribute float cargoStack;\nattribute float cargoLayers;\nvarying vec2 vIconUv;\nvarying vec4 vRect;\nvarying float vLayers;\nvarying float vLocalZ;\n'
                 + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
     vIconUv = uv;
-    vRect = cargoRect;`);
+    vRect = cargoRect;
+    vLayers = cargoLayers;
+    vLocalZ = position.z;
+    // 底面锚定：z' = (z + halfH) * scale - halfH，只向上长
+    transformed.z = (transformed.z + ${PLATE_HALF_HEIGHT.toFixed(3)}) * cargoStack - ${PLATE_HALF_HEIGHT.toFixed(3)};`);
             shader.fragmentShader = `uniform sampler2D uIcons;
 uniform vec3 uTop;
 uniform vec3 uSide;
 varying vec2 vIconUv;
 varying vec4 vRect;
+varying float vLayers;
+varying float vLocalZ;
 ` + shader.fragmentShader.replace('#include <map_fragment>', `
     if (vIconUv.x < 0.0) {
-        diffuseColor.rgb = uSide;
+        vec3 sideColor = uSide;
+        // 侧面分层线：原始局部高度归一化后按层数切段，内部段界（第 2..n 层底边）画深色线。
+        // 1 层无内部边界 → 不画线。线宽用 fwidth 自适应缩放，避免远看锯齿闪烁。
+        float t = clamp((vLocalZ + ${PLATE_HALF_HEIGHT.toFixed(3)}) / ${(2 * PLATE_HALF_HEIGHT).toFixed(3)}, 0.0, 1.0);
+        float bandPos = t * vLayers;
+        float cell = floor(bandPos);
+        float f = fract(bandPos);
+        float aa = fwidth(bandPos) * 1.5 + 0.02;
+        float line = (1.0 - smoothstep(0.0, max(aa, 0.18), f)) * step(0.5, cell);
+        sideColor *= (1.0 - line * 0.5);
+        diffuseColor.rgb = sideColor;
     } else {
         vec2 q = (vIconUv - 0.5) * ${CARGO_ICON_ZOOM.toFixed(2)} + 0.5;
         vec4 icon = (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0)
@@ -1764,7 +1796,7 @@ varying vec4 vRect;
         diffuseColor.rgb = mix(uTop, icon.rgb, icon.a);
     }`);
         };
-        material.customProgramCacheKey = () => 'belt-cargo-atlas';
+        material.customProgramCacheKey = () => 'belt-cargo-atlas-stackline-v1';
         this._cargoMaterials.set(url, material);
         return material;
     }
@@ -2087,9 +2119,17 @@ varying vec4 vRect;
         const xAxis = new THREE.Vector3();
         const yAxis = new THREE.Vector3();
         const zAxis = new THREE.Vector3();
-        for (const {mesh, rects, lanes} of this._cargoMeshes) {
+        for (const {mesh, rects, stacks, layerCounts, lanes} of this._cargoMeshes) {
             let slot = 0;
             for (const lane of lanes) {
+                // 该带每块板代表几件货 → 视觉高度倍率 + 侧面分层数（按带算一次并缓存）
+                if (lane.stackScale === undefined) {
+                    const run = this._cargoRuns?.find((item) => item.belts?.includes(lane.belt.index)) || null;
+                    const layerCapacity = singleLayerCapacity(lane.belt.tier);
+                    const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
+                    lane.stackScale = cargoStackScale(plates);
+                    lane.layers = Math.min(4, Math.max(1, Math.round(plates) || 1));
+                }
                 const belt = lane.belt;
                 // 纸带只在分析数据到位后建；没有数据时按「兜底计量供料」建一条半载纸带
                 if (!belt.tape) {
@@ -2144,6 +2184,8 @@ varying vec4 vRect;
                     tmpMatrix.setPosition(tmpPosition);
                     mesh.setMatrixAt(slot, tmpMatrix);
                     rects.setXYZW(slot, lane.uv[0], lane.uv[1], lane.uv[2], lane.uv[3]);
+                    stacks.setX(slot, lane.stackScale);
+                    layerCounts.setX(slot, lane.layers);
                     slot += 1;
                 }
             }
@@ -2151,6 +2193,8 @@ varying vec4 vRect;
             mesh.visible = slot > 0;
             mesh.instanceMatrix.needsUpdate = true;
             rects.needsUpdate = true;
+            stacks.needsUpdate = true;
+            layerCounts.needsUpdate = true;
         }
         this._needsRender = true;
     }

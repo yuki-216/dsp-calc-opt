@@ -18,13 +18,21 @@ import {optimizeBlueprint} from '../src/engine/blueprint/analysis/optimize.js';
 const rawDataModules = import.meta.glob('../data/*.json', {import: 'default'});
 const contextCache = new Map();
 
-async function loadContext(gameSource) {
-    if (contextCache.has(gameSource)) return contextCache.get(gameSource);
+/**
+ * 分析上下文（带缓存）。
+ *
+ * 缓存键必须包含 `stationStackLayers`：它改变带格容量（塔出带层数），
+ * 用错键会让改了参数的分析命中上一次的 ctx，表现为「改了没反应」。
+ */
+async function loadContext(gameSource, stationStackLayers) {
+    const layers = Number(stationStackLayers);
+    const key = `${gameSource}:${Number.isFinite(layers) ? layers : 'default'}`;
+    if (contextCache.has(key)) return contextCache.get(key);
     const mod = await rawDataModules[`../data/${gameSource}.json`]();
     const rawData = mod?.recipes ? mod : mod?.default;
     if (!rawData?.recipes?.length) throw new Error(`原始数据加载失败: source=${gameSource}`);
-    const ctx = createAnalysisContext(rawData);
-    contextCache.set(gameSource, ctx);
+    const ctx = createAnalysisContext(rawData, {stationStackLayers: layers});
+    contextCache.set(key, ctx);
     return ctx;
 }
 
@@ -38,7 +46,8 @@ self.onmessage = async (event) => {
     try {
         progress(id, 'decode', 1, type === 'optimize' ? 5 : 3);
         const doc = decodeBlueprint(payload.blueprint, true);
-        const ctx = await loadContext(payload.gameSource || 'Vanilla');
+        const options = payload.options || {};
+        const ctx = await loadContext(payload.gameSource || 'Vanilla', options.stationStackLayers);
 
         if (type === 'analyze') {
             progress(id, 'analyze', 2, 3);
@@ -49,7 +58,6 @@ self.onmessage = async (event) => {
         }
 
         progress(id, 'analyze', 2, 5);
-        const options = payload.options || {};
         const result = optimizeBlueprint(doc, ctx, {
             ...options,
             onProgress: (stage) => progress(id, stage, 3, 5),

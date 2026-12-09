@@ -30,14 +30,28 @@ export {createAnalysisContext, analyzeBlueprint};
  * @param {{recipes: Array, items: Array}} rawData data/<源>.json
  * @returns {{recipes: Map<number, Object>, items: Map<number, Object>}}
  */
-function createAnalysisContext(rawData) {
+/**
+ * 分析上下文。
+ *
+ * @param {{recipes: Array, items: Array}} rawData data/<源>.json
+ * @param {{stationStackLayers?: number}} [options]
+ *        `stationStackLayers`：物流塔出带的堆叠层数（1..4，默认 4）。
+ *        游戏里实际层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是
+ *        玩家侧状态、蓝图不保存，因此作为全图统一参数由 UI 注入；只影响分析与
+ *        渲染口径，生成器写蓝图时仍按 4 层硬编码。
+ * @returns {{recipes: Map<number, Object>, items: Map<number, Object>, stationStackLayers?: number}}
+ */
+function createAnalysisContext(rawData, options = {}) {
     if (!rawData || !Array.isArray(rawData.recipes) || !Array.isArray(rawData.items)) {
         throw new Error('createAnalysisContext 需要 {recipes, items} 原始数据');
     }
-    return {
+    const context = {
         recipes: new Map(rawData.recipes.filter((recipe) => recipe && recipe.ID > 0).map((recipe) => [recipe.ID, recipe])),
         items: new Map(rawData.items.filter((item) => item && item.ID > 0).map((item) => [item.ID, item])),
     };
+    const layers = Number(options?.stationStackLayers);
+    if (Number.isFinite(layers)) context.stationStackLayers = layers;
+    return context;
 }
 
 /**
@@ -85,7 +99,10 @@ function analyzeBlueprint(doc, ctx) {
         const spray = resolveSprayLevels(graph, itemInfo.beltItems);
         diagnostics.sprayerSources = spray.sources;
 
-        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, {items: ctx.items});
+        const flow = solveStaticFlow(graph, itemInfo.beltItems, spray, {
+            items: ctx.items,
+            stationStackLayers: ctx.stationStackLayers,
+        });
         diagnostics.runs = flow.runs;
         // 带↔带转送的**推力**边（分拣器运力驱动）：堵塞模式按它逐件搬运，
         // 分带的注入速率就是分拣器运力，不是按需求分配到的流量。

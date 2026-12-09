@@ -20,7 +20,7 @@ const STAGE_LABELS = {
     analyze: '静态带流/供电/碰撞',
 };
 
-export default function BlueprintAnalysisPanel({blueprint, onReport}) {
+export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, onReport}) {
     const game_info = useContext(GameInfoContext);
     const [open, set_open] = useState(false);
     const [busy, set_busy] = useState(false);
@@ -34,7 +34,7 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
         set_report(null);
         set_error(null);
         set_stage(null);
-    }, [blueprint, game_info?.game_name]);
+    }, [blueprint, game_info?.game_name, stationStackLayers]);
 
     useEffect(() => {
         onReport?.(report);
@@ -59,6 +59,7 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
             const result = await getClient().analyze({
                 blueprint,
                 gameSource: game_info?.game_name || 'Vanilla',
+                options: {stationStackLayers},
             }, (stageKey) => {
                 if (analyzeSeqRef.current === seq) set_stage(STAGE_LABELS[stageKey] || stageKey);
             });
@@ -76,10 +77,11 @@ export default function BlueprintAnalysisPanel({blueprint, onReport}) {
     };
 
     // 导入/载入/生成蓝图后自动分析；不提供手动“分析”按钮。
+    // 塔出带堆叠层数改变带格容量，必须重跑分析（否则面板数字与预览口径不一致）。
     useEffect(() => {
         if (blueprint) handle_analyze({restart: true});
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [blueprint, game_info?.game_name]);
+    }, [blueprint, game_info?.game_name, stationStackLayers]);
 
     if (import.meta.env.DEV) {
         window.__bpAnalyze = {

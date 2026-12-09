@@ -686,6 +686,7 @@ export default function BlueprintViewerPage({onBack}) {
             <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
             <BlueprintAnalysisPanel
                 blueprint={doc?.rawText}
+                stationStackLayers={blueprintSettings.stationStackLayers}
                 onReport={set_analysis_report}
             />
             <BlueprintOptimizerPanel

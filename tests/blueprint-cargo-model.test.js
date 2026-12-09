@@ -7,6 +7,7 @@ import {
     normalizeUtilization, platesPerCapacity, singleLayerCapacity, slotCountOf,
     steadyPhase, utilizationCells,
 } from '../src/engine/blueprint/preview/cargo-model.js';
+import {cargoStackScale} from '../src/engine/blueprint/preview/cargo-plate.js';
 
 /** 建纸带并从稳态相位起步（相位 0 是「刚开带、上游还没货」的暖机态，不是画面常态） */
 function tapeAtSteady(options) {
@@ -304,4 +305,21 @@ test('堵塞模式与湮灭模式可切换，且都返回升序位置', () => {
             assert.ok(offsets[i] >= offsets[i - 1], '位置必须升序');
         }
     }
+});
+
+// ---------------------------------------------------------------------------
+// 堆叠层数 → 货物板视觉高度（渲染层把「一叠几件」画成多高的板）
+// ---------------------------------------------------------------------------
+
+test('cargoStackScale：1 层保持原高，层数越高板越高', () => {
+    assert.equal(cargoStackScale(1), 1);
+    assert.ok(cargoStackScale(2) > 1);
+    assert.ok(cargoStackScale(3) > cargoStackScale(2));
+    assert.ok(cargoStackScale(4) > cargoStackScale(3));
+    // 封顶：超过 4 层按 4 层处理
+    assert.equal(cargoStackScale(99), cargoStackScale(4));
+    // 非法/缺失按 1 层
+    assert.equal(cargoStackScale(0), 1);
+    assert.equal(cargoStackScale(NaN), 1);
+    assert.equal(cargoStackScale(undefined), 1);
 });

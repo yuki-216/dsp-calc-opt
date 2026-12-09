@@ -6,13 +6,17 @@ import LevelTiles, {BELT_LEVEL_ITEMS, INSERTER_LEVEL_ITEMS} from './BlueprintLev
  * 允许带级、允许分拣器、安全线三项同时驱动：
  *  - 生成器：所有设备按满速需求 / 安全线选最低允许等级；
  *  - 优化器：整排降级与末台定向降级都使用同一安全线。
- * 电力补塔仍留在优化面板；推荐纬度仍留在生成器密铺模块。
+ *
+ * `stationStackLayers` 是**分析/渲染专用**的全图参数（塔出带堆叠层数）：
+ * 游戏里实际层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是玩家侧
+ * 状态、蓝图不保存。生成器写蓝图时仍按 4 层硬编码，不受此项影响。
  */
 
 export const DEFAULT_BLUEPRINT_SETTINGS = {
     beltLevels: [1, 2, 3],
     inserterLevels: [1, 2, 3, 4],
     safety: '0.85',
+    stationStackLayers: 4,
 };
 
 export default function BlueprintSharedSettings({value, onChange, disabled = false}) {
@@ -58,6 +62,23 @@ export default function BlueprintSharedSettings({value, onChange, disabled = fal
                         disabled={disabled}
                         onChange={(event) => onChange?.({safety: event.target.value})}
                     />
+                </label>
+                <label
+                    className="d-inline-flex align-items-center gap-1 mb-0"
+                    title={'物流塔出带的堆叠层数（分析/渲染口径）。游戏里实际层数 = min(集装科技上限, 塔「输出堆叠」选项)；生成蓝图时仍固定按 4 层写入。'}
+                >
+                    <span className="text-muted">塔出带堆叠</span>
+                    <select
+                        className="form-select form-select-sm"
+                        style={{width: 64}}
+                        value={settings.stationStackLayers ?? 4}
+                        disabled={disabled}
+                        onChange={(event) => onChange?.({stationStackLayers: Number(event.target.value)})}
+                    >
+                        {[1, 2, 3, 4].map((layers) => (
+                            <option key={layers} value={layers}>{layers} 层</option>
+                        ))}
+                    </select>
                 </label>
             </div>
         </div>

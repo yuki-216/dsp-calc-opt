@@ -96,3 +96,31 @@ test('链中段标记代号不改变层数', () => {
     state = advanceCell(graph.belts.get(2), state, devices, {});
     assert.equal(state.layers, 1);
 });
+
+// ---------------------------------------------------------------------------
+// 塔出带堆叠层数可配（分析/渲染全图口径；生成蓝图仍按 4 层硬编码）
+// ---------------------------------------------------------------------------
+
+test('塔出带层数可按全图参数下调：headState stationLayers', () => {
+    const graph = graphOf([
+        belt(2, {input: 10}),
+        station(10, {slots: [{itemId: IRON_ORE, role: 1}]}),
+    ]);
+    const beltNode = graph.belts.get(2);
+    // 默认（不传）= 4 层
+    assert.equal(headState(beltNode, {}).layers, 4);
+    // 显式传值按值生效
+    assert.equal(headState(beltNode, {stationLayers: 1}).layers, 1);
+    assert.equal(headState(beltNode, {stationLayers: 2}).layers, 2);
+    assert.equal(headState(beltNode, {stationLayers: 3}).layers, 3);
+    // 越界/非法值钳到 1..4
+    assert.equal(headState(beltNode, {stationLayers: 0}).layers, 1);
+    assert.equal(headState(beltNode, {stationLayers: 99}).layers, 4);
+    assert.equal(headState(beltNode, {stationLayers: NaN}).layers, 4);
+});
+
+test('塔出带层数不影响无头带（仍为 1 层）', () => {
+    const graph = graphOf([belt(1, {})]);
+    assert.equal(headState(graph.belts.get(1), {stationLayers: 4}).layers, 1);
+    assert.equal(headState(graph.belts.get(1), {stationLayers: 1}).layers, 1);
+});

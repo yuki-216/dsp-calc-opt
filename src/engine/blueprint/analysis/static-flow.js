@@ -17,7 +17,7 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES,
+    MAX_STACK_LAYERS, PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
 import {buildRunGraph} from './run-graph.js';
@@ -28,6 +28,22 @@ const RATE_EPSILON = 1e-7;
 const LOAD_EPSILON = 1e-6;
 const BOTTLENECK_LIMIT = 100;
 const UTILIZATION_REPORT_THRESHOLD = 0.9;
+
+/**
+ * 归一化「塔出带堆叠层数」选项（1..4，默认 4）。
+ *
+ * 游戏里塔出带的实际层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是
+ * 玩家侧状态、蓝图不保存。分析/渲染接受一个全图统一参数；生成器写蓝图时仍按
+ * 4 层硬编码，两条口径互不影响。
+ *
+ * @param {Object} options solveStaticFlow 的选项
+ * @returns {number}
+ */
+function stationStackLayers(options) {
+    const raw = Number(options?.stationStackLayers);
+    if (!Number.isFinite(raw)) return MAX_STACK_LAYERS;
+    return Math.min(MAX_STACK_LAYERS, Math.max(1, Math.round(raw)));
+}
 
 /**
  * 静态带流求解。
@@ -54,7 +70,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
 
     const devices = indexBeltDevices(graph);
     const order = topoOrder(runs);
-    computeCellStates(order, runs, devices, graph);
+    computeCellStates(order, runs, devices, graph, stationStackLayers(options));
 
     const specs = collectMachinePorts(graph, beltItems, runOfBelt);
     const machineLinks = collectMachineLinks(graph, specs, options.items);
@@ -315,7 +331,7 @@ function topoOrder(runs) {
 // 每格层数/喷涂/容量
 // ---------------------------------------------------------------------------
 
-function computeCellStates(order, runs, devices, graph = null) {
+function computeCellStates(order, runs, devices, graph = null, stationLayers = MAX_STACK_LAYERS) {
     for (const run of order) {
         const first = run.cells[0];
         const upstreamLayers = [];
@@ -361,6 +377,7 @@ function computeCellStates(order, runs, devices, graph = null) {
         let state = headState(first, {
             upstreamLayers,
             upstreamSprayLevels,
+            stationLayers,
         });
         run.cellStates = [];
         // 每格进入前的状态：喷涂机只喷尚未喷涂的货物，判断消耗要看入口喷涂等级

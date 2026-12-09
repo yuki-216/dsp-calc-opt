@@ -71,3 +71,23 @@ export const CARGO_TOP_COLOR = new THREE.Color().setRGB(0.80, 0.85, 0.90, THREE.
 export const CARGO_SIDE_COLOR = new THREE.Color().setRGB(0.32, 0.38, 0.46, THREE.SRGBColorSpace);
 /** 图标在顶面占的比例（1.0 = 铺满，1.12 再放大一点让图标不留白边） */
 export const CARGO_ICON_ZOOM = 1.12;
+
+/**
+ * 堆叠层数 → 货物板视觉高度倍率。
+ *
+ * 分析层的容量含集装层数（4 层塔出带 = 1440 件/min），渲染只画一排板，
+ * 一块板代表「一叠货」。要让画面读得出这一叠有几件，就把板**长高**：
+ * 1 层保持原高度，4 层约 2.8 倍高——不做满 4 倍是因为满 4 倍会顶到上层
+ * 建筑的拾取盒；2.8 倍在俯视下已经能明确区分 1 / 2 / 4 层。
+ *
+ * 底边固定在带面上（顶点着色器按底面锚点缩放），所以变高只向上长。
+ *
+ * @param {number} layers 层数（1..4）
+ * @returns {number} 高度倍率
+ */
+export function cargoStackScale(layers) {
+    const n = Math.min(4, Math.max(1, Math.round(Number(layers)) || 1));
+    if (n <= 1) return 1;
+    // 1→1.0、2→1.6、3→2.2、4→2.8：线性递增，末档略快
+    return 1 + (n - 1) * 0.6;
+}

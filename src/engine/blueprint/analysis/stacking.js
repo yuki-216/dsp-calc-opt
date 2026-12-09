@@ -32,26 +32,37 @@ export function indexBeltDevices(graph) {
 }
 
 /**
- * 带头的默认层数：塔出带 4，其余（无头原料带）1。
+ * 带头的默认层数：塔出带按 `stationLayers`（默认 4），其余（无头原料带）1。
+ *
+ * 塔出带的实际堆叠层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是
+ * 玩家侧状态、蓝图里不保存。所以这里只接受一个全图统一参数，由调用方注入；
+ * 生成器写蓝图时仍按 4 层硬编码（那是生成侧口径，与分析口径解耦）。
+ *
  * @param {Object} belt
+ * @param {number} [stationLayers] 塔出带堆叠层数（1..4）
  * @returns {number}
  */
-export function defaultHeadLayers(belt) {
-    if (belt.headSource?.kind === 'station') return MAX_STACK_LAYERS;
+export function defaultHeadLayers(belt, stationLayers = MAX_STACK_LAYERS) {
+    if (belt.headSource?.kind === 'station') {
+        const layers = Math.round(Number(stationLayers));
+        if (!Number.isFinite(layers)) return MAX_STACK_LAYERS;
+        return Math.min(MAX_STACK_LAYERS, Math.max(1, layers));
+    }
     return 1;
 }
 
 /**
  * 带链头部状态（合并点由调用方给出上游层数；带自身标记代号不参与）。
  * @param {Object} belt
- * @param {{upstreamLayers?: number[], upstreamSprayLevels?: number[]}} options
+ * @param {{upstreamLayers?: number[], upstreamSprayLevels?: number[],
+ *          stationLayers?: number}} options
  * @returns {{layers: number, sprayLevel: number}}
  */
 export function headState(belt, options = {}) {
     // 分析器不读取带标记代号/信号；层数只看塔出带默认与上游并带，喷涂只看上游/喷涂机。
     const layers = options.upstreamLayers && options.upstreamLayers.length > 0
         ? Math.min(...options.upstreamLayers)
-        : defaultHeadLayers(belt);
+        : defaultHeadLayers(belt, options.stationLayers);
     const sprayLevel = options.upstreamSprayLevels && options.upstreamSprayLevels.length > 0
         ? Math.max(...options.upstreamSprayLevels)
         : 0;
