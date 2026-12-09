@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {ANALYSIS_WARNING} from '../src/engine/blueprint/analysis/rules.js';
 import {buildAnalysisGraph} from '../src/engine/blueprint/analysis/graph.js';
 import {analyzeCollision} from '../src/engine/blueprint/analysis/collision/analyze-collision.js';
 import {getDefaultColliderCatalog} from '../src/engine/blueprint/analysis/collision/catalog.js';
@@ -150,4 +151,61 @@ test('分拣器之间按原生动态拉伸盒互撞', () => {
         inserter(6, {from: 4, to: 2, x: 0.2, y: 0, x2: 0.2, y2: 10, distance: 3}),
     ]), {catalog});
     assert.ok(result.conflicts.some((entry) => entry.type === 'inserter-inserter'), JSON.stringify(result.conflicts));
+});
+
+test('TooSteep：径向分量是 |Δz|/|seg|，水平带朝远离锚点方向走不误报', () => {
+    // 回归：曾把蓝图点向量（相对锚点的切平面偏移）当径向，此处水平向东的点积≈1 被误报。
+    const flat = analyzeCollision(graphOf([
+        belt(1, {x: 50, y: 0, z: 0, output: 2}),
+        belt(2, {x: 51, y: 0, z: 0}),
+    ]), {catalog});
+    assert.ok(!flat.warnings.some((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP), JSON.stringify(flat.warnings));
+    assert.equal(flat.unverified.filter((e) => e.reason === 'belt-too-steep').length, 0);
+});
+
+test('TooSteep：每格升 0.5 层 dot≈0.469 不报，每格升 1 层 dot≈0.728 报', () => {
+    const gentle = analyzeCollision(graphOf([
+        belt(1, {x: 0, y: 0, z: 0, output: 2}),
+        belt(2, {x: 1, y: 0, z: 0.5}),
+    ]), {catalog});
+    assert.ok(!gentle.warnings.some((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP), JSON.stringify(gentle.warnings));
+
+    const steep = analyzeCollision(graphOf([
+        belt(1, {x: 0, y: 0, z: 0, output: 2}),
+        belt(2, {x: 1, y: 0, z: 1}),
+    ]), {catalog});
+    const steepWarning = steep.warnings.find((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP);
+    assert.ok(steepWarning, JSON.stringify(steep.warnings));
+    const entry = steep.unverified.find((e) => e.reason === 'belt-too-steep');
+    assert.ok(entry && Math.abs(entry.radialDot - 0.728) < 0.01, JSON.stringify(entry));
+    // 陡坡条目不得计入「缺少碰撞数据」警告（此前 unverified 总数混计）
+    assert.ok(!steep.warnings.some((w) => w.code === ANALYSIS_WARNING.COLLISION_UNVERIFIED),
+        JSON.stringify(steep.warnings));
+});
+
+test('TooSteep：原地纯垂直升降 dot=1 报陡坡', () => {
+    const result = analyzeCollision(graphOf([
+        belt(1, {x: 3, y: 3, z: 0, output: 2}),
+        belt(2, {x: 3, y: 3, z: 1}),
+    ]), {catalog});
+    assert.ok(result.warnings.some((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP), JSON.stringify(result.warnings));
+    const entry = result.unverified.find((e) => e.reason === 'belt-too-steep');
+    assert.ok(entry && entry.radialDot === 1, JSON.stringify(entry));
+});
+
+test('COLLISION_UNVERIFIED 只数真正缺碰撞盒的建筑，不含陡坡条目', () => {
+    const orphan = machine(9, {itemId: 2303, recipeId: IRON_RECIPE, x: 20, y: 20});
+    orphan.modelIndex = 9999; // 目录中不存在的模型 → resolve 返回 null
+    const result = analyzeCollision(graphOf([
+        belt(1, {x: 0, y: 0, z: 0, output: 2}),
+        belt(2, {x: 1, y: 0, z: 1}),
+        orphan,
+    ]), {catalog});
+    const warning = result.warnings.find((w) => w.code === ANALYSIS_WARNING.COLLISION_UNVERIFIED);
+    assert.ok(warning, JSON.stringify(result.warnings));
+    assert.ok(warning.message.startsWith('1 个建筑/模型缺少已核对碰撞数据'), warning.message);
+    assert.equal(warning.missing.length, 1);
+    assert.equal(warning.missing[0].itemId, 2303);
+    assert.equal(warning.missing[0].modelIndex, 9999);
+    assert.ok(result.warnings.some((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP));
 });

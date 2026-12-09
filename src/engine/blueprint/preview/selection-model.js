@@ -1,7 +1,7 @@
 /**
  * 预览建筑选中与高亮：纯逻辑（无 three 依赖），便于 node:test 直接覆盖。
  *
- * - 选中：点击某个建筑 → 描边 + 底部光环；支持"全选同类"（多选，只描边无光环）
+ * - 选中：点击某个建筑 → 描边 + 底部光环
  * - 高亮：给一组建筑 index，其余淡化（0.14 不透明度），用于侧栏行点击联动
  * - 淡化走"不透明/半透明两份实例"，避免调 opacity 导致的排序问题
  */
@@ -42,14 +42,6 @@ export function maskCount(mask) {
     let n = 0;
     for (let i = 0; i < mask.length; i += 1) n += mask[i];
     return n;
-}
-
-/**
- * 按同一配方/同一物品把建筑分组，用于"选中全部同类"。
- * 返回同 itemId 的全部 index（与侧栏设施行的语义一致）。
- */
-export function sameItemIndexes(buildings, itemId) {
-    return buildings.filter((b) => b.itemId === itemId).map((b) => b.index);
 }
 
 /** 高亮/选中的实例颜色乘数（与材质基色相乘，偏冷并提亮） */

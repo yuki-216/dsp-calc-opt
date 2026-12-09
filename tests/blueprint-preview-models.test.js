@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import {resolveModelKey, isProceduralModel, buildingKind} from '../src/engine/blueprint/preview/catalog.js';
 import {collectParts} from '../src/engine/blueprint/preview/model-library.js';
+import {frameBounds} from '../src/engine/blueprint/preview/camera-rig.js';
 
 test('模型键解析：modelIndex 优先于 itemId，传送带为程序化绘制', () => {
     assert.equal(resolveModelKey(2303, 65), 'assembler-1');
@@ -72,4 +73,22 @@ test('collectParts：空场景返回 null（走占位盒体路径）', async () 
     root.add(lodOnly);
     root.updateMatrixWorld(true);
     assert.equal(await collectParts(root, async () => null), null);
+});
+
+test('frameBounds：margin 0.98 时蓝图占限界尺寸接近满幅，距离随画幅收紧', () => {
+    const R = 200;
+    // 注视点 (0,0,R) 切平面上 ±10 的方形包围点（≈20m 见方蓝图中部）
+    const points = [
+        new THREE.Vector3(-10, -10, R), new THREE.Vector3(10, -10, R),
+        new THREE.Vector3(-10, 10, R), new THREE.Vector3(10, 10, R),
+    ];
+    const opts = {R, fov: 50, aspect: 2, tilt: 0};
+    const fitted = frameBounds(points, {...opts, margin: 0.98});
+    const loose = frameBounds(points, {...opts, margin: 0.55});
+    assert.ok(fitted.distance < loose.distance,
+        `margin 越大距离应越近：0.85→${fitted.distance}，0.55→${loose.distance}`);
+    // 高度方向限界：最上沿点在视锥中的占比应约等于 margin
+    const tanV = Math.tan((50 / 2) * Math.PI / 180);
+    const fill = 10 / (fitted.distance * tanV);
+    assert.ok(fill > 0.95 && fill < 1.0, `填充比应约 0.98，实际 ${fill}`);
 });

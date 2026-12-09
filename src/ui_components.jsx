@@ -1,32 +1,24 @@
 import {createContext, useContext, useState, useEffect} from 'react';
 import {Dropdown, Nav, Navbar, OverlayTrigger, Tooltip} from 'react-bootstrap';
-import {FaCubes, FaExternalLinkAlt, FaMoon, FaProjectDiagram, FaQq, FaReact, FaSearch, FaSun} from 'react-icons/fa';
+import {FaCubes, FaExternalLinkAlt, FaProjectDiagram, FaQq, FaReact, FaSearch} from 'react-icons/fa';
 import {useRegisterSW} from 'virtual:pwa-register/react';
 import {GAME_DATA_SOURCES, get_game_data} from './game_data';
 import {GameInfoContext, GameInfoSetterContext} from './contexts.jsx';
-import {persistGet, persistSet, sandboxUrl} from './sandbox.js';
+import {persistSet, sandboxUrl} from './sandbox.js';
 
 // ========== ThemeContext ==========
 
 const ThemeContext = createContext(undefined);
 
+// 强制深色：不再提供浅色/深色切换（蓝图预览的深色背景更适合全应用统一深色）
 export function ThemeProvider({children}) {
-    const [theme, setTheme] = useState(() => {
-        const saved = persistGet('theme');
-        return saved || 'dark';
-    });
-
     useEffect(() => {
-        document.documentElement.setAttribute('data-bs-theme', theme);
-        persistSet('theme', theme);
-    }, [theme]);
-
-    const toggleTheme = () => {
-        setTheme(prev => prev === 'light' ? 'dark' : 'light');
-    };
+        document.documentElement.setAttribute('data-bs-theme', 'dark');
+        persistSet('theme', 'dark');
+    }, []);
 
     return (
-        <ThemeContext.Provider value={{theme, toggleTheme}}>
+        <ThemeContext.Provider value={{theme: 'dark'}}>
             {children}
         </ThemeContext.Provider>
     );
@@ -136,7 +128,6 @@ export function ItemIcon({item, size, tooltip}) {
 
 export function Header({onNavigate, currentPage}) {
     const version = import.meta.env.VITE_APP_VERSION;
-    const {theme, toggleTheme} = useTheme();
     const game_info = useContext(GameInfoContext);
     const set_game_data = useContext(GameInfoSetterContext);
     const gameVersion = game_info?.game_data?.game_version ?? '?';
@@ -246,7 +237,7 @@ export function Header({onNavigate, currentPage}) {
                     </OverlayTrigger>
                 </Nav>
 
-                {/* 右簇:github/版本+mod切换/主题,整体 ms-auto 推到最右并紧贴(github/版本不再各自 ms-auto) */}
+                {/* 右簇:github/版本+mod切换,整体 ms-auto 推到最右并紧贴(github/版本不再各自 ms-auto) */}
                 <div className="ms-auto d-inline-flex align-items-center gap-2">
                     <span className="navbar-text small header-github">
                         <a href="https://github.com/yuki-216/dsp-calc-opt" target="_blank" rel="noopener noreferrer"
@@ -272,16 +263,6 @@ export function Header({onNavigate, currentPage}) {
                             ))}
                         </Dropdown.Menu>
                     </Dropdown>
-                    <Nav className="align-items-center">
-                        <Nav.Link
-                            href="#"
-                            className="d-flex align-items-center"
-                            onClick={toggleTheme}
-                            title={theme === 'light' ? '切换到深色主题' : '切换到浅色主题'}
-                        >
-                            {theme === 'light' ? <FaMoon/> : <FaSun/>}
-                        </Nav.Link>
-                    </Nav>
                 </div>
             </Navbar.Collapse>
         </Navbar>

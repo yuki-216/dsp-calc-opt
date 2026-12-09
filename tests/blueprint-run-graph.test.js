@@ -18,6 +18,10 @@ const ctx = createVanillaAnalysisContext();
 const IRON_ORE = itemId('铁矿');
 const IRON_PLATE = itemId('铁块');
 const IRON_RECIPE = recipeId('铁块', 1);
+const COPPER_PLATE = itemId('铜块');
+const MAGNET_RECIPE = recipeId('磁铁', 1);
+const COIL = itemId('磁线圈');
+const COIL_RECIPE = recipeId('磁线圈', 4);
 
 function chain(startIndex, length, options = {}) {
     const buildings = [];
@@ -37,7 +41,7 @@ function chain(startIndex, length, options = {}) {
 // 引擎侧：buildRunGraph 经 analyzeBlueprint 产出
 // ---------------------------------------------------------------------------
 
-test('runGraph：机器加工边连接原料 run 与产物 run，节点带流量/头类型', () => {
+test('runGraph：按物品种类聚合——外部原料节点 + 产物节点带理论/铭牌/利用率，边为配方关系', () => {
     const buildings = [];
     const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
     const output = chain(10, 2, {y: 5});
@@ -54,47 +58,68 @@ test('runGraph：机器加工边连接原料 run 与产物 run，节点带流量
     assert.ok(runGraph, '报告应包含 diagnostics.runGraph');
     assert.doesNotThrow(() => JSON.parse(JSON.stringify(runGraph)), 'runGraph 必须可 JSON 序列化');
 
-    const oreRun = runGraph.nodes.find((node) => node.itemId === IRON_ORE);
-    const plateRun = runGraph.nodes.find((node) => node.itemId === IRON_PLATE);
-    assert.ok(oreRun && plateRun, `节点应含原料与产物 run：${runGraph.nodes.map((n) => n.itemName)}`);
-    assert.equal(oreRun.itemName, '铁矿');
-    assert.equal(plateRun.itemName, '铁块');
-    assert.equal(oreRun.headKind, 'external');
-    assert.equal(plateRun.headKind, 'machine');
-    assert.equal(plateRun.hasProducer, true);
-    assert.ok(oreRun.capacity > 0, '原料 run 应有带容量');
-    assert.ok(oreRun.flow > 0, '原料 run 应有流量');
+    const ore = runGraph.nodes.find((node) => node.itemId === IRON_ORE);
+    const plate = runGraph.nodes.find((node) => node.itemId === IRON_PLATE);
+    assert.ok(ore && plate, `节点应含原料与产物物品：${runGraph.nodes.map((n) => n.itemName)}`);
+    assert.equal(ore.id, IRON_ORE);
+    assert.equal(ore.itemName, '铁矿');
+    assert.equal(ore.external, true);
+    assert.equal(ore.producers, 0);
+    assert.equal(ore.nameplate, 0);
+    assert.equal(ore.utilization, null);
+    assert.ok(Math.abs(ore.consumed - 60) < 0.01, JSON.stringify(ore));
+    assert.equal(plate.itemName, '铁块');
+    assert.equal(plate.external, false);
+    assert.equal(plate.producers, 1);
+    assert.ok(Math.abs(plate.theoretical - 60) < 0.01, JSON.stringify(plate));
+    assert.ok(Math.abs(plate.nameplate - 60) < 0.01, JSON.stringify(plate));
+    assert.ok(Math.abs(plate.utilization - 1) < 1e-9);
 
     const machineEdges = runGraph.edges.filter((edge) => edge.kind === 'machine');
     assert.equal(machineEdges.length, 1);
-    assert.equal(machineEdges[0].from, oreRun.id);
-    assert.equal(machineEdges[0].to, plateRun.id);
+    assert.equal(machineEdges[0].from, ore.id);
+    assert.equal(machineEdges[0].to, plate.id);
+    assert.equal(machineEdges[0].count, 1);
+    assert.ok(Math.abs(machineEdges[0].flow - 60) < 0.01, JSON.stringify(machineEdges[0]));
     assert.ok(machineEdges[0].machines.includes(100));
     assert.deepEqual(machineEdges[0].recipes, [IRON_RECIPE]);
 });
 
-test('runGraph：并带生成 merge 边，合并 run 头类型为 merge', () => {
-    const a = chain(1, 2, {x: 0, y: 0, parameters: [IRON_ORE, 0]});
-    const b = chain(3, 2, {x: 0, y: 1, parameters: [IRON_ORE, 0]});
-    // 注意：记录字段是 outputObjIdx（`output` 只是夹具选项名）
-    a.buildings[a.buildings.length - 1].outputObjIdx = 10;
-    a.buildings[a.buildings.length - 1].outputToSlot = 1;
-    b.buildings[b.buildings.length - 1].outputObjIdx = 10;
-    b.buildings[b.buildings.length - 1].outputToSlot = 2;
-    const doc = makeDoc([...a.buildings, ...b.buildings, belt(10, {x: 5, y: 0, parameters: [IRON_ORE, 0]})]);
+test('runGraph：同物品多台机器聚合成一张卡（理论与铭牌求和、生产者计数）', () => {
+    const inputA = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const inputB = chain(10, 3, {y: 1, parameters: [IRON_ORE, 0]});
+    const output = chain(20, 2, {y: 5});
+    const doc = makeDoc([
+        ...inputA.buildings, ...inputB.buildings, ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: IRON_RECIPE}),
+        machine(101, {itemId: 2302, recipeId: IRON_RECIPE, y: 1}),
+        inserter(200, {from: inputA.last, to: 100}),
+        inserter(201, {from: 100, to: output.first}),
+        inserter(202, {from: inputB.last, to: 101}),
+        inserter(203, {from: 101, to: output.first}),
+    ]);
     const report = analyzeBlueprint(doc, ctx);
     assert.equal(report.ok, true, report.message);
 
-    const runGraph = report.diagnostics.runGraph;
-    const merged = runGraph.nodes.find((node) => node.headKind === 'merge');
-    assert.ok(merged, '应存在 merge 头的 run');
-    const mergeEdges = runGraph.edges.filter((edge) => edge.kind === 'merge');
-    assert.equal(mergeEdges.length, 2, '两条前驱 run 各一条 merge 边');
-    assert.ok(mergeEdges.every((edge) => edge.to === merged.id));
-    assert.ok(mergeEdges.every((edge) => edge.from !== merged.id));
+    const {nodes, edges} = report.diagnostics.runGraph;
+    const plates = nodes.filter((node) => node.itemId === IRON_PLATE);
+    assert.equal(plates.length, 1, '两台炉的铁块应只有一张卡');
+    assert.equal(plates[0].producers, 2);
+    assert.ok(Math.abs(plates[0].theoretical - 120) < 0.01, JSON.stringify(plates[0]));
+    assert.ok(Math.abs(plates[0].nameplate - 120) < 0.01, JSON.stringify(plates[0]));
+    assert.ok(Math.abs(plates[0].utilization - 1) < 1e-9);
+    const ores = nodes.filter((node) => node.itemId === IRON_ORE);
+    assert.equal(ores.length, 1);
+    assert.equal(ores[0].external, true);
+    const edge = edges.find((entry) => entry.from === IRON_ORE && entry.to === IRON_PLATE);
+    assert.ok(edge, JSON.stringify(edges));
+    assert.equal(edge.count, 2);
+    assert.ok(Math.abs(edge.flow - 120) < 0.01, JSON.stringify(edge));
+    assert.deepEqual(edge.machines, [100, 101]);
+    assert.deepEqual(edge.recipes, [IRON_RECIPE]);
 });
 
-test('runGraph：带↔带分拣器生成 transfer 边，目标 run 头类型为 transfer', () => {
+test('runGraph：无人生产也无人消耗的纯过带物品不进图（不再按带链成卡）', () => {
     const src = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
     const doc = makeDoc([
         ...src.buildings,
@@ -105,16 +130,11 @@ test('runGraph：带↔带分拣器生成 transfer 边，目标 run 头类型为
     assert.equal(report.ok, true, report.message);
 
     const runGraph = report.diagnostics.runGraph;
-    const target = runGraph.nodes.find((node) => node.headKind === 'transfer');
-    assert.ok(target, '转送目标 run 头类型应为 transfer');
-    const transferEdges = runGraph.edges.filter((edge) => edge.kind === 'transfer');
-    assert.equal(transferEdges.length, 1);
-    const source = runGraph.nodes.find((node) => node.id === transferEdges[0].from);
-    assert.equal(source.itemId, IRON_ORE);
-    assert.equal(transferEdges[0].to, target.id);
+    assert.equal(runGraph.nodes.length, 0, JSON.stringify(runGraph.nodes));
+    assert.equal(runGraph.edges.length, 0);
 });
 
-test('runGraph：机器直连分拣器（无带）不产生 machine 边', () => {
+test('runGraph：未连接的孤机不产生自环边，节点 id 为物品 id', () => {
     // 机器 A → 机器 B 直连：双方都有一条腿在带上、一条腿直连，machine 边只在带端口之间
     const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
     const output = chain(10, 2, {y: 5});
@@ -133,6 +153,59 @@ test('runGraph：机器直连分拣器（无带）不产生 machine 边', () => 
     assert.ok(runGraph.edges.every((edge) => edge.from !== edge.to));
 });
 
+test('runGraph：磁铁直连磁线圈——直连物品与带供物品一样按种类聚合显示', () => {
+    const ore = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+    const copper = chain(10, 3, {y: 3, parameters: [COPPER_PLATE, 0]});
+    const output = chain(20, 2, {y: 6});
+    const doc = makeDoc([
+        ...ore.buildings, ...copper.buildings, ...output.buildings,
+        machine(100, {itemId: 2302, recipeId: MAGNET_RECIPE}),
+        machine(110, {itemId: 2303, recipeId: COIL_RECIPE, y: 6}),
+        inserter(200, {from: ore.last, to: 100}),
+        inserter(210, {from: copper.last, to: 110}),
+        inserter(300, {from: 100, to: 110, distance: 2}),
+        inserter(301, {from: 110, to: output.first, filterId: COIL}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const {nodes, edges} = report.diagnostics.runGraph;
+    const nodeName = (id) => nodes.find((node) => node.id === id).itemName;
+
+    // 磁铁按物品种类只有一张卡（直连不单独成卡），理论/铭牌均按炉子聚合
+    const magnets = nodes.filter((node) => node.itemName === '磁铁');
+    assert.equal(magnets.length, 1, `磁铁应只有一张卡：${nodes.map((n) => n.itemName)}`);
+    const magnet = magnets[0];
+    assert.equal(magnet.external, false);
+    assert.equal(magnet.producers, 1);
+    assert.ok(Math.abs(magnet.theoretical - 40) < 0.01, JSON.stringify(magnet));
+    assert.ok(Math.abs(magnet.nameplate - 40) < 0.01, JSON.stringify(magnet));
+    assert.ok(Math.abs(magnet.utilization - 1) < 1e-9);
+    assert.ok(Math.abs(magnet.consumed - 40) < 0.01, JSON.stringify(magnet));
+
+    const machineEdges = edges.filter((edge) => edge.kind === 'machine');
+    const intoMagnet = machineEdges.find((edge) => edge.to === magnet.id);
+    const outOfMagnet = machineEdges.find((edge) => edge.from === magnet.id);
+    assert.ok(intoMagnet && outOfMagnet, JSON.stringify(machineEdges));
+    assert.equal(nodeName(intoMagnet.from), '铁矿');
+    assert.deepEqual(intoMagnet.machines, [100]);
+    assert.deepEqual(intoMagnet.recipes, [MAGNET_RECIPE]);
+    assert.ok(Math.abs(intoMagnet.flow - 40) < 0.01, JSON.stringify(intoMagnet));
+    assert.equal(nodeName(outOfMagnet.to), '磁线圈');
+    assert.deepEqual(outOfMagnet.machines, [110]);
+    assert.deepEqual(outOfMagnet.recipes, [COIL_RECIPE]);
+    assert.ok(Math.abs(outOfMagnet.flow - 40) < 0.01, JSON.stringify(outOfMagnet));
+    // 铜块是外部供料：保留节点（利用率为 null），配方边照常连到磁线圈
+    const copperNode = nodes.find((node) => node.itemName === '铜块');
+    assert.ok(copperNode, JSON.stringify(nodes));
+    assert.equal(copperNode.external, true);
+    assert.equal(copperNode.utilization, null);
+    assert.ok(Math.abs(copperNode.consumed - 20) < 0.01, JSON.stringify(copperNode));
+    const copperEdge = machineEdges.find((edge) =>
+        nodeName(edge.from) === '铜块' && edge.to === outOfMagnet.to);
+    assert.ok(copperEdge, JSON.stringify(machineEdges));
+    assert.deepEqual(copperEdge.machines, [110]);
+});
+
 // ---------------------------------------------------------------------------
 // 展示层：SCC 分层 + 重心排序 + 方向变换（纯函数）
 // ---------------------------------------------------------------------------
@@ -145,6 +218,79 @@ test('layout：链式 run 分层为 0/1/2', () => {
     assert.equal(layerOf.get(2), 1);
     assert.equal(layerOf.get(3), 2);
     assert.equal(cycleGroups.length, 0);
+});
+
+test('layout：下移优化把节点推到后继前一层（跨层边缩短）', () => {
+    // S->M、S->A->B->C、M->C：M 按最长路初始在第 1 层，直连 C 让它可下移到第 2 层
+    const nodes = [{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}];
+    const edges = [
+        {from: 1, to: 2, kind: 'machine'}, {from: 1, to: 3, kind: 'machine'},
+        {from: 3, to: 4, kind: 'machine'}, {from: 4, to: 5, kind: 'machine'},
+        {from: 2, to: 5, kind: 'machine'},
+    ];
+    const {layerOf} = assignRunGraphLayers(nodes, edges);
+    assert.equal(layerOf.get(1), 0);
+    assert.equal(layerOf.get(2), 2);
+    assert.equal(layerOf.get(5), 3);
+});
+
+test('layout：连续对齐让后继节点对齐到前驱的 cross（不再按层独立居中）', () => {
+    const nodes = [{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}, {id: 6}];
+    const edges = [
+        {from: 1, to: 3, kind: 'machine'}, {from: 2, to: 4, kind: 'machine'},
+        {from: 1, to: 5, kind: 'machine'}, {from: 3, to: 6, kind: 'machine'},
+    ];
+    const {positions} = layoutRunGraph(nodes, edges, {direction: 'TB'});
+    // 6 在第 2 层只有前驱 3，应与 3 同列；旧槽位居中会把 6 放在整层中央
+    assert.ok(Math.abs(positions.get(6).x - positions.get(3).x) < 1,
+        `6.x=${positions.get(6).x} 3.x=${positions.get(3).x}`);
+});
+
+test('layout：firstLayerOrder 指定首层槽位顺序（拖动换位持久化）', () => {
+    const nodes = [{id: 1}, {id: 2}, {id: 3}];
+    const edges = [
+        {from: 1, to: 3, kind: 'machine'}, {from: 2, to: 3, kind: 'machine'},
+    ];
+    const plain = layoutRunGraph(nodes, edges, {direction: 'TB'});
+    const custom = layoutRunGraph(nodes, edges, {direction: 'TB', firstLayerOrder: [2, 1]});
+    assert.ok(plain.positions.get(1).x < plain.positions.get(2).x);
+    assert.ok(custom.positions.get(2).x < custom.positions.get(1).x);
+    assert.deepEqual(custom.firstLayerIds.slice().sort((a, b) => a - b), [1, 2]);
+});
+
+test('layout：跨层边被中间卡片阻挡时生成绕行 path（多段且采样点不穿卡）', () => {
+    const nodes = [{id: 1}, {id: 2}, {id: 3}];
+    const edges = [
+        {from: 1, to: 2, kind: 'machine'}, {from: 2, to: 3, kind: 'machine'},
+        {from: 1, to: 3, kind: 'machine'},
+    ];
+    const {positions, edgePaths} = layoutRunGraph(nodes, edges, {direction: 'TB'});
+    const direct = edgePaths[2];
+    assert.ok(direct?.startsWith('M'), String(direct));
+    assert.ok((direct.match(/\bC\b/g) || []).length >= 2, direct);
+    const nums = direct.match(/-?\d+(?:\.\d+)?/g).map(Number);
+    // 端点贴卡边：起点在节点 1 下沿中心，终点在节点 3 上沿中心（卡片 168×76）
+    assert.ok(Math.abs(nums[0] - positions.get(1).x) < 1, direct);
+    assert.ok(Math.abs(nums[1] - (positions.get(1).y + 38)) < 1, direct);
+    assert.ok(Math.abs(nums[nums.length - 2] - positions.get(3).x) < 1, direct);
+    assert.ok(Math.abs(nums[nums.length - 1] - (positions.get(3).y - 38)) < 1, direct);
+    // 采样所有贝塞尔段，断言不进入节点 2 卡片（内缩 4px）
+    const rect = positions.get(2);
+    const commands = [...direct.matchAll(/([MC])\s*([^MC]+)/g)];
+    let current = null;
+    for (const [, cmd, body] of commands) {
+        const v = body.match(/-?\d+(?:\.\d+)?/g).map(Number);
+        if (cmd === 'M') { current = [v[0], v[1]]; continue; }
+        const [x1, y1, x2, y2, x3, y3] = v;
+        for (let t = 0; t <= 1.0001; t += 0.05) {
+            const u = 1 - t;
+            const x = u ** 3 * current[0] + 3 * u ** 2 * t * x1 + 3 * u * t ** 2 * x2 + t ** 3 * x3;
+            const y = u ** 3 * current[1] + 3 * u ** 2 * t * y1 + 3 * u * t ** 2 * y2 + t ** 3 * y3;
+            assert.ok(!(x > rect.x - 80 && x < rect.x + 80 && y > rect.y - 34 && y < rect.y + 34),
+                `采样点 (${x},${y}) 穿过节点 2 卡片，path=${direct}`);
+        }
+        current = [x3, y3];
+    }
 });
 
 test('layout：生产回路 SCC 同层绘制，外层节点按缩点 DAG 分层', () => {
@@ -219,12 +365,15 @@ test('layout：重心排序把共享前驱的节点排在一起（确定性平�
 
 const SAMPLE_RUN_GRAPH = {
     nodes: [
-        {id: 0, itemId: 1001, itemName: '铁矿', headKind: 'external', headIndex: 1,
-            flow: 120, capacity: 360, utilization: 0.33, tailFlow: 120, cells: 4, hasProducer: false},
-        {id: 1, itemId: 1002, itemName: '铁块', headKind: 'machine', headIndex: 100,
-            flow: 60, capacity: 360, utilization: 0.17, tailFlow: 60, cells: 2, hasProducer: true},
+        {id: 1001, itemId: 1001, itemName: '铁矿', theoretical: 0, nameplate: 0,
+            utilization: null, consumed: 120, producers: 0, external: true},
+        {id: 1002, itemId: 1002, itemName: '铁块', theoretical: 60, nameplate: 120,
+            utilization: 0.5, consumed: 0, producers: 2, external: false},
+        // 原始利用率 99.996%：一位小数显示为 100.0%，边框应与显示一致判红色
+        {id: 1999, itemId: 1999, itemName: '结构矩阵', theoretical: 149.994, nameplate: 150,
+            utilization: 0.99996, consumed: 0, producers: 2, external: false},
     ],
-    edges: [{from: 0, to: 1, kind: 'machine', count: 2, machines: [100], recipes: []}],
+    edges: [{from: 1001, to: 1002, kind: 'machine', count: 2, flow: 120, machines: [100, 101], recipes: []}],
 };
 
 test('渲染冒烟：BlueprintRunGraph SSR 输出 SVG 与连线标题', async () => {
@@ -233,7 +382,15 @@ test('渲染冒烟：BlueprintRunGraph SSR 输出 SVG 与连线标题', async ()
     const {default: BlueprintRunGraph} = await server.ssrLoadModule('/src/BlueprintRunGraph.jsx');
     const html = renderToString(createElement(BlueprintRunGraph, {runGraph: SAMPLE_RUN_GRAPH}));
     assert.ok(html.includes('<svg'), '应渲染 SVG 连线层');
-    assert.ok(html.includes('机器加工'), '应包含图例');
+    assert.ok(html.includes('配方关系'), '应包含图例');
+    assert.ok(html.includes('理论') && html.includes('60'), '应渲染理论产量（SSR 文本节点间有注释分隔）');
+    assert.ok(html.includes('50.0%'), '应渲染利用率（保留一位小数）');
+    assert.ok(html.includes('100.0%'), '99.996% 应按一位小数显示为 100.0%');
+    assert.ok(html.includes('border-color:#e03131'), '显示 100.0% 的卡片边框应为红色');
+    assert.ok(html.includes('内部生产 · 2台'), '生产者台数应显示在卡片徽标里（×N 不再悬在线上）');
+    assert.ok(html.includes('stroke="#4a9eff"'), '引线应按原料物品分色（首个源物品为第一色）');
+    assert.ok(!html.includes('<marker'), '引线不再用箭头标记');
+    assert.ok(html.includes('<circle'), '引线出点应画同色圆点');
     assert.ok(html.includes('铁矿'), '应渲染卡片物品名');
 });
 
@@ -242,7 +399,7 @@ test('渲染冒烟：空 runGraph 显示占位文案', async () => {
     const {renderToString} = await import('react-dom/server');
     const {default: BlueprintRunGraph} = await server.ssrLoadModule('/src/BlueprintRunGraph.jsx');
     const html = renderToString(createElement(BlueprintRunGraph, {runGraph: {nodes: [], edges: []}}));
-    assert.ok(html.includes('没有可绘制的带链'));
+    assert.ok(html.includes('没有可分析的物品'));
 });
 
 test.after(async () => {

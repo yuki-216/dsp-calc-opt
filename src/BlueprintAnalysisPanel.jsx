@@ -2,17 +2,15 @@ import {useContext, useEffect, useRef, useState} from 'react';
 import {FaChartBar} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
+import BlueprintRunGraph from './BlueprintRunGraph';
 
 /**
  * 蓝图分析面板（只分析，不优化）。
  *
  * 载入/生成蓝图后自动分析；优化在独立的「优化蓝图」面板里手动触发（生成流程会自动跑一次）。
  *
- * 带流「运行图」视图当前未达到发布质量，已暂时屏蔽：只渲染明细视图，且不再 import
- * BlueprintRunGraph —— 其依赖链（blueprint-run-graph-layout.js）会因此不进产物。
- * 组件、布局模块与 tests/blueprint-run-graph.test.js 均保留；恢复时接回下方
- * 「带流视图」切换与 <BlueprintRunGraph> 分支即可。
- * 注：worker 仍会计算 diagnostics.runGraph，恢复视图时数据已就绪。
+ * 带流区可在「运行图」（按物品种类的产量图，BlueprintRunGraph）与「明细」之间切换，默认运行图；
+ * worker 恒计算 diagnostics.runGraph，无可绘制带链时运行图分支回退提示文案。
  */
 
 const STAGE_LABELS = {
@@ -20,13 +18,13 @@ const STAGE_LABELS = {
     analyze: '静态带流/供电/碰撞',
 };
 
-export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, onReport}) {
+export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, onReport, onOpenGraph}) {
     const game_info = useContext(GameInfoContext);
-    const [open, set_open] = useState(false);
     const [busy, set_busy] = useState(false);
     const [stage, set_stage] = useState(null);
     const [error, set_error] = useState(null);
     const [report, set_report] = useState(null);
+    const [runView, set_runView] = useState('graph');
     const clientRef = useRef(null);
     const analyzeSeqRef = useRef(0);
 
@@ -92,12 +90,11 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
 
     const allProducts = report?.ok ? (report.products || []) : [];
     const products = allProducts.filter((product) => product.kind === 'final');
-    const bottlenecks = report?.ok ? (report.bottlenecks || []).slice(0, 5) : [];
     const itemName = (itemId) => allProducts.find((product) => product.itemId === itemId)?.itemName || `#${itemId}`;
     const warningList = (report?.warnings || []).filter((warning) => warning.severity !== 'hint');
     const hintList = (report?.warnings || []).filter((warning) => warning.severity === 'hint');
     const machineRates = report?.ok ? (report.diagnostics?.machineRates || []) : [];
-    const runs = report?.ok ? (report.diagnostics?.runs || []) : [];
+    const itemGraphNodes = report?.ok ? (report.diagnostics?.runGraph?.nodes || []) : [];
     const beltUsage = report?.ok ? (report.diagnostics?.beltUtilization || []) : [];
     // 需求运力口径（D/C）：与 F/C 实际负载并存，用于判「该不该升级/降级」
     const beltDemand = report?.ok ? (report.diagnostics?.beltDemand || []) : [];
@@ -107,13 +104,8 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
         : 0;
 
     return (
-        <div className="border rounded mb-2" style={{background: 'var(--bs-tertiary-bg)'}}>
-            <button
-                type="button"
-                className="btn btn-sm w-100 d-flex align-items-center gap-2 text-start px-2 py-1"
-                onClick={() => set_open((value) => !value)}
-                aria-expanded={open}
-            >
+        <div className="mb-2">
+            <div className="d-flex align-items-center gap-2 text-start px-2 py-1">
                 <FaChartBar className="text-success"/>
                 <span className="fw-bold">分析蓝图</span>
                 <span className="text-muted ssmall ms-2">
@@ -125,9 +117,7 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                 ? '分析失败'
                                 : blueprint ? '当前蓝图' : '先载入蓝图'}
                 </span>
-                <span className="ms-auto text-muted ssmall">{open ? '收起 ▲' : '展开 ▼'}</span>
-            </button>
-            {open && (
+            </div>
                 <div className="px-2 pb-2">
                     {busy && (
                         <div className="text-muted ssmall mb-1">
@@ -146,7 +136,7 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                     )}
 
                     {report?.ok && (
-                        <div className="border rounded p-2 mb-1" style={{background: 'var(--bs-body-bg)'}}>
+                        <div className="mb-1">
                             <div className="d-flex flex-wrap gap-2 align-items-center ssmall mb-1">
                                 <span>{report.stats.buildings} 建筑</span>
                                 <span className="text-muted">{report.stats.belts} 带 / {report.stats.sorters} 分拣器 / {report.stats.machines} 机器</span>
@@ -170,20 +160,54 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                     {report.collision?.conservative?.length > 0 && ` / 保守 ${report.collision.conservative.length}`}
                                 </span>
                             </div>
-                            <div className="ssmall">
-                                <span className="fw-bold">最终产物：</span>
-                                {products.length === 0 && <span className="text-muted">无</span>}
+                            <div className="ssmall mt-1">
+                                <div className="fw-bold">最终产物：</div>
+                                {products.length === 0 && <div className="text-muted">无</div>}
                                 {products.map((product) => (
-                                    <span key={product.itemId} className="me-3">
+                                    <div key={product.itemId}>
                                         {product.itemName} {product.rate.toFixed(2)}/min
-                                    </span>
+                                    </div>
                                 ))}
                             </div>
+                            {!onOpenGraph && (
                             <details className="ssmall mt-1" open>
                                 <summary className="text-muted">
-                                    带流分析 · {runs.length} 条带链 / {machineRates.length} 台设备
+                                    物品产量图 · {itemGraphNodes.length} 种物品 / {machineRates.length} 台设备
                                 </summary>
                                 <div className="mt-1">
+                                    <div className="d-flex align-items-center gap-2">
+                                        <div className="btn-group btn-group-sm" role="group" aria-label="带流视图">
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${runView === 'graph' ? 'btn-success' : 'btn-outline-success'}`}
+                                                onClick={() => set_runView('graph')}
+                                            >
+                                                运行图
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${runView === 'table' ? 'btn-success' : 'btn-outline-success'}`}
+                                                onClick={() => set_runView('table')}
+                                            >
+                                                明细
+                                            </button>
+                                        </div>
+                                        <span className="text-muted">
+                                            {runView === 'graph'
+                                                ? '每种物品一张卡（理论产量/最大铭牌/利用率），连线=配方上下游；悬停查看详情'
+                                                : '带链末端余流不用于优化；优化只使用每个带格的流量/容量与分拣器利用率。'}
+                                        </span>
+                                    </div>
+                                    {runView === 'graph' ? (
+                                        report.diagnostics?.runGraph?.nodes?.length
+                                            ? <BlueprintRunGraph runGraph={report.diagnostics.runGraph}/>
+                                            : <div className="text-muted mt-1">没有可分析的物品（蓝图没有机器生产或消耗物品）。</div>
+                                    ) : (
+                                        <>
+                                            <div className="text-muted mt-1">
+                                                步骤：解码 → 建图/物品识别 → 喷涂/层叠 → 带链划分 → 端口事件/迭代 →
+                                                机器执行率 → 产物汇总
+                                            </div>
                                     <div className="fw-bold mt-1">设备执行率（最低 10 台）</div>
                                     <div className="text-muted">
                                         {machineRates.slice().sort((a, b) => a.rate - b.rate).slice(0, 10).map((machine) => (
@@ -219,26 +243,13 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                             </div>
                                         </>
                                     )}
+                                        </>
+                                    )}
                                 </div>
                             </details>
-                            {bottlenecks.length > 0 && (
-                                <div className="ssmall text-muted mt-1">
-                                    <span className="fw-bold">瓶颈：</span>
-                                    {bottlenecks.map((entry) => (
-                                        <span key={`${entry.type}-${entry.index}`} className="me-3">
-                                            {entry.type} #{entry.index} {Math.round(entry.utilization * 100)}%
-                                            {entry.overflow > 0 && (
-                                                <span className="text-warning">
-                                                    （上游需求 {Math.round(entry.demandUtilization * 100)}%，
-                                                    超 {Math.round(entry.overflow)}/min）
-                                                </span>
-                                            )}
-                                        </span>
-                                    ))}
-                                </div>
                             )}
                             {(warningList.length > 0 || hintList.length > 0) && (
-                                <details className="ssmall mt-1">
+                                <details className="ssmall mt-1" open>
                                     <summary className="text-muted">
                                         警告 {warningList.length} 条 / 提示 {hintList.length} 条
                                     </summary>
@@ -258,8 +269,7 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                             )}
                         </div>
                     )}
-                </div>
-            )}
+            </div>
         </div>
     );
 }

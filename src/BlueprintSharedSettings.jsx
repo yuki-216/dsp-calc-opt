@@ -15,7 +15,7 @@ import LevelTiles, {BELT_LEVEL_ITEMS, INSERTER_LEVEL_ITEMS} from './BlueprintLev
 export const DEFAULT_BLUEPRINT_SETTINGS = {
     beltLevels: [1, 2, 3],
     inserterLevels: [1, 2, 3, 4],
-    safety: '0.85',
+    safety: '0.95',
     stationStackLayers: 4,
 };
 
@@ -30,7 +30,7 @@ export default function BlueprintSharedSettings({value, onChange, disabled = fal
     };
 
     return (
-        <div className="border rounded mb-2 px-2 py-1" style={{background: 'var(--bs-tertiary-bg)'}}>
+        <div className="mb-2">
             <div className="d-flex flex-wrap align-items-center gap-3 ssmall">
                 <span className="fw-bold">蓝图参数</span>
                 <span className="d-inline-flex align-items-center gap-1">
@@ -49,36 +49,26 @@ export default function BlueprintSharedSettings({value, onChange, disabled = fal
                         onToggle={(level) => toggleLevel('inserterLevels', level)}
                     />
                 </span>
-                <label className="d-inline-flex align-items-center gap-1 mb-0" title="容量要求 = 需求 / 安全线；生成器与优化器共用">
-                    <span className="text-muted">安全线</span>
-                    <input
-                        type="number"
-                        className="form-control form-control-sm"
-                        style={{width: 72}}
-                        min="0.5"
-                        max="1"
-                        step="0.01"
-                        value={settings.safety}
-                        disabled={disabled}
-                        onChange={(event) => onChange?.({safety: event.target.value})}
-                    />
-                </label>
                 <label
                     className="d-inline-flex align-items-center gap-1 mb-0"
                     title={'物流塔出带的堆叠层数（分析/渲染口径）。游戏里实际层数 = min(集装科技上限, 塔「输出堆叠」选项)；生成蓝图时仍固定按 4 层写入。'}
                 >
                     <span className="text-muted">塔出带堆叠</span>
-                    <select
-                        className="form-select form-select-sm"
+                    <input
+                        type="number"
+                        className="form-control form-control-sm"
                         style={{width: 64}}
+                        min={1}
+                        max={4}
+                        step={1}
                         value={settings.stationStackLayers ?? 4}
                         disabled={disabled}
-                        onChange={(event) => onChange?.({stationStackLayers: Number(event.target.value)})}
-                    >
-                        {[1, 2, 3, 4].map((layers) => (
-                            <option key={layers} value={layers}>{layers} 层</option>
-                        ))}
-                    </select>
+                        onChange={(event) => {
+                            const parsed = parseInt(event.target.value, 10);
+                            if (Number.isFinite(parsed)) onChange?.({stationStackLayers: Math.min(4, Math.max(1, parsed))});
+                        }}
+                        aria-label="塔出带堆叠层数"
+                    />
                 </label>
             </div>
         </div>

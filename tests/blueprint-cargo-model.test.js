@@ -197,6 +197,17 @@ test('headRateForRun：机器供料/有生产者 = 按链首实际入流', () =>
     assert.equal(produced.rate, 90);
 });
 
+test('headRateForRun：并带链湮灭模式按链首入流注入、堵塞模式不自产', () => {
+    const run = {head: {kind: 'merge'}, hasProducer: false, headFlow: 120, cellCapacity: 360};
+    // 堵塞模式：货物由支带 receive() 推力实推，链首不凭空注入
+    assert.equal(headRateForRun(run, 1).rate, 0);
+    assert.equal(headRateForRun(run, 1, 0, 'jam').rate, 0);
+    // 湮灭模式：没有推力通道，链首入流（两条支带尾流之和）必须注入，否则主带画空
+    const flowThrough = headRateForRun(run, 1, 0, 'flow-through');
+    assert.equal(flowThrough.mode, 'metered');
+    assert.equal(flowThrough.rate, 120);
+});
+
 test('headRateForRun：4 层塔出带的件/min 折算到每块板', () => {
     const result = headRateForRun(
         {head: {kind: 'machine'}, hasProducer: false, headFlow: 1440, cellCapacity: 1440}, 1,

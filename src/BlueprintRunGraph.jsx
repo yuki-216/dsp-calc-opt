@@ -2,41 +2,38 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ItemIcon} from './ui_components';
 import {
     GRAPH_DIRECTIONS, GRAPH_DIRECTION_LABELS,
-    normalize_graph_direction,
+    normalize_graph_direction, is_horizontal_direction,
 } from './dependency-graph-orientation.js';
 import {layoutRunGraph, RUN_GRAPH_CARD} from './blueprint-run-graph-layout.js';
 
 /**
- * 蓝图 run 卡片图（阶段 D 补充）。
+ * 蓝图物品产量图（阶段 D 补充）。
  *
- * 把分析报告 diagnostics.runGraph 画成"卡片 + 连线"：
- *  - 卡片 = 一个 run（带链）：物品图标 + 头类型徽标 + 峰值流量/容量/利用率；
- *  - 连线 = run 关系：机器加工（绿）/ 并带（灰）/ 带转送（蓝虚线）；
+ * 把分析报告 diagnostics.runGraph 画成"卡片 + 连线"（按物品种类聚合，不按带链）：
+ *  - 卡片 = 一种物品：内部生产的显示理论产量/最大铭牌产量/利用率，外部供料的显示总消耗；
+ *  - 连线 = 配方上下游：原料物品 → 产物物品（配方关系，绿）；
  *  - 分层用 SCC 缩点 + Kahn（生产回路同层绘制），复用依赖图的重心排序与方向变换。
  *
  * 渲染架构与依赖图页一致：SVG 只画连线（在底层），节点是浮在上面的 HTML 卡片。
  */
 
-const HEAD_LABELS = {
-    external: '原料',
-    station: '塔出',
-    storage: '仓出',
-    machine: '机器产出',
-    merge: '并带',
-    transfer: '带转送',
-};
-
-const EDGE_STYLES = {
-    machine: {color: '#40c057', dash: null, label: '机器加工'},
-    merge: {color: '#adb5bd', dash: null, label: '并带'},
-    transfer: {color: '#339af0', dash: '7 4', label: '带转送'},
-};
+// 引线按原料物品分色（依赖图 assign_edge_colors 同思路，20 色循环）
+const EDGE_COLORS = [
+    '#4a9eff', '#ff6b6b', '#51cf66', '#ffd43b', '#cc5de8',
+    '#ff922b', '#22b8cf', '#e64980', '#94d82d', '#845ef7',
+    '#20c997', '#fd7e14', '#748ffc', '#f06595', '#63e6be',
+    '#e8590c', '#868e96', '#4dabf7', '#69db7c', '#ffa94d',
+];
+const FIRST_LAYER_ORDER_KEY = 'bp-item-graph-first-layer-order';
 
 function utilizationColor(utilization, capacity) {
     if (!capacity) return '#adb5bd';
-    if (utilization >= 1) return '#e03131';
-    if (utilization >= 0.85) return '#f76707';
-    if (utilization >= 0.7) return '#f59f00';
+    // 按显示口径（一位小数百分比）分档：原始值 99.96% 会显示为 100.0%，
+    // 若拿未取整值比阈值就会出现「显示 100.0% 却是橙色」
+    const pct = Math.round((utilization || 0) * 1000) / 10;
+    if (pct >= 100) return '#e03131';
+    if (pct >= 85) return '#f76707';
+    if (pct >= 70) return '#f59f00';
     return '#40c057';
 }
 
@@ -70,20 +67,10 @@ function edgePath(from, to) {
     const end = cardBoundaryPoint(to.x, to.y, from.x, from.y);
     const dx = end.x - start.x;
     const dy = end.y - start.y;
-    const labelX = (start.x + end.x) / 2;
-    const labelY = (start.y + end.y) / 2;
     if (Math.abs(dy) >= Math.abs(dx)) {
-        return {
-            d: `M ${start.x} ${start.y} C ${start.x} ${start.y + dy * 0.45}, ${end.x} ${end.y - dy * 0.45}, ${end.x} ${end.y}`,
-            labelX,
-            labelY,
-        };
+        return `M ${start.x} ${start.y} C ${start.x} ${start.y + dy * 0.45}, ${end.x} ${end.y - dy * 0.45}, ${end.x} ${end.y}`;
     }
-    return {
-        d: `M ${start.x} ${start.y} C ${start.x + dx * 0.45} ${start.y}, ${end.x - dx * 0.45} ${end.y}, ${end.x} ${end.y}`,
-        labelX,
-        labelY,
-    };
+    return `M ${start.x} ${start.y} C ${start.x + dx * 0.45} ${start.y}, ${end.x - dx * 0.45} ${end.y}, ${end.x} ${end.y}`;
 }
 
 export default function BlueprintRunGraph({runGraph, height = 480}) {
@@ -111,10 +98,30 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
     }, [direction]);
 
     const {nodes = [], edges = []} = runGraph || {};
+    // 默认间距随画面尺寸：层间隙按容器宽/高比例在卡片可读下限与上限间取（依赖图 default_layer_gap 同思路，按卡片尺寸放大）
+    const horizontalLayout = is_horizontal_direction(direction);
+    const layerGap = horizontalLayout
+        ? Math.min(320, Math.max(215, (containerSize.width || 0) / 5))
+        : Math.min(190, Math.max(125, (containerSize.height || 0) / 3.2));
+    const [firstLayerOrder, set_firstLayerOrder] = useState(() => {
+        try { return JSON.parse(localStorage.getItem(FIRST_LAYER_ORDER_KEY) || '[]'); } catch { return []; }
+    });
+    useEffect(() => {
+        try { localStorage.setItem(FIRST_LAYER_ORDER_KEY, JSON.stringify(firstLayerOrder)); } catch { /* 隐私模式忽略 */ }
+    }, [firstLayerOrder]);
     const layout = useMemo(
-        () => layoutRunGraph(nodes, edges, {direction}),
-        [nodes, edges, direction],
+        () => layoutRunGraph(nodes, edges, {direction, layerGap, firstLayerOrder}),
+        [nodes, edges, direction, layerGap, firstLayerOrder],
     );
+    const layoutRef = useRef(null);
+    useEffect(() => { layoutRef.current = layout; }, [layout]);
+    const firstLayerOrderRef = useRef(firstLayerOrder);
+    useEffect(() => { firstLayerOrderRef.current = firstLayerOrder; }, [firstLayerOrder]);
+    const [nodeDrag, set_nodeDrag] = useState(null);
+    const edgeColorIndex = useMemo(() => {
+        const sources = [...new Set(edges.map((edge) => edge.from))].sort((a, b) => a - b);
+        return new Map(sources.map((id, index) => [id, index % EDGE_COLORS.length]));
+    }, [edges]);
 
     // 容器尺寸（缩放适配用）
     useEffect(() => {
@@ -192,24 +199,84 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
         return () => element.removeEventListener('wheel', onWheel);
     }, []);
 
+    // 平移在 window 上收尾：指针捕获到容器后、卡片区里的边界事件（leave 等）时序不可靠，
+    // 会误触发 onPointerUp 打断拖动；改为 pointerdown 后到 window 监听 move/up 并按 id 过滤，
+    // 拖出画布范围也能续拖
     const onPointerDown = (event) => {
-        if (event.button !== 0) return;
-        dragRef.current = {x: event.clientX, y: event.clientY, tx: view.tx, ty: view.ty};
+        if (event.button !== 0 || dragRef.current) return;
+        event.preventDefault();
+        dragRef.current = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, tx: view.tx, ty: view.ty};
         set_dragging(true);
-        event.currentTarget.setPointerCapture(event.pointerId);
+        const onMove = (moveEvent) => {
+            const drag = dragRef.current;
+            if (!drag || moveEvent.pointerId !== drag.pointerId) return;
+            set_view((previous) => ({
+                ...previous,
+                tx: drag.tx + moveEvent.clientX - drag.x,
+                ty: drag.ty + moveEvent.clientY - drag.y,
+            }));
+        };
+        const onUp = (upEvent) => {
+            if (upEvent.pointerId !== event.pointerId) return;
+            dragRef.current = null;
+            set_dragging(false);
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
-    const onPointerMove = (event) => {
-        const drag = dragRef.current;
-        if (!drag) return;
-        set_view((previous) => ({
-            ...previous,
-            tx: drag.tx + event.clientX - drag.x,
-            ty: drag.ty + event.clientY - drag.y,
-        }));
-    };
-    const onPointerUp = () => {
-        dragRef.current = null;
-        set_dragging(false);
+
+    // 首层卡片沿层内方向拖动换位（依赖图首层拖动同思路）：拖过邻居槽位中点即交换，
+    // 顺序持久化；拖动中卡片跟随光标（偏移量在布局坐标内），其余布局不跳动
+    const onCardPointerDown = (id) => (event) => {
+        const currentLayout = layoutRef.current;
+        if (event.button !== 0 || !currentLayout?.firstLayerIds?.includes(id)) return;
+        event.stopPropagation();
+        event.preventDefault();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const k = view.k;
+        const axisOf = (p) => (horizontalLayout ? p.y : p.x);
+        const startAxis = axisOf(currentLayout.positions.get(id));
+        set_nodeDrag({id, dx: 0, dy: 0});
+        const onMove = (moveEvent) => {
+            const layoutNow = layoutRef.current;
+            const pos = layoutNow?.positions?.get(id);
+            if (!pos) return;
+            const rawDelta = (horizontalLayout ? moveEvent.clientY - startY : moveEvent.clientX - startX) / k;
+            const cursorAxis = startAxis + rawDelta;
+            const sorted = [...layoutNow.firstLayerIds]
+                .sort((a, b) => axisOf(layoutNow.positions.get(a)) - axisOf(layoutNow.positions.get(b)));
+            const index = sorted.indexOf(id);
+            const neighbor = rawDelta > 0 ? sorted[index + 1] : sorted[index - 1];
+            if (neighbor != null) {
+                const neighborAxis = axisOf(layoutNow.positions.get(neighbor));
+                const midpoint = (axisOf(pos) + neighborAxis) / 2;
+                if ((rawDelta > 0 && cursorAxis > midpoint) || (rawDelta < 0 && cursorAxis < midpoint)) {
+                    const order = [...sorted];
+                    const neighborIndex = index + (rawDelta > 0 ? 1 : -1);
+                    [order[index], order[neighborIndex]] = [order[neighborIndex], order[index]];
+                    firstLayerOrderRef.current = order;
+                    set_firstLayerOrder(order);
+                }
+            }
+            const latest = layoutRef.current?.positions?.get(id) || pos;
+            const offset = cursorAxis - axisOf(latest);
+            set_nodeDrag({id, dx: horizontalLayout ? 0 : offset, dy: horizontalLayout ? offset : 0});
+        };
+        const onUp = (upEvent) => {
+            if (upEvent.pointerId !== event.pointerId) return;
+            set_nodeDrag(null);
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
 
     const neighbors = useMemo(() => {
@@ -239,13 +306,43 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
     const cardOpacity = (id) => (neighbors && !neighbors.has(id) ? 0.25 : 1);
     const edgeOpacity = (edge) => (neighbors && !(neighbors.has(edge.from) && neighbors.has(edge.to)) ? 0.15 : 1);
 
+    // 引线出点圆点：不再用箭头（箭头取向与入卡段角度不一致），每条边在源卡片出边处
+    // 画一个同色圆点（取路径起点坐标），单独一层 svg 在卡片之后渲染，免被卡片底色盖住一半
+    const edgeDots = edges.map((edge, index) => {
+        const from = layout.positions.get(edge.from);
+        const to = layout.positions.get(edge.to);
+        if (!from || !to) return null;
+        const d = layout.edgePaths?.[index] || edgePath(from, to);
+        const match = d.match(/^M\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/);
+        if (!match) return null;
+        return {
+            key: `${edge.from}-${edge.to}-${index}`,
+            x: Number(match[1]),
+            y: Number(match[2]),
+            color: EDGE_COLORS[edgeColorIndex.get(edge.from) ?? 0],
+            opacity: edgeOpacity(edge),
+        };
+    }).filter(Boolean);
+
     if (!nodes.length) {
-        return <div className="text-muted ssmall mt-1">没有可绘制的带链（蓝图没有传送带，或分析未产出 run）。</div>;
+        return <div className="text-muted ssmall mt-1">没有可分析的物品（蓝图没有机器生产或消耗物品）。</div>;
     }
 
     return (
-        <div className="mt-1">
-            <div className="d-flex flex-wrap align-items-center gap-2 ssmall">
+        <div className="mt-1" style={{height: '100%', display: 'flex', flexDirection: 'column'}}>
+            {layout.cycleGroups.length > 0 && (
+                <div className="text-warning ssmall mt-1">
+                    存在 {layout.cycleGroups.length} 组循环供给（如副产回路），组内卡片绘制在同一层。
+                </div>
+            )}
+            <div
+                ref={containerRef}
+                className="position-relative border rounded mt-1"
+                style={{height: height === '100%' ? undefined : height, flex: 1, minHeight: 0, overflow: 'hidden', background: 'var(--bs-tertiary-bg)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
+                onPointerDown={onPointerDown}
+                onDoubleClick={resetView}
+            >
+            <div className="d-flex flex-wrap align-items-center gap-2 ssmall" style={{position: 'absolute', top: 10, right: 10, zIndex: 6, background: 'rgba(11,14,20,.72)', border: '1px solid rgba(63,79,102,.55)', borderRadius: 6, padding: '3px 10px', minHeight: 32, backdropFilter: 'blur(4px)'}}>
                 <select
                     className="form-select form-select-sm"
                     style={{width: 110}}
@@ -263,16 +360,9 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                 <button type="button" className="btn btn-outline-secondary btn-sm py-0" onClick={resetView} title="1:1 并回到内容起点">
                     复位
                 </button>
-                {Object.entries(EDGE_STYLES).map(([kind, style]) => (
-                    <span key={kind} className="d-inline-flex align-items-center gap-1 text-muted">
-                        <span style={{
-                            display: 'inline-block', width: 18, height: 0,
-                            borderTop: `2px ${style.dash ? 'dashed' : 'solid'} ${style.color}`,
-                        }}/>
-                        {style.label}
-                    </span>
-                ))}
-                <span className="d-inline-flex align-items-center gap-1 text-muted" title="卡片边框颜色 = 峰值利用率">
+                                            </div>
+                <div className="d-inline-flex align-items-center gap-1 text-muted ssmall" style={{position: 'absolute', right: 10, bottom: 10, zIndex: 6, background: 'rgba(11,14,20,.72)', border: '1px solid rgba(63,79,102,.55)', borderRadius: 6, padding: '3px 10px', lineHeight: 1}} title="卡片边框颜色 = 利用率（理论产量 ÷ 最大铭牌产量）">
+
                     利用率
                     <span style={{display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#40c057'}}/>
                     &lt;70%
@@ -282,23 +372,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                     85~100%
                     <span style={{display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#e03131'}}/>
                     ≥100%
-                </span>
-            </div>
-            {layout.cycleGroups.length > 0 && (
-                <div className="text-warning ssmall mt-1">
-                    存在 {layout.cycleGroups.length} 组循环供给（如副产回路），组内卡片绘制在同一层。
-                </div>
-            )}
-            <div
-                ref={containerRef}
-                className="position-relative border rounded mt-1"
-                style={{height, overflow: 'hidden', background: 'var(--bs-tertiary-bg)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerLeave={onPointerUp}
-                onDoubleClick={resetView}
-            >
+                                </div>
                 {/* 卡片和 SVG 必须在同一个变换容器里：只给 SVG 加 transform 会让连线与卡片错位。 */}
                 <div
                     style={{
@@ -308,54 +382,25 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                     }}
                 >
                     <svg width="1" height="1" style={{position: 'absolute', top: 0, left: 0, overflow: 'visible', pointerEvents: 'none'}}>
-                        <defs>
-                            {Object.entries(EDGE_STYLES).map(([kind, style]) => (
-                                <marker
-                                    key={kind}
-                                    id={`bp-run-arrow-${kind}`}
-                                    viewBox="0 0 10 10"
-                                    refX="9"
-                                    refY="5"
-                                    markerWidth="7"
-                                    markerHeight="7"
-                                    orient="auto-start-reverse"
-                                >
-                                    <path d="M 0 0 L 10 5 L 0 10 z" fill={style.color}/>
-                                </marker>
-                            ))}
-                        </defs>
                         {edges.map((edge, index) => {
                             const from = layout.positions.get(edge.from);
                             const to = layout.positions.get(edge.to);
                             if (!from || !to) return null;
-                            const style = EDGE_STYLES[edge.kind] || EDGE_STYLES.machine;
-                            const path = edgePath(from, to);
+                            const colorIndex = edgeColorIndex.get(edge.from) ?? 0;
+                            const stroke = EDGE_COLORS[colorIndex];
+                            const d = layout.edgePaths?.[index] || edgePath(from, to);
                             return (
                                 <g key={`${edge.kind}-${edge.from}-${edge.to}-${index}`} opacity={edgeOpacity(edge)}>
                                     <path
-                                        d={path.d}
+                                        d={d}
                                         fill="none"
-                                        stroke={style.color}
+                                        stroke={stroke}
                                         strokeWidth={2}
-                                        strokeDasharray={style.dash || undefined}
-                                        markerEnd={`url(#bp-run-arrow-${EDGE_STYLES[edge.kind] ? edge.kind : 'machine'})`}
                                     >
                                         <title>
-                                            {`${style.label} ×${edge.count}${edge.recipes.length ? `，配方 ${edge.recipes.join('/')}` : ''}`}
+                                            {`配方关系 ×${edge.count} · ${fmtRate(edge.flow || 0)}/min${edge.recipes.length ? `，配方 ${edge.recipes.join('/')}` : ''}`}
                                         </title>
                                     </path>
-                                    {edge.count > 1 && (
-                                        <text
-                                            x={path.labelX}
-                                            y={path.labelY - 4}
-                                            textAnchor="middle"
-                                            fontSize={11}
-                                            fill={style.color}
-                                            style={{paintOrder: 'stroke', stroke: 'var(--bs-body-bg)', strokeWidth: 3}}
-                                        >
-                                            ×{edge.count}
-                                        </text>
-                                    )}
                                 </g>
                             );
                         })}
@@ -363,7 +408,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                     {[...nodes].map((node) => {
                         const position = layout.positions.get(node.id);
                         if (!position) return null;
-                        const color = utilizationColor(node.utilization, node.capacity);
+                        const color = utilizationColor(node.utilization, node.nameplate);
                         return (
                             <div
                                 key={node.id}
@@ -373,7 +418,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                                     top: position.y,
                                     width: RUN_GRAPH_CARD.w,
                                     // 卡片中心对齐布局坐标
-                                    transform: `translate(-50%, -50%)`,
+                                    transform: `translate(-50%, -50%) translate(${nodeDrag?.id === node.id ? nodeDrag.dx : 0}px, ${nodeDrag?.id === node.id ? nodeDrag.dy : 0}px)`,
                                     borderWidth: 2,
                                     borderColor: color,
                                     background: 'var(--bs-body-bg)',
@@ -383,6 +428,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                                     pointerEvents: 'auto',
                                     userSelect: 'none',
                                 }}
+                                onPointerDown={onCardPointerDown(node.id)}
                                 onMouseEnter={(event) => handleCardEnter(event, node)}
                                 onMouseLeave={handleCardLeave}
                             >
@@ -392,21 +438,26 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                                         {node.itemName}
                                     </span>
                                     <span className="text-muted" style={{fontSize: 10}}>
-                                        {HEAD_LABELS[node.headKind] || node.headKind}
+                                        {node.external ? '外部供料' : `内部生产 · ${node.producers}台`}
                                     </span>
                                 </div>
                                 <div className="d-flex justify-content-between" style={{fontSize: 11}}>
-                                    <span className="text-muted">#{node.id} · {node.cells}格</span>
-                                    <span style={{color, fontWeight: node.utilization >= 0.85 ? 700 : 400}}>
-                                        {Math.round(node.utilization * 100)}%
+                                    <span className="text-muted">{node.external ? `消耗 ${fmtRate(node.consumed)}/min` : `理论 ${fmtRate(node.theoretical)}/min`}</span>
+                                    <span style={{color, fontWeight: (node.utilization || 0) >= 0.8495 ? 700 : 400}}>
+                                        {node.external ? '—' : `${(node.utilization * 100).toFixed(1)}%`}
                                     </span>
                                 </div>
                                 <div style={{fontSize: 11}}>
-                                    {fmtRate(node.flow)} / {fmtRate(node.capacity)}/min
+                                    {node.external ? '无内部生产' : `铭牌 ${fmtRate(node.nameplate)}/min`}
                                 </div>
                             </div>
                         );
                     })}
+                    <svg width="1" height="1" style={{position: 'absolute', top: 0, left: 0, overflow: 'visible', pointerEvents: 'none'}}>
+                        {edgeDots.map((dot) => (
+                            <circle key={dot.key} cx={dot.x} cy={dot.y} r={4} fill={dot.color} stroke="var(--bs-body-bg)" strokeWidth={1} opacity={dot.opacity}/>
+                        ))}
+                    </svg>
                 </div>
                 {tooltip && (
                     <div
@@ -424,17 +475,17 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                     >
                         <div className="fw-bold text-truncate">{tooltip.node.itemName}</div>
                         <div className="text-muted">
-                            run #{tooltip.node.id} · {HEAD_LABELS[tooltip.node.headKind] || tooltip.node.headKind}
-                            {tooltip.node.headIndex != null ? `#${tooltip.node.headIndex}` : ''}
+                            {tooltip.node.external ? '外部供料（无内部生产）' : `内部生产 · ${tooltip.node.producers} 台机器`}
                         </div>
-                        <div>
-                            峰值 {fmtRate(tooltip.node.flow)} / {fmtRate(tooltip.node.capacity)}/min
-                            （{Math.round(tooltip.node.utilization * 100)}%）
-                        </div>
-                        <div className="text-muted">
-                            {tooltip.node.cells} 格 · 末端 {fmtRate(tooltip.node.tailFlow)}/min
-                            {tooltip.node.hasProducer ? ' · 含机器产出' : ''}
-                        </div>
+                        {tooltip.node.external ? (
+                            <div>总消耗 {fmtRate(tooltip.node.consumed)}/min</div>
+                        ) : (
+                            <>
+                                <div>理论产量 {fmtRate(tooltip.node.theoretical)}/min · 最大铭牌 {fmtRate(tooltip.node.nameplate)}/min</div>
+                                <div>利用率 {(tooltip.node.utilization * 100).toFixed(1)}%</div>
+                                <div className="text-muted">总消耗 {fmtRate(tooltip.node.consumed)}/min</div>
+                            </>
+                        )}
                     </div>
                 )}
                 <div

@@ -15,21 +15,12 @@
         })();
     </script>
     <meta name="theme-color" content="#212529"/>
-    <!-- 声明支持双配色方案：浏览器据此提前把原生 UI（滚动条、表单控件、初始画布）着色，
-         避免深色用户在首帧看到浅色闪烁。ThemeProvider 挂载后会用 data-bs-theme 覆盖。 -->
-    <meta name="color-scheme" content="light dark"/>
+    <!-- 强制深色：浏览器据此提前把原生 UI（滚动条、表单控件、初始画布）着色，避免首帧闪烁。 -->
+    <meta name="color-scheme" content="dark"/>
     <script>
-        // 在首次绘制前落定 data-bs-theme：ThemeProvider 在 React 挂载后才写，
-        // 之前会闪一帧浅色。此处与 ui_components.jsx 的 persistGet('theme') 保持同一口径
-        // （沙盒子窗口读 sessionStorage，普通窗口读 localStorage）。
+        // 在首次绘制前落定 data-bs-theme（强制深色，蓝图预览背景更适合深色）。
         (function () {
-            try {
-                var sandbox = new URLSearchParams(location.search).get('sandbox') === '1';
-                var saved = (sandbox && sessionStorage.getItem('theme')) || localStorage.getItem('theme');
-                document.documentElement.setAttribute('data-bs-theme', saved || 'dark');
-            } catch (e) {
-                document.documentElement.setAttribute('data-bs-theme', 'dark');
-            }
+            document.documentElement.setAttribute('data-bs-theme', 'dark');
         })();
     </script>
     <meta name="description" content="戴森球计划生产线量化计算工具"/>

@@ -25,10 +25,6 @@ import {
     cargoPlateGeometry, cargoStackScale,
     CARGO_TOP_COLOR, CARGO_SIDE_COLOR, CARGO_ICON_ZOOM, PLATE_HALF_HEIGHT,
 } from './cargo-plate.js';
-import {
-    BELT_MARKER_LIFT, SORTER_MARKER_LIFT,
-    STATION_SLOT_OFFSETS, STATION_SLOT_HEIGHT_RATIO, stationSlotCenter,
-} from './marker-icons.js';
 import {highlightMask} from './selection-model.js';
 import {
     CARGO_SPACING_FULL, FALLBACK_UTILIZATION, cargoSpeed, createCargoTape, devicesForChain,
@@ -191,6 +187,11 @@ function clampBuildAnimSpeed(value) {
  */
 const CARGO_LIFT = 0.16;
 
+/** 传送带物品标记的悬浮高度（米，带节点正上方） */
+const BELT_MARKER_LIFT = 0.9;
+/** 分拣器过滤物品标记的悬浮高度（米，相对臂中点） */
+const SORTER_MARKER_LIFT = 1.2;
+
 /**
  * 堵塞模式：每条带**前 N 米初始留空**。
  *
@@ -301,6 +302,9 @@ export class BlueprintPreview {
         this.buildingGroup = null;
         this.meshes = [];
         this.disposed = false;
+        /** 页面级激活门控：所属页面不可见时停转 rAF 循环（见 setRenderActive） */
+        this._renderActive = true;
+        this._loopRunning = false;
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x0b0e14);
@@ -336,7 +340,7 @@ export class BlueprintPreview {
         // 左上角交互提示（DOM 覆盖层，pointer-events 关闭不影响拾取，随视角模式切换内容）
         this._hintEl = document.createElement('div');
         this._hintEl.style.cssText = [
-            'position:absolute', 'top:10px', 'left:10px', 'padding:7px 10px',
+            'position:absolute', 'bottom:10px', 'left:10px', 'padding:7px 10px',
             'background:rgba(11,14,20,0.72)', 'border:1px solid rgba(63,79,102,0.55)', 'border-radius:6px',
             'color:#cfd8e3', 'font:11px/1.9 system-ui,sans-serif', 'white-space:nowrap',
             'pointer-events:none', 'user-select:none',
@@ -432,6 +436,7 @@ export class BlueprintPreview {
 
         this._renderLoop = this._renderLoop.bind(this);
         this._frameId = requestAnimationFrame(this._renderLoop);
+        this._loopRunning = true;
     }
 
     /** 左上角交互提示内容（按视角模式；压成一行，避免遮住预览） */
@@ -1171,10 +1176,10 @@ export class BlueprintPreview {
     }
 
     /**
-     * 三类物品标记的悬浮位置（dsp2b buildBadges 同源）：
+     * 两类物品标记的悬浮位置（dsp2b buildBadges 同源）：
      * 1. 传送带物品标记 —— `parameters[0]`（游戏的带筛选），标在该带上方；
-     * 2. 分拣器过滤物品 —— `filterId`，标在臂中点上方；
-     * 3. 物流塔槽位物品 —— `parameters` 的 12 个槽位，按游戏槽位环形布局标在塔周围。
+     * 2. 分拣器过滤物品 —— `filterId`，标在臂中点上方。
+     * （物流塔槽位不画：塔基已有槽位图标，空中的圈纯属重复。）
      * @returns {Array<{center: {x,y,z}, itemId: number, kind: string}>}
      */
     _markerIcons(doc) {
@@ -1225,20 +1230,8 @@ export class BlueprintPreview {
                 if (!(b.filterId > 0)) continue;
                 const mid = this._sorterMid(b, pos);
                 add(mid, b.filterId, 'sorter');
-            } else if (kind === 'station') {
-                // 物流塔槽位：12 个物流口在塔身中部环形排布（游戏 `desc.slotPoses`），
-                // 标在接口高度上，而不是浮在塔顶挡伞状结构。
-                const params = b.parameters || [];
-                const {right, forward, up} = basisOf(b, pos);
-                const info = this._buildingTops.get(b.index) ?? {top: 26};
-                const slotHeight = info.top * STATION_SLOT_HEIGHT_RATIO;
-                for (let slot = 0; slot < STATION_SLOT_OFFSETS.length; slot += 1) {
-                    const itemId = Number.isInteger(params[slot * 6]) ? params[slot * 6] : 0;
-                    if (!(itemId > 0)) continue;
-                    add(stationSlotCenter(pos, right, forward, up, STATION_SLOT_OFFSETS[slot], slotHeight),
-                        itemId, `station-slot-${slot}`);
-                }
             }
+            // 物流塔槽位不再画悬浮标记：塔基槽位本身已有图标，空中一圈纯属重复遮挡。
         }
         return out;
     }
@@ -1668,6 +1661,7 @@ export class BlueprintPreview {
         }
         if (!belts.length) return;
         this._cargoChains = belts;
+        this._buildCargoBeltGrid(belts);
         this._buildCargoMeshes();
     }
 
@@ -2108,6 +2102,52 @@ varying float vLocalZ;
         return out;
     }
 
+    /** 全部带链中心线采样点的空间哈希（格 1.2m，沿链每 0.6m 一采样），供货物板判断是否压在别条带上 */
+    _buildCargoBeltGrid(belts) {
+        const grid = new Map();
+        const cell = 1.2;
+        const keyOf = (x, y, z) => `${Math.round(x / cell)}|${Math.round(y / cell)}|${Math.round(z / cell)}`;
+        for (const belt of belts) {
+            for (let d = 0; d <= belt.arcLength; d += 0.6) {
+                const sample = samplePathAt(belt, d);
+                if (!sample) continue;
+                const {x, y, z} = sample.pos;
+                const key = keyOf(x, y, z);
+                if (!grid.has(key)) grid.set(key, []);
+                grid.get(key).push({beltIndex: belt.index, x, y, z});
+            }
+        }
+        this._cargoBeltGrid = grid;
+        this._cargoBeltGridCell = cell;
+    }
+
+    /** 板中心是否落在其他带链的带面上（0.62m 内视为压线）：同链不算 */
+    _crossesOtherBelt(pos, ownIndex) {
+        const grid = this._cargoBeltGrid;
+        if (!grid) return false;
+        const cell = this._cargoBeltGridCell || 1.2;
+        const cx = Math.round(pos.x / cell);
+        const cy = Math.round(pos.y / cell);
+        const cz = Math.round(pos.z / cell);
+        const maxDistSq = 0.62 * 0.62;
+        for (let dx = -1; dx <= 1; dx += 1) {
+            for (let dy = -1; dy <= 1; dy += 1) {
+                for (let dz = -1; dz <= 1; dz += 1) {
+                    const samples = grid.get(`${cx + dx}|${cy + dy}|${cz + dz}`);
+                    if (!samples) continue;
+                    for (const s of samples) {
+                        if (s.beltIndex === ownIndex) continue;
+                        const ddx = s.x - pos.x;
+                        const ddy = s.y - pos.y;
+                        const ddz = s.z - pos.z;
+                        if (ddx * ddx + ddy * ddy + ddz * ddz < maxDistSq) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * 按当前纸带数据重建每条链的梳齿表，并重写一次实例矩阵。
      * 相位推进在渲染循环里做（只改矩阵，不重建几何）。
@@ -2137,7 +2177,8 @@ varying float vLocalZ;
                     // 注：只在首次建 tape 时查一次 run；tailKind 由 _cargoTailKinds 每帧提供
                     // 没有分析数据时按「半载计量供料」兜底（与旧默认一致）
                     const head = headRateForRun(run, belt.tier,
-                        singleLayerCapacity(belt.tier) * FALLBACK_UTILIZATION);
+                        singleLayerCapacity(belt.tier) * FALLBACK_UTILIZATION,
+                        this._cargoMode === 'jam' ? 'jam' : 'flow-through');
                     const layerCapacity = singleLayerCapacity(belt.tier);
                     const cells = this._cargoUtil;
                     const devices = devicesForChain(
@@ -2181,6 +2222,11 @@ varying float vLocalZ;
                     tmpPosition.set(sample.pos.x, sample.pos.y, sample.pos.z);
                     // 沿法线抬到板上表面以上：板半高 0.15 + 一点余量防 z-fighting
                     tmpPosition.addScaledVector(zAxis, CARGO_LIFT);
+                    // 板中心压在别条带上时整板沉到那条带面之下：显示层级带高于货（本带除外，
+                    // 本带在货下托着）；多层堆叠的板不沉的话会盖住交叉的别条带
+                    if (this._crossesOtherBelt(tmpPosition, belt.index)) {
+                        tmpPosition.addScaledVector(zAxis, -(CARGO_LIFT + PLATE_HALF_HEIGHT * lane.stackScale + 0.04));
+                    }
                     tmpMatrix.setPosition(tmpPosition);
                     mesh.setMatrixAt(slot, tmpMatrix);
                     rects.setXYZW(slot, lane.uv[0], lane.uv[1], lane.uv[2], lane.uv[3]);
@@ -2522,21 +2568,8 @@ varying float vLocalZ;
     setHighlightFilter(filter) {
         this._highlightFilter = filter || null;
         this._syncHighlight();
+        this._refreshProliferatorEffects();
         this._needsRender = true;
-    }
-
-    /** 选中全部同类建筑（侧栏"选中全部 N 个同类"按钮）：多选描边 + 高亮同类 */
-    selectAllByItem(itemId) {
-        const buildings = this._doc?.buildings || [];
-        const indexes = buildings.filter((b) => b.itemId === itemId).map((b) => b.index);
-        if (!indexes.length) return 0;
-        this._highlightFilter = {itemId};
-        this._selected = new Set(indexes);
-        this._selectionPrimary = null;
-        this._syncHighlight();
-        this._notifySelection();
-        this._needsRender = true;
-        return indexes.length;
     }
 
     /** 注册选中变化回调（外部 UI 用来切侧栏/显示详情） */
@@ -2592,6 +2625,43 @@ varying float vLocalZ;
         this._syncSelectionMarkers();
     }
 
+    /** 单条带的覆盖条几何：沿带宽展开的薄带，抬到带面略上方（高亮与压暗共用） */
+    _beltStripGeometry(node) {
+        const halfW = 0.48;
+        const shape = this._lastNetwork?.shapes?.get(node.index);
+        const pts = shape?.points;
+        if (!pts || pts.length < 2) return null;
+        const positions = [];
+        const indices = [];
+        const up = new THREE.Vector3();
+        const tan = new THREE.Vector3();
+        const side = new THREE.Vector3();
+        for (let i = 0; i < pts.length; i += 1) {
+            const p = pts[i];
+            up.set(p.x, p.y, p.z).normalize();
+            const prevP = pts[Math.max(0, i - 1)];
+            const nextP = pts[Math.min(pts.length - 1, i + 1)];
+            tan.set(nextP.x - prevP.x, nextP.y - prevP.y, nextP.z - prevP.z).normalize();
+            side.crossVectors(tan, up).normalize();
+            const lift = BELT_THICKNESS + 0.03;
+            const cx = p.x + up.x * lift;
+            const cy = p.y + up.y * lift;
+            const cz = p.z + up.z * lift;
+            positions.push(
+                cx - side.x * halfW, cy - side.y * halfW, cz - side.z * halfW,
+                cx + side.x * halfW, cy + side.y * halfW, cz + side.z * halfW,
+            );
+        }
+        for (let i = 0; i < pts.length - 1; i += 1) {
+            const a = i * 2;
+            indices.push(a, a + 1, a + 3, a, a + 3, a + 2);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setIndex(indices);
+        return geo;
+    }
+
     /**
      * 传送带高亮：带体是合并 Mesh，无法逐带改色。
      * 这里给被悬浮/选中的带单独画一条半透明高亮带（几何从 _beltNodes 的位置重建）。
@@ -2610,58 +2680,37 @@ varying float vLocalZ;
         }
         const targets = new Set(this._selected);
         if (this._hovered !== null) targets.add(this._hovered);
-        // 只处理传送带
         const beltTargets = [];
         for (const index of targets) {
             const node = this._beltNodeByIndex.get(index);
             if (node) beltTargets.push(node);
         }
-        if (!beltTargets.length) return;
+        // 高亮过滤命中的传送带（降级设备一键定位）单独成组，覆盖条更亮以便在满屏带中认出具体哪几格
+        const filterMask = highlightMask(this._doc?.buildings || [], this._highlightFilter);
+        const filterBeltTargets = [];
+        if (filterMask) {
+            for (const node of this._beltNodeByIndex.values()) {
+                if (filterMask[node.index] && !targets.has(node.index)) filterBeltTargets.push(node);
+            }
+        }
+        if (!beltTargets.length && !filterBeltTargets.length) return;
         const material = new THREE.MeshBasicMaterial({
             color: HOLO_COLOR, transparent: true, opacity: 0.35,
             depthWrite: false, side: THREE.DoubleSide,
         });
-        const halfW = BELT_WIDTH / 2;
-        for (const node of beltTargets) {
-            // 用该节点那段弧的采样点，沿带宽方向展开成一条薄带
-            const shape = this._lastNetwork?.shapes?.get(node.index);
-            const pts = shape?.points;
-            if (!pts || pts.length < 2) continue;
-            const positions = [];
-            const indices = [];
-            const up = new THREE.Vector3();
-            const tan = new THREE.Vector3();
-            const side = new THREE.Vector3();
-            for (let i = 0; i < pts.length; i += 1) {
-                const p = pts[i];
-                up.set(p.x, p.y, p.z).normalize();
-                // 切线用相邻点差分
-                const prevP = pts[Math.max(0, i - 1)];
-                const nextP = pts[Math.min(pts.length - 1, i + 1)];
-                tan.set(nextP.x - prevP.x, nextP.y - prevP.y, nextP.z - prevP.z).normalize();
-                side.crossVectors(tan, up).normalize();
-                // 抬到带面略上方
-                const lift = BELT_THICKNESS + 0.03;
-                const cx = p.x + up.x * lift;
-                const cy = p.y + up.y * lift;
-                const cz = p.z + up.z * lift;
-                // 左右两列
-                positions.push(
-                    cx - side.x * halfW, cy - side.y * halfW, cz - side.z * halfW,
-                    cx + side.x * halfW, cy + side.y * halfW, cz + side.z * halfW,
-                );
-            }
-            for (let i = 0; i < pts.length - 1; i += 1) {
-                const a = i * 2;
-                indices.push(a, a + 1, a + 3, a, a + 3, a + 2);
-            }
-            const geo = new THREE.BufferGeometry();
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-            geo.setIndex(indices);
-            const mesh = new THREE.Mesh(geo, material);
+        const filterMaterial = new THREE.MeshBasicMaterial({
+            color: HOLO_COLOR, transparent: true, opacity: 0.55,
+            depthWrite: false, side: THREE.DoubleSide,
+        });
+        const buildStrip = (node, mat) => {
+            const geo = this._beltStripGeometry(node);
+            if (!geo) return;
+            const mesh = new THREE.Mesh(geo, mat);
             mesh.frustumCulled = false;
             group.add(mesh);
-        }
+        };
+        for (const node of beltTargets) buildStrip(node, material);
+        for (const node of filterBeltTargets) buildStrip(node, filterMaterial);
         this._needsRender = true;
     }
 
@@ -2679,7 +2728,11 @@ varying float vLocalZ;
             child.geometry?.dispose();
             child.material?.dispose();
         }
-        for (const index of this._selected) {
+        const markerTargets = new Set(this._selected);
+        if (this._highlightFilter?.indexes) {
+            for (const index of this._highlightFilter.indexes) markerTargets.add(index);
+        }
+        for (const index of markerTargets) {
             const entry = this._pickBoxes.get(index);
             if (!entry) continue;
             const geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -2692,6 +2745,36 @@ varying float vLocalZ;
             edges.matrix.copy(entry.matrix);
             edges.matrixWorldNeedsUpdate = false;
             group.add(edges);
+        }
+        // 高亮过滤命中项额外加悬浮菱形 + 竖梁：描边盒太细、满屏压暗里认不出具体哪台，
+        // 浮在设备上方的标记是强提醒（传送带命中项另有覆盖条，这里以建筑/分拣器为主）
+        if (this._highlightFilter?.indexes?.length) {
+            // 菱形/竖梁恒在最顶层：关深度测试 + 高 renderOrder，任何建筑/带体都挡不住
+            const markerMat = new THREE.MeshBasicMaterial({color: HOLO_COLOR, depthTest: false, depthWrite: false});
+            const markerGeo = new THREE.OctahedronGeometry(0.55);
+            const beamMat = new THREE.MeshBasicMaterial({color: HOLO_COLOR, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false});
+            for (const index of this._highlightFilter.indexes) {
+                const entry = this._pickBoxes.get(index);
+                if (!entry) continue;
+                const base = new THREE.Vector3().setFromMatrixPosition(entry.matrix);
+                const up = base.clone().normalize();
+                const isBelt = this._beltNodeByIndex.has(index);
+                const markerPos = base.clone().addScaledVector(up, isBelt ? 1.7 : 3.4);
+                const marker = new THREE.Mesh(markerGeo, markerMat);
+                marker.position.copy(markerPos);
+                marker.renderOrder = 30;
+                group.add(marker);
+                const beamFrom = base.clone().addScaledVector(up, isBelt ? 0.3 : 1.0);
+                const beamTo = markerPos.clone().addScaledVector(up, -0.6);
+                const beamLen = beamFrom.distanceTo(beamTo);
+                if (beamLen > 0.05) {
+                    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, beamLen, 6), beamMat);
+                    beam.renderOrder = 30;
+                    beam.position.copy(beamFrom).lerp(beamTo, 0.5);
+                    beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+                    group.add(beam);
+                }
+            }
         }
         const primaryEntry = this._selectionPrimary === null ? null : this._pickBoxes.get(this._selectionPrimary);
         if (primaryEntry) {
@@ -2806,7 +2889,13 @@ varying float vLocalZ;
 
     /** 单个建筑当前的环色/填充（load 里建图标时用） */
     _effectOf(buildingIndex) {
-        return this._proliferatorEffects.get(buildingIndex) || null;
+        const effect = this._proliferatorEffects.get(buildingIndex) || null;
+        if (!effect) return null;
+        // 高亮过滤时非命中建筑的配方填充变暗（圆环色不变），突出被高亮的设备
+        if (this._highlightFilter?.indexes && !this._highlightFilter.indexes.includes(buildingIndex) && effect.fill) {
+            return {ring: effect.ring, fill: effect.fill.map((c) => c * 0.3)};
+        }
+        return effect;
     }
 
     /**
@@ -2816,9 +2905,9 @@ varying float vLocalZ;
      */
     resetView(opts = {}) {
         if (this.projection === 'flat') return this._resetFlatView();
-        // 朝向用建筑锚点（都在球面上，平均后正好指向蓝图中部）；
-        // 距离用每个建筑真实包围盒的角点，保证大外廓建筑也完整入画
-        const focusPoints = [];
+        // 距离用每个建筑真实包围盒的角点，保证大外廓建筑也完整入画；
+        // 朝向取包围盒中点而非建筑锚点平均：密集分布会把平均值拉向一侧，
+        // 另一侧就会空出一大片（俯视下尤其明显），中点法按外廓居中。
         const points = [];
         for (const entry of this._pickBoxes.values()) {
             const b = entry.worldBox;
@@ -2829,21 +2918,21 @@ varying float vLocalZ;
                     i & 4 ? b.max.z : b.min.z,
                 ));
             }
-            if (entry.matrix) {
-                focusPoints.push(new THREE.Vector3().setFromMatrixPosition(entry.matrix));
-            }
         }
         if (!points.length) {
             this._rig?.flyTo({normal: new THREE.Vector3(0, 0, 1), distance: PLANET_RADIUS * 2.5, tilt: 0}, true);
             return;
         }
+        const boundsBox = new THREE.Box3();
+        for (const p of points) boundsBox.expandByPoint(p);
+        const focusPoints = [boundsBox.getCenter(new THREE.Vector3())];
         const framing = frameBounds(points, {
             R: PLANET_RADIUS,
             fov: this.camera.fov,
             aspect: (this.container.clientWidth || 1) / (this.container.clientHeight || 1),
             tilt: opts.tilt ?? 0,
-            // 0.55：球面投影下边缘会被球曲率压缩，留白过大反而把蓝图挤成一小块
-            margin: 0.55,
+            // 0.98：蓝图尽量按实际大小铺满画面；points 用真实包围盒角点兜底不裁边
+            margin: 0.98,
             focusPoints,
             minDistance: this._rig?.minDistance ?? 0,
             maxDistance: this._rig?.maxDistance ?? Infinity,
@@ -3120,9 +3209,33 @@ varying float vLocalZ;
         this.camera.updateProjectionMatrix();
     }
 
+    /**
+     * 页面是否在前台显示：不可见时停转渲染循环（返回主页面后预览不再空转），
+     * 恢复可见时从当前状态继续；时间戳归零使首帧步长为 0，不因离屏时长跳变。
+     */
+    setRenderActive(active) {
+        const next = Boolean(active);
+        if (this._renderActive === next || this.disposed) return;
+        this._renderActive = next;
+        if (!next) {
+            cancelAnimationFrame(this._frameId);
+            this._loopRunning = false;
+            return;
+        }
+        this._lastFrameAt = 0;
+        this._flowLastAt = 0;
+        this._needsRender = true;
+        if (!this._loopRunning) {
+            this._frameId = requestAnimationFrame(this._renderLoop);
+            this._loopRunning = true;
+        }
+    }
+
     _renderLoop() {
-        if (this.disposed) return;
+        this._loopRunning = false;
+        if (this.disposed || !this._renderActive) return;
         this._frameId = requestAnimationFrame(this._renderLoop);
+        this._loopRunning = true;
         if (this._contextLost) return;
         // 球面相机每帧推进：飞行动画、平滑缩放、按住的方向键、惯性甩动
         if (this._rig) {

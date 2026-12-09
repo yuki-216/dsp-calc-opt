@@ -17,11 +17,12 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, projection = 'sphere', onError, onReady, onSelectionChange, icons, iconsVisible = true, gridVisible = true, beltFlow = true, cargoMode = 'flow-through', beltUtilization = null, beltRuns = null, beltTransfers = null, beltItems = [], machineRates = null, sprayLevel = 0, issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
+    {code, height = 420, fill = false, active = true, projection = 'sphere', onError, onReady, onSelectionChange, icons, iconsVisible = true, gridVisible = true, beltFlow = true, cargoMode = 'flow-through', beltUtilization = null, beltRuns = null, beltTransfers = null, beltItems = [], machineRates = null, sprayLevel = 0, issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
     ref,
 ) {
     const containerRef = useRef(null);
     const previewRef = useRef(null);
+    const activeRef = useRef(active);
     // 回调走 ref，避免父组件传内联函数导致实例反复重建
     const onErrorRef = useRef(onError);
     const onReadyRef = useRef(onReady);
@@ -39,6 +40,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const autoPlayTokenRef = useRef(0);
     const onBuildAnimChangeRef = useRef(onBuildAnimChange);
     useEffect(() => {
+        activeRef.current = active;
         onErrorRef.current = onError;
         onReadyRef.current = onReady;
         onSelectionChangeRef.current = onSelectionChange;
@@ -62,6 +64,11 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     useEffect(() => {
         previewRef.current?.setIconsVisible(iconsVisible);
     }, [iconsVisible, modelProgress]);
+
+    // 页面不在前台显示时停转预览渲染循环（页面常驻挂载、返回主页面后不再空转）
+    useEffect(() => {
+        previewRef.current?.setRenderActive(active);
+    }, [active, modelProgress]);
 
     useEffect(() => {
         previewRef.current?.setGridVisible(gridVisible);
@@ -132,6 +139,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 instance.setBeltUtilization(beltUtilizationRef.current, beltRunsRef.current, beltTransfersRef.current);
                 instance.setProliferatorEffects(machineRatesRef.current, sprayLevelRef.current);
                 instance.setIssueMarkers(issueMarkersRef.current);
+                instance.setRenderActive(activeRef.current);
                 setModelProgress(null);
                 onReadyRef.current?.(result);
                 if (autoPlayTokenRef.current > 0) playSequence(instance);
@@ -184,7 +192,6 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         setIssueMarkers: (markers) => previewRef.current?.setIssueMarkers(markers),
         setHighlightFilter: (filter) => previewRef.current?.setHighlightFilter(filter),
         clearSelection: () => previewRef.current?.clearSelection(),
-        selectAllByItem: (itemId) => previewRef.current?.selectAllByItem(itemId),
         playBuildSequence: () => playSequence(),
         stopBuildSequence: () => previewRef.current?.stopBuildSequence(),
         setBuildAnimSpeed: (v) => previewRef.current?.setBuildAnimSpeed(v),

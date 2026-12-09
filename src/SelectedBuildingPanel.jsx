@@ -5,7 +5,7 @@ import {FaTimes} from 'react-icons/fa';
  * 选中建筑详情侧栏（3D 点击联动）。
  *
  * 只读展示：编号/位置、配方图标、满速产出与消耗（来自分析报告的 machineRates）、
- * 连接数；提供"选中全部同类"与"关闭"。
+ * 连接数；提供"关闭"。
  * 数据缺失（分析失败/无配方）时降级为仅显示基本信息，不阻塞交互。
  */
 
@@ -45,14 +45,16 @@ function describeSpray(rate, sprayLevel) {
 }
 
 export default function SelectedBuildingPanel({
-    selection, doc, machineRates, lookup, recipeRates, sprayLevel = 0, onSelectAll, onClose,
+    selection, machineRates, lookup, recipeRates, sprayLevel = 0, onClose,
 }) {
     const building = selection?.building ?? null;
     const rate = useMemo(() => {
         if (!building) return null;
-        // 优先用分析报告（含增产剂/堆叠修正）；分析失败时退回单机满速纯计算
+        // 优先用分析报告（含增产剂/堆叠修正）；分析失败时退回单机满速纯计算。
+        // 堆叠研究站整栈只在报告里以根层 index 聚合一条，点中间层时按 stackIndexes 反查同一条。
         const fromReport = machineRates?.length
-            ? machineRates.find((entry) => entry.index === building.index)
+            ? machineRates.find((entry) => entry.index === building.index
+                || entry.stackIndexes?.includes(building.index))
             : null;
         if (fromReport) return fromReport;
         if (building.recipeId > 0 && typeof recipeRates === 'function') {
@@ -63,11 +65,6 @@ export default function SelectedBuildingPanel({
 
     // 只在分析成功时才有 productionMode/sprayEffected（recipeRates 兜底数据不含增产信息）
     const spray = useMemo(() => describeSpray(rate, sprayLevel), [rate, sprayLevel]);
-
-    const sameItemCount = useMemo(() => {
-        if (!building || !doc) return 0;
-        return doc.buildings.filter((b) => b.itemId === building.itemId).length;
-    }, [building, doc]);
 
     if (!building) return null;
     const itemName = lookup?.itemName?.(building.itemId) || `#${building.itemId}`;
@@ -97,16 +94,6 @@ export default function SelectedBuildingPanel({
                 <span className="text-muted">#{building.index}</span>
                 {recipeName && <span className="text-muted">· {recipeName}</span>}
                 <span className="ms-auto d-flex align-items-center gap-2">
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-outline-secondary py-0 px-2"
-                        style={{fontSize: 11, lineHeight: '18px'}}
-                        onClick={() => onSelectAll?.(building.itemId)}
-                        disabled={sameItemCount <= 1}
-                        title={`在视图中高亮全部 ${sameItemCount} 个同类建筑`}
-                    >
-                        选中全部 {sameItemCount} 个同类
-                    </button>
                     <button
                         type="button"
                         className="btn btn-sm btn-outline-secondary py-0 px-1"
@@ -158,15 +145,11 @@ export default function SelectedBuildingPanel({
                         </span>
                     )}
                 </div>
-            ) : (
+            ) : !isLogisticsItem(building.itemId) ? (
                 <div className="text-muted mt-1">
-                    {isLogisticsItem(building.itemId)
-                        ? '物流/电力设施（无配方速率）'
-                        : building.recipeId > 0
-                            ? '暂无速率数据（配方数据缺失）'
-                            : '未设置配方'}
+                    {building.recipeId > 0 ? '暂无速率数据（配方数据缺失）' : '未设置配方'}
                 </div>
-            )}
+            ) : null}
         </div>
     );
 }

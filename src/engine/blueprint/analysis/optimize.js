@@ -250,6 +250,7 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
         let feasible = true;
         let hasDowngrade = false;
         const targets = new Map();
+        const levels = [];
         for (const cell of cells) {
             const building = currentDoc.buildings.find((entry) => entry.index === cell.index);
             const level = beltLevelOf(building?.itemId);
@@ -258,6 +259,7 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
                 break;
             }
             currentLevel = Math.max(currentLevel, level);
+            levels.push(level);
             const currentCapacity = beltPhysicalSpeed(level);
             const currentUtilization = cell.flow / currentCapacity;
             if (currentUtilization > options.safety + EPSILON) {
@@ -268,11 +270,44 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
             targets.set(cell.index, target);
             if (target < level) hasDowngrade = true;
         }
+        // 同一分拣器间距段（两次流动变化之间）流量恒定（末格为分拣器格、载荷是取货后值）：
+        // 段内任一格按确定性规则降级后，整段通过能力已被该格等级封顶，其余格同步降级不额外减产。
+        let stretchStart = 0;
+        for (let i = 0; i < cells.length; i += 1) {
+            const cell = cells[i];
+            const isInserterCell = (cell.removed || 0) > 0 || (cell.inserted || 0) > 0;
+            if (!isInserterCell && i !== cells.length - 1) continue;
+            let stretchTarget = Infinity;
+            for (let j = stretchStart; j <= i; j += 1) stretchTarget = Math.min(stretchTarget, targets.get(cells[j].index));
+            if (Number.isFinite(stretchTarget)) {
+                for (let j = stretchStart; j <= i; j += 1) {
+                    const idx = cells[j].index;
+                    if (targets.get(idx) > stretchTarget) targets.set(idx, stretchTarget);
+                }
+            }
+            stretchStart = i + 1;
+        }
+        hasDowngrade = cells.some((cell, i) => targets.get(cell.index) < levels[i]);
         if (!feasible || !hasDowngrade) continue;
         candidates.push({runId, cells, targets, currentLevel});
     }
 
     candidates.sort((a, b) => savingsOfRun(b) - savingsOfRun(a));
+
+    // 确定性批量降级：逐格目标由 flow/安全线直接算出（降级后利用率 ≤ 安全线，带级不再是
+    // 瓶颈、流量分配不变），故整批直接应用，不逐 run 试改；这次分析既出报告供下游用，
+    // 也做保产终检，不过才落回下面逐 run 试改的保守路径。
+    if (candidates.length > 0) {
+        const batchTrial = cloneDoc(currentDoc);
+        for (const candidate of candidates) {
+            applyBeltSegments(batchTrial, buildBeltSegments(candidate, options.fineGrained));
+        }
+        const batchReport = analyzeBlueprint(batchTrial, ctx);
+        if (productionPreserved(baselineFinals, batchReport)) {
+            return {doc: batchTrial, report: batchReport, iterations, warnings};
+        }
+    }
+
     for (const candidate of candidates) {
         const trial = cloneDoc(currentDoc);
         const segments = buildBeltSegments(candidate, options.fineGrained);
@@ -364,6 +399,57 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         .map((entry) => [entry.index, entry]));
     const buildingById = new Map(doc.buildings.map((building) => [building.index, building]));
 
+    // 确定性批量降级：入选组已要求组内利用率全 ≤ 安全线且目标等级可行，降级不改变流量分配，
+    // 故整批直接应用 + 一次终检；失败才落回下面逐组试改。
+    let batchAccepted = false;
+    {
+        const plans = [];
+        for (const group of groups) {
+            const members = group.indexes
+                .map((index) => buildingById.get(index))
+                .filter(Boolean);
+            if (members.length === 0) continue;
+            const servesPartial = members.some((building) => {
+                const from = buildingById.get(building.inputObjIdx);
+                const to = buildingById.get(building.outputObjIdx);
+                const machine = kindOf(from?.itemId) === 'machine' ? from
+                    : kindOf(to?.itemId) === 'machine' ? to : null;
+                const rate = machine ? machineRateById.get(machine.index)?.rate : null;
+                return Number.isFinite(rate) && rate < 1 - EPSILON;
+            });
+            if (servesPartial) continue;
+            const currentLevels = new Set(members.map((building) => building.itemId - INSERTER_ITEM_BASE));
+            if (currentLevels.size !== 1) continue;
+            const currentLevel = [...currentLevels][0];
+            if (!options.inserterLevels.includes(currentLevel)) continue;
+            const flows = group.indexes.map((index) => usageById.get(index));
+            if (flows.some((entry) => !entry)) continue;
+            if (flows.some((entry) => entry.utilization > options.safety + EPSILON)) continue;
+            const target = lowestFeasibleInserterLevel(
+                options.inserterLevels, currentLevel, flows, members, doc, options.safety, options.sizingCache,
+            );
+            if (!target || target >= currentLevel) continue;
+            plans.push({indexes: group.indexes, target});
+        }
+        if (plans.length > 1) {
+            const batchTrial = cloneDoc(currentDoc);
+            for (const plan of plans) {
+                for (const index of plan.indexes) {
+                    const building = batchTrial.buildings.find((entry) => entry.index === index);
+                    if (!building) continue;
+                    building.itemId = INSERTER_ITEM_BASE + plan.target;
+                    building.modelIndex = ITEM_MODEL_INDEX[building.itemId] ?? building.modelIndex;
+                }
+            }
+            const batchReport = analyzeBlueprint(batchTrial, ctx);
+            if (productionPreserved(baselineFinals, batchReport)) {
+                currentDoc = batchTrial;
+                currentReport = batchReport;
+                batchAccepted = true;
+            }
+        }
+    }
+    if (!batchAccepted) {
     for (const group of groups) {
         const members = group.indexes
             .map((index) => currentDoc.buildings.find((entry) => entry.index === index))
@@ -407,6 +493,8 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         } else {
             warnings.push(`分拣器组 ${group.key} 降级后最终产物下降，已跳过`);
         }
+    }
+
     }
 
     // 末台/两端定向降级：整排降级要求同组等级一致，末台无法单独降；

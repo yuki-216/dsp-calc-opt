@@ -82,10 +82,23 @@ export function analyzeCollision(graph, options = {}) {
             message: `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
         });
     }
-    if (unverified.length > 0) {
+    // 只有真正缺碰撞盒数据的条目才计入本警告；陡坡（belt-too-steep）与
+    // 分拣器共享带格（inserter-shared-belt-output）同在 unverified 数组里，
+    // 此前被一并计入，表现为「陡坡几条就报几条缺碰撞数据」的假缺失。
+    const missingColliders = unverified.filter((entry) =>
+        entry.reason === 'missing-collider-model' ||
+        entry.reason === 'invalid-collider-box' ||
+        entry.reason === 'no-usable-box');
+    if (missingColliders.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_UNVERIFIED,
-            message: `${unverified.length} 个建筑/模型缺少已核对碰撞数据，碰撞检查未覆盖`,
+            message: `${missingColliders.length} 个建筑/模型缺少已核对碰撞数据，碰撞检查未覆盖`,
+            missing: missingColliders.map((entry) => ({
+                index: entry.index,
+                itemId: entry.itemId,
+                modelIndex: entry.modelIndex,
+                reason: entry.reason,
+            })),
         });
     }
 
@@ -405,16 +418,18 @@ function checkBeltCrossings(graph, conservative, mode, ew = {}, unverified) {
                 nextPoint[2] + up[2] * 0.2,
             ]
             : first;
-        // 原生 CheckBuildConditions TooSteep（:2092）：未解锁垂直建造科技时，
-        // 带段方向与径向（lpos 归一化）夹角点积 >0.6 拒绝。蓝图不含科技信息，
-        // 只输出未验证提示，不作为硬冲突。
-        const radialLength = Math.hypot(point[0], point[1], point[2]);
-        if (radialLength > 1e-9 && nextPoint) {
+        // 原生 CheckBuildConditions TooSteep：未解锁垂直建造科技时，
+        // |dot(up, dir)| > 0.6 拒绝（up 为该带格径向 = lpos 归一化）。
+        // 蓝图不保存绝对粘贴位置、也不把蓝图点当 lpos（点只是相对锚点的
+        // 切平面偏移）；与本模块其它检查一致按切平面近似取 up = LOCAL_UP，
+        // 即径向分量 |Δz|/|seg|。此前把点向量本身当径向，水平带只要朝远离
+        // 锚点方向走就会 dot≈1 被误报陡坡（生成器坡度 0.5 格/层对应 0.469）。
+        // 蓝图不含科技信息，只输出未验证提示，不作为硬冲突。
+        if (nextPoint) {
             const seg = [nextPoint[0] - point[0], nextPoint[1] - point[1], nextPoint[2] - point[2]];
             const segLength = Math.hypot(seg[0], seg[1], seg[2]);
             if (segLength > 1e-9) {
-                const radialDot = Math.abs((point[0] * seg[0] + point[1] * seg[1] + point[2] * seg[2])
-                    / (radialLength * segLength));
+                const radialDot = Math.abs(seg[2]) / segLength;
                 if (radialDot > 0.6) {
                     unverified.push({
                         index: belt.index,

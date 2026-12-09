@@ -1,14 +1,16 @@
 import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {FaArrowLeft, FaCubes} from 'react-icons/fa';
 import BlueprintPreviewPanel from './BlueprintPreviewPanel';
+import BlueprintRunGraph from './BlueprintRunGraph';
+import {ItemIcon} from './ui_components.jsx';
 import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
 import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
 import SelectedBuildingPanel from './SelectedBuildingPanel';
 import {decodeBlueprint} from './engine/blueprint/codec/index.js';
 import {describeSoftwareRendering, detectWebglBackend, isMobileBrowser} from './engine/blueprint/preview/webgl-backend.js';
-import {persistGet, persistRemove, persistSet} from './sandbox.js';
 import {GameInfoContext} from './contexts.jsx';
+import {persistGet, persistSet} from './sandbox.js';
 import atlasVanilla from '../icon/Vanilla.json';
 import atlasGenesisBook from '../icon/GenesisBook.json';
 import atlasOrbitalRing from '../icon/OrbitalRing.json';
@@ -41,19 +43,24 @@ const rawDataBySource = Object.fromEntries(
         .map(([p, v]) => [p.replace(/^.*\/data\//, '').replace(/\.json$/, ''), v]),
 );
 
-/**
- * 预览区高度（px）。预览在页面最上方、高度不随下方面板展开变化，
- * 这样展开/收起分析、优化面板时 3D 画面完全不动。
- * 底部手柄可上下拖动改高度（双击复位），拖后的值持久化到 localStorage。
- */
-const PREVIEW_HEIGHT = 480;
-const PREVIEW_MIN_HEIGHT = 240;
-const PREVIEW_HEIGHT_KEY = 'bp-preview-height';
 
 /** 大蓝图提示阈值：纯展示策略，不限制预览打开（docs/蓝图生成与布局.md §8） */
 const SLOW_PREVIEW_THRESHOLD = 10000;
 
-export default function BlueprintViewerPage({onBack}) {
+/** 最近成功载入的蓝图历史（仅本机浏览器，换蓝图入口用） */
+const HISTORY_KEY = 'bp-history';
+
+function format_history_time(ts) {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return d.toDateString() === new Date().toDateString()
+        ? `${hh}:${mm}`
+        : `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+}
+
+export default function BlueprintViewerPage({onBack, isActive = true}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
     // 格点常开（不再提供开关）：球面经纬网/平面网格是判断落位与对齐的基准
@@ -87,16 +94,11 @@ export default function BlueprintViewerPage({onBack}) {
         return () => mq.removeEventListener('change', apply);
     }, []);
     const [projection, set_projection] = useState('sphere');    // 'sphere' 球面 | 'flat' 平面（等距 2.5D）
-    const [input, set_input] = useState('');
-    const [editing_input, set_editing_input] = useState(false);
 
     const [doc, set_doc] = useState(null);
     const [renderStats, set_renderStats] = useState(null);
     const [analysisReport, set_analysis_report] = useState(null);
     const [error, set_error] = useState(null);
-    const [buildAnim, set_build_anim] = useState({playing: false});
-    const [buildAnimSpeed, set_build_anim_speed] = useState(1);
-    const [autoPlayToken, set_auto_play_token] = useState(0);
     const [blueprintSettings, set_blueprint_settings] = useState(DEFAULT_BLUEPRINT_SETTINGS);
     // 软件渲染告警：浏览器没有可用 GPU 时（WARP/SwiftShader/llvmpipe）预览会非常吃 CPU，
     // 网页无法替用户开启硬件加速，只能提示。文案区分桌面端与移动端。
@@ -112,69 +114,49 @@ export default function BlueprintViewerPage({onBack}) {
     // 3D 里点击选中建筑 → 侧栏详情（{indexes, primary, building} | null）
     const [selection, set_selection] = useState(null);
     const panelRef = useRef(null);
-    const fileInputRef = useRef(null);
-
-    // 预览高度可拖：初值取上次拖动结果（沙盒窗口走 sessionStorage，见 sandbox.js）
-    const [previewHeight, set_preview_height] = useState(() => {
-        const saved = Number(persistGet(PREVIEW_HEIGHT_KEY));
-        return Number.isFinite(saved) && saved >= PREVIEW_MIN_HEIGHT ? saved : PREVIEW_HEIGHT;
-    });
-    const previewDragRef = useRef(null);
-    // 双击判定基准时间戳：pointerdown 常被 preventDefault，个别内核因此不再派发 dblclick
-    const lastResizeDownRef = useRef(0);
-
-    // 双击复位：时间戳判定与 onDoubleClick 两条路都保留，谁先到谁生效（复位是幂等的）。
-    const reset_preview_height = () => {
-        previewDragRef.current = null;
-        set_preview_height(PREVIEW_HEIGHT);
-        persistRemove(PREVIEW_HEIGHT_KEY);
-    };
-
-    // 拖动期间在 window 上监听：蓝图分析是同步重活，元素级 pointermove 会被卡掉/丢帧，
-    // 窗口级监听能补齐拖动中断后的事件，指针离开手柄也不断线。
-    const handle_resize_start = (event) => {
-        if (event.button !== 0) return;
-        const now = event.timeStamp || performance.now();
-        const isDoubleClick = now - lastResizeDownRef.current < 350;
-        lastResizeDownRef.current = now;
-        if (isDoubleClick) {
-            reset_preview_height();
-            return;
+    // 主窗口内容：三维预览 / 完整分析图（页签切换；两者常驻挂载只切显隐，预览实例不重建）
+    const [mainView, set_main_view] = useState('preview');
+    // 右侧停靠栏：页签 + 收起窄轨 + 悬浮展开
+    const [dockTab, set_dock_tab] = useState('info');
+    const [dockCollapsed, set_dock_collapsed] = useState(false);
+    const [dockHoverOpen, set_dock_hover_open] = useState(false);
+    const [highlightedIndexes, set_highlighted_indexes] = useState(null);
+    const handle_toggle_diff_highlight = useCallback((indexes) => {
+        const active = highlightedIndexes && highlightedIndexes.length === indexes.length
+            && highlightedIndexes.every((v, i) => v === indexes[i]) ? null : indexes;
+        set_highlighted_indexes(active);
+        panelRef.current?.setHighlightFilter(active ? {indexes: active} : null);
+        if (active) set_main_view('preview');
+    }, [highlightedIndexes]);
+    const handle_selection = useCallback((payload) => {
+        set_selection(payload);
+        if (payload?.building) {
+            set_dock_tab('info');
+            set_dock_collapsed(false);
+            set_dock_hover_open(false);
         }
-        event.preventDefault();
-        const drag = {
-            pointerId: event.pointerId,
-            startY: event.clientY,
-            startHeight: previewHeight,
-            currentHeight: previewHeight,
-        };
-        previewDragRef.current = drag;
+    }, []);
 
-        const onMove = (moveEvent) => {
-            if (moveEvent.pointerId !== drag.pointerId) return;
-            const dragState = previewDragRef.current;
-            if (!dragState) return;
-            // 上限给到 1.5 倍视口高：再大就只能靠页面滚动看完整，拖拽已失去意义
-            const maxHeight = Math.max(PREVIEW_MIN_HEIGHT + 100, Math.round(window.innerHeight * 1.5));
-            const next = Math.round(
-                Math.min(maxHeight, Math.max(PREVIEW_MIN_HEIGHT, dragState.startHeight + moveEvent.clientY - dragState.startY)),
-            );
-            dragState.currentHeight = next;
-            set_preview_height(next);
-        };
-        const onUp = (upEvent) => {
-            if (upEvent.pointerId !== drag.pointerId) return;
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            window.removeEventListener('pointercancel', onUp);
-            const dragState = previewDragRef.current;
-            previewDragRef.current = null;
-            if (dragState) persistSet(PREVIEW_HEIGHT_KEY, String(dragState.currentHeight));
-        };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onUp);
-    };
+    const handle_copy_code = useCallback(async () => {
+        if (!doc) return;
+        try {
+            await navigator.clipboard.writeText(doc.rawText);
+            set_code_copied(true);
+            setTimeout(() => set_code_copied(false), 1800);
+        } catch { set_error('复制失败：浏览器未授予剪贴板权限'); }
+    }, [doc]);
+    const handle_save_file = useCallback(() => {
+        if (!doc) return;
+        const name = (doc.name || 'blueprint').replace(/[\\/:*?"<>|]/g, '_');
+        const blob = new Blob([doc.rawText], {type: 'text/plain'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${name}.txt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, [doc]);
+    const fileInputRef = useRef(null);
 
     // 游戏数据查询：名称映射 + 配方图标解析（recipeId → 主产物 → IconName → 图集坐标，回退链同 UI）
     const gameDataLookup = useMemo(() => {
@@ -251,6 +233,30 @@ export default function BlueprintViewerPage({onBack}) {
         };
     }, [game_info?.game_name]);
 
+    // 独立载入页状态 + 最近打开历史（只存校验通过的蓝图，条数与总体积双护栏）
+    const [landingInput, set_landing_input] = useState('');
+    const [landingOpen, set_landing_open] = useState(true);
+    const [codeCopied, set_code_copied] = useState(false);
+    const [history, set_history] = useState(() => {
+        try {
+            const parsed = JSON.parse(persistGet(HISTORY_KEY) || '[]');
+            return Array.isArray(parsed) ? parsed.filter((e) => e && typeof e.rawText === 'string') : [];
+        } catch { return []; }
+    });
+    const record_history = useCallback((rawText, name) => {
+        set_history((prev) => {
+            const entry = {name: name || '未命名蓝图', rawText, openedAt: Date.now()};
+            let next = [entry, ...prev.filter((e) => e.rawText !== rawText)].slice(0, 8);
+            while (next.length > 1 && next.reduce((sum, e) => sum + e.rawText.length, 0) > 4000000) next = next.slice(0, -1);
+            try { persistSet(HISTORY_KEY, JSON.stringify(next)); } catch { /* 配额超限则本次不落盘 */ }
+            return next;
+        });
+    }, []);
+    const clear_history = useCallback(() => {
+        set_history([]);
+        try { persistSet(HISTORY_KEY, '[]'); } catch { /* 忽略 */ }
+    }, []);
+
     const load_text = useCallback((text, sourceLabel) => {
         set_renderStats(null);
         set_selection(null);
@@ -262,15 +268,35 @@ export default function BlueprintViewerPage({onBack}) {
         }
         try {
             const decoded = decodeBlueprint(trimmed, true);
-            set_input(trimmed);
-            set_editing_input(false);
             set_doc({...decoded, rawText: trimmed});
             set_error(null);
+            set_highlighted_indexes(null);
+            record_history(trimmed, decoded.name);
+            set_landing_open(false);
         } catch (err) {
             set_doc(null);
             set_error(err?.message ? `${err.code || ''}: ${err.message}` : String(err));
         }
-    }, []);
+    }, [record_history]);
+
+    // 剪贴板/拖拽载入必须在 load_text 之后定义：依赖数组在渲染期求值，提前引用会触发 TDZ 崩溃
+    const handle_paste_clipboard = useCallback(async () => {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (!text?.trim()) { set_error('剪贴板为空'); return; }
+            load_text(text, '剪贴板');
+        } catch { set_error('无法读取剪贴板：请先允许访问剪贴板，或直接粘贴到文本框'); }
+    }, [load_text]);
+    const handle_drop = useCallback((e) => {
+        e.preventDefault();
+        const file = e.dataTransfer?.files?.[0];
+        if (!file) return;
+        if (file.size > MAX_INPUT_BYTES) { set_error('蓝图文件超过 8 MiB'); return; }
+        const reader = new FileReader();
+        reader.onload = () => load_text(String(reader.result || ''), `文件「${file.name}」`);
+        reader.onerror = () => set_error(`读取文件「${file.name}」失败`);
+        reader.readAsText(file);
+    }, [load_text]);
 
     const handle_file = useCallback((event) => {
         const file = event.target.files?.[0];
@@ -296,10 +322,9 @@ export default function BlueprintViewerPage({onBack}) {
     }, []);
 
     // 优化结果应用到预览：只重新载入，不触发自动优化（避免循环）。
-    // 回放动画原本只由生成流程自动触发；生成器屏蔽后仍保留"应用优化结果后回放一次"的观感。
+    // 生成回放控件已屏蔽（未来生成页面实现），此处不再自动播放。
     const handle_applied = useCallback((blueprint) => {
         load_text(blueprint, '优化蓝图');
-        set_auto_play_token((token) => token + 1);
     }, [load_text]);
 
     // dev 专用测试钩子（生产构建剔除）：自动化验证用
@@ -324,6 +349,9 @@ export default function BlueprintViewerPage({onBack}) {
     }, []);
 
     // 建筑类型统计（按数量降序取前 8，配合 id 便于核对蓝图构成）
+    const blueprintIconIds = doc
+        ? (doc.envelopeFields || []).slice(2, 7).map((v) => parseInt(v, 10)).filter((id) => Number.isFinite(id) && id > 0)
+        : [];
     const itemCounts = doc
         ? Object.entries(doc.summary.itemCounts)
             .map(([id, count]) => ({id: Number(id), count}))
@@ -339,14 +367,13 @@ export default function BlueprintViewerPage({onBack}) {
         [analysisReport],
     );
 
+    const sprayLevel = analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0;
+
     return (
-        // flex:1 填满 #root 剩余视口；overflowY 让面板展开后整页可滚动，
-        // 预览器保留最小高度（flex-basis），避免被上方内容挤没。
-        <div
-            className="container-fluid px-4 py-3"
-            style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto', overflowX: 'hidden'}}
-        >
-            <div className="d-flex align-items-center gap-2 mb-2">
+        // 工作台布局：主窗口（预览/分析图页签切换）+ 右侧停靠栏（信息/操作/分析/优化），
+        // 画布占满剩余高度、不再整页滚动；其他页面（计算器主页等）保持原布局不动。
+        <div className="bp-viewer-root">
+            <div className="bp-viewer-head">
                 {onBack && (
                     <button
                         type="button"
@@ -357,80 +384,87 @@ export default function BlueprintViewerPage({onBack}) {
                         <span>返回计算器</span>
                     </button>
                 )}
-                <FaCubes className="text-secondary"/>
-                <h5 className="mb-0">蓝图查看器</h5>
-                <span
-                    className="text-muted ssmall"
-                    title="预览落位为建议纬带，仅原版 200 分段行星"
-                >
-                    粘贴或导入蓝图串，预览行星布局
-                </span>
+                <div className="bp-viewtabs" role="tablist" aria-label="主窗口内容">
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={mainView === 'preview'}
+                                className={mainView === 'preview' ? 'active' : ''}
+                                onClick={() => set_main_view('preview')}
+                            >
+                                蓝图预览
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={mainView === 'graph'}
+                                className={mainView === 'graph' ? 'active' : ''}
+                                onClick={() => set_main_view('graph')}
+                            >
+                                分析图
+                            </button>
+                        </div>
+                        {landingOpen && (
+                            <div className="bp-landing" onDragOver={(e) => e.preventDefault()} onDrop={handle_drop}>
+                                <div className="bp-landing-card">
+                                    <h2>预览戴森球计划蓝图</h2>
+                                    <p className="bp-landing-sub">粘贴从游戏复制的蓝图代码，或者把蓝图 .txt 文件拖到这里。</p>
+                                    <textarea
+                                        className="bp-landing-code"
+                                        placeholder="BLUEPRINT:…"
+                                        value={landingInput}
+                                        onChange={(e) => set_landing_input(e.target.value)}
+                                        spellCheck={false}
+                                    />
+                                    <div className="bp-landing-row">
+                                        <button type="button" className="btn btn-info btn-sm" onClick={handle_paste_clipboard}>从剪贴板粘贴</button>
+                                        <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => fileInputRef.current?.click()}>选择文件</button>
+                                        {landingInput.trim() && (
+                                            <button type="button" className="btn btn-primary btn-sm" onClick={() => load_text(landingInput, '粘贴蓝图')}>载入</button>
+                                        )}
+                                        <span className="text-muted ssmall" style={{marginLeft: 'auto'}}>支持到游戏 {game_info?.game_data?.game_version || ''}</span>
+                                    </div>
+                                    {history.length > 0 && (
+                                        <>
+                                            <div className="bp-landing-history-head">
+                                                <span className="text-muted ssmall">最近打开</span>
+                                                <button type="button" className="bp-history-clear" onClick={clear_history}>清空记录</button>
+                                            </div>
+                                            <div className="bp-landing-history">
+                                                {history.map((entry, i) => (
+                                                    <button key={i} type="button" className="bp-history-item" onClick={() => load_text(entry.rawText, '最近打开')}>
+                                                        <FaCubes className="text-secondary"/>
+                                                        <span className="bp-history-name">{entry.name || '未命名蓝图'}</span>
+                                                        <span className="bp-history-time">{format_history_time(entry.openedAt)}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </>
+                                    )}
+                                    <div className="d-flex align-items-center gap-2 mt-2">
+                                        <span className="text-muted ssmall flex-grow-1">只保存在这台设备的浏览器里。</span>
+                                        {doc && (
+                                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(false)}>返回预览</button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                {doc && (
+                    <>
+                        <span className="fw-bold" title={`游戏版本 ${doc.gameVersion || '未知'}`}>
+                            {doc.name || '(未命名)' }
+                        </span>
+                        <span className="text-muted ssmall">{doc.summary.buildingCount} 建筑</span>
+                        {doc.summary.buildingCount > SLOW_PREVIEW_THRESHOLD && (
+                            <span className="text-warning ssmall">建筑较多，渲染可能较慢</span>
+                        )}
+                    </>
+                )}
             </div>
-            <div className="d-flex gap-2 mb-2 align-items-stretch" style={{position: 'relative'}}>
-                <div style={{position: 'relative', flex: 1, minWidth: 0, height: 44}}>
-                    <textarea
-                        className="form-control form-control-sm font-monospace"
-                        style={{
-                            width: '100%',
-                            height: editing_input ? 220 : 44,
-                            minHeight: editing_input ? 220 : 44,
-                            resize: editing_input ? 'vertical' : 'none',
-                            overflow: editing_input ? 'auto' : 'hidden',
-                            whiteSpace: editing_input ? 'pre-wrap' : 'nowrap',
-                            fontSize: 11,
-                            position: editing_input ? 'absolute' : 'relative',
-                            top: 0,
-                            left: 0,
-                            zIndex: editing_input ? 20 : 'auto',
-                            boxShadow: editing_input ? '0 8px 24px rgba(0,0,0,0.35)' : 'none',
-                        }}
-                        placeholder="粘贴蓝图串…"
-                        wrap={editing_input ? 'soft' : 'off'}
-                        title={editing_input ? '失焦收起' : '点击展开完整蓝图串'}
-                        value={editing_input ? input : (input.length > 400 ? `${input.slice(0, 400)}…` : input)}
-                        onFocus={() => set_editing_input(true)}
-                        onBlur={() => set_editing_input(false)}
-                        onChange={(e) => {
-                            set_input(e.target.value);
-                            set_editing_input(true);
-                        }}
-                    />
-                </div>
-                <div className="d-flex gap-1" style={{flex: '0 0 auto'}}>
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-primary text-nowrap"
-                        onClick={() => load_text(input, '粘贴蓝图')}
-                    >
-                        载入预览
-                    </button>
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-outline-secondary text-nowrap"
-                        onClick={() => fileInputRef.current?.click()}
-                    >
-                        导入文件
-                    </button>
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-outline-secondary text-nowrap"
-                        onClick={() => panelRef.current?.resetView()}
-                        disabled={!doc}
-                    >
-                        复位视角
-                    </button>
-                </div>
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".txt,.dspbp"
-                    style={{display: 'none'}}
-                    onChange={handle_file}
-                />
-            </div>
-            {error && <div className="alert alert-danger py-1 px-2 ssmall mb-2">{error}</div>}
+            {error && <div className="alert alert-danger py-1 px-2 ssmall" style={{marginBottom: 0}}>{error}</div>}
             {softwareRendering && (
-                <div className="alert alert-warning py-1 px-2 ssmall mb-2 d-flex gap-2 align-items-start">
+                <div className="alert alert-warning py-1 px-2 ssmall d-flex gap-2 align-items-start" style={{marginBottom: 0}}>
                     <div className="flex-grow-1">
                         <div className="fw-bold">
                             {softwareRendering.title}
@@ -463,238 +497,291 @@ export default function BlueprintViewerPage({onBack}) {
                     )}
                 </div>
             )}
-            {doc && (
-                <div
-                    className="border rounded p-2 mb-2 ssmall d-flex flex-wrap gap-2 align-items-center"
-                    style={{background: 'var(--bs-tertiary-bg)'}}
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.dspbp"
+                style={{display: 'none'}}
+                onChange={handle_file}
+            />
+            <div className={`bp-workbench${dockCollapsed ? ' is-collapsed' : ''}${dockHoverOpen ? ' is-hover-open' : ''}`}>
+                <div className="bp-canvascol">
+                    <div className="bp-canvas-wrap">
+                        <div style={{display: mainView === 'preview' ? 'flex' : 'none', flex: 1, minHeight: 0, position: 'relative'}}>
+                            {doc ? (
+                                <>
+                                <BlueprintPreviewPanel
+                                    ref={panelRef}
+                                    code={doc.rawText}
+                                    fill
+                                    active={isActive && mainView === 'preview'}
+                                    projection={projection}
+                                    icons={iconsOption}
+                                    iconsVisible={showIcons}
+                                    gridVisible={showGrid}
+                                    beltFlow={beltFlow && !reducedMotion}
+                                    cargoMode={cargoMode}
+                                    beltUtilization={analysisReport?.ok ? analysisReport.diagnostics?.beltUtilization : null}
+                                    beltRuns={analysisReport?.ok ? analysisReport.diagnostics?.runs : null}
+                                    beltTransfers={analysisReport?.ok ? analysisReport.diagnostics?.beltTransfers : null}
+                                    beltItems={analysisReport?.diagnostics?.beltItems || []}
+                                    machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
+                                    sprayLevel={sprayLevel}
+                                    issueMarkers={issueMarkers}
+                                    onError={handle_render_error}
+                                    onReady={set_renderStats}
+                                    onSelectionChange={handle_selection}
+                                />
+                                {/* 视图控制全部收进画布浮层（参考编辑器）：图标/流向/货物/回放/视角 */}
+                                <div className="bp-canvas-tools ssmall">
+                                    <label className="d-inline-flex align-items-center gap-1 mb-0" style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}>
+                                        <input
+                                            type="checkbox"
+                                            className="form-check-input"
+                                            id="toggle-recipe-icons"
+                                            checked={showIcons}
+                                            onChange={(e) => set_showIcons(e.target.checked)}
+                                            style={{margin: 0, width: 14, height: 14}}
+                                        />
+                                        <span>配方图标</span>
+                                    </label>
+                                    <label
+                                        className="d-inline-flex align-items-center gap-1 mb-0"
+                                        style={{color: reducedMotion ? '#6f7f93' : '#cfd8e3', cursor: reducedMotion ? 'default' : 'pointer', height: 24, lineHeight: 1}}
+                                        title={
+                                            reducedMotion
+                                                ? '系统设置了减少动态效果，流向动画已停止'
+                                                : (softwareBackend
+                                                    ? '检测到浏览器正在用 CPU 软件渲染，已自动关闭流向动画；手动开启会明显变卡'
+                                                    : '传送带箭头流动')
+                                        }
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            className="form-check-input"
+                                            id="toggle-belt-flow"
+                                            checked={beltFlow && !reducedMotion}
+                                            disabled={reducedMotion}
+                                            onChange={(e) => {
+                                                set_belt_flow(e.target.checked);
+                                                if (softwareBackend) set_flow_manually_restored(e.target.checked);
+                                            }}
+                                            style={{margin: 0, width: 14, height: 14}}
+                                        />
+                                        <span>流向</span>
+                                    </label>
+                                    <span className="d-inline-flex align-items-center gap-1" style={{height: 24, lineHeight: 1}}>
+                                        <span style={{color: '#8fa3bf'}}>货物</span>
+                                        <span className="btn-group" role="group" aria-label="货物出带方式" style={{height: 24}}>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${cargoMode === 'flow-through' ? 'btn-info' : 'btn-outline-secondary'}`}
+                                                style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
+                                                title="默认：货物走到链尾即离开（带子匀速，密度反映实际流量）"
+                                                onClick={() => set_cargo_mode('flow-through')}
+                                            >
+                                                湮灭
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm ${cargoMode === 'jam' ? 'btn-info' : 'btn-outline-secondary'}`}
+                                                style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
+                                                title="堵塞：链尾是硬墙，货物在带上压实堆积、上游被顶停（游戏真实边界）"
+                                                onClick={() => set_cargo_mode('jam')}
+                                            >
+                                                堵塞
+                                            </button>
+                                        </span>
+                                    </span>
+                                    <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
+                                        <span style={{color: '#8fa3bf'}}>视角</span>
+                                        <span className="btn-group" role="group" aria-label="预览视角" style={{height: 24}}>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'sphere' ? 'active' : ''}`}
+                                                style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
+                                                onClick={() => set_projection('sphere')}
+                                            >
+                                                球面
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'flat' ? 'active' : ''}`}
+                                                style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
+                                                onClick={() => set_projection('flat')}
+                                            >
+                                                平面
+                                            </button>
+                                        </span>
+                                    </span>
+                                </div>
+                                {sprayLevel > 0 && (
+                                    <div className="bp-legend-chip">
+                                        <span className="d-inline-flex align-items-center gap-1">
+                                            <span>圆环</span>
+                                            <span className="bp-legend-ring" style={{borderColor: '#fab833'}}/>增产
+                                            <span className="bp-legend-ring" style={{borderColor: '#33d1f2'}}/>加速
+                                        </span>
+                                        <span className="d-inline-flex align-items-center gap-1">
+                                            <span>填充</span>
+                                            <span className="bp-legend-fill" style={{background: '#c17b15'}}/>Mk.I
+                                            <span className="bp-legend-fill" style={{background: '#06c28a'}}/>Mk.II
+                                            <span className="bp-legend-fill" style={{background: '#037bbf'}}/>Mk.III
+                                        </span>
+                                    </div>
+                                )}
+                                </>
+                            ) : (
+                                <div className="bp-canvas-empty">
+                                    <div>粘贴或导入蓝图串后开始预览</div>
+                                </div>
+                            )}
+                        </div>
+                        <div style={{display: mainView === 'graph' ? 'flex' : 'none', flex: 1, minHeight: 0, position: 'relative', flexDirection: 'column'}}>
+                            {analysisReport?.ok ? (
+                                <BlueprintRunGraph runGraph={analysisReport.diagnostics?.runGraph} height="100%"/>
+                            ) : (
+                                <div className="bp-canvas-empty">
+                                    <div>{doc ? '分析完成后可在这里查看完整产量图' : '先载入蓝图并完成分析'}</div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+                <aside
+                    className="bp-dock"
+                    onMouseEnter={() => { if (dockCollapsed) set_dock_hover_open(true); }}
+                    onMouseLeave={() => set_dock_hover_open(false)}
                 >
-                    <span className="fw-bold" title={`游戏版本 ${doc.gameVersion || '未知'}`}>
-                        {doc.name || '(未命名)'}
-                    </span>
-                    <span>{doc.summary.buildingCount} 建筑</span>
-                    {doc.summary.buildingCount > SLOW_PREVIEW_THRESHOLD && (
-                        <span className="text-warning">建筑较多，渲染可能较慢</span>
-                    )}
-                    {itemCounts.length > 0 && (
-                        <span
-                            className="text-muted text-truncate"
-                            style={{maxWidth: '56%'}}
-                            title={itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}
+                    <div className="bp-dock-head">
+                        <div className="bp-dock-tabs">
+                            {[['info', '信息'], ['analysis', '分析'], ['optimize', '优化']].map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    className={`bp-dock-tab${dockTab === key ? ' active' : ''}`}
+                                    onClick={() => set_dock_tab(key)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            className="bp-dock-toggle"
+                            title={dockCollapsed ? '展开面板（悬浮窄轨也可展开）' : '收起面板'}
+                            onClick={() => { set_dock_collapsed((v) => !v); set_dock_hover_open(false); }}
                         >
-                            构成：{itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}
-                        </span>
-                    )}
-                    {renderStats?.warnings?.length > 0 && (
-                        <span className="text-warning">{renderStats.warnings.join('；')}</span>
-                    )}
-                    {issueMarkers.length > 0 && (
-                        <span className="text-muted" title="红=确定未覆盖 / 黄=宽格距提示">
-                            标记 {issueMarkers.length} 处
-                        </span>
-                    )}
-                </div>
-            )}
-            {doc && (
-                // 预览用**固定高度**（不参与 flex 分配）：预览在页面最上方，
-                // 下面的分析/优化面板展开收起不会改变它的尺寸，画面不会跳动。
-                // mb-2 与下方各栏保持同一条间隙；高度由底部手柄拖动调整。
-                <div style={{position: 'relative', height: previewHeight, minHeight: PREVIEW_MIN_HEIGHT, display: 'flex', flex: '0 0 auto', marginBottom: 8}}>
-                    <BlueprintPreviewPanel
-                        ref={panelRef}
-                        code={doc.rawText}
-                        fill
-                        projection={projection}
-                        icons={iconsOption}
-                        iconsVisible={showIcons}
-                        gridVisible={showGrid}
-                        beltFlow={beltFlow && !reducedMotion}
-                        cargoMode={cargoMode}
-                        beltUtilization={analysisReport?.ok ? analysisReport.diagnostics?.beltUtilization : null}
-                        beltRuns={analysisReport?.ok ? analysisReport.diagnostics?.runs : null}
-                        beltTransfers={analysisReport?.ok ? analysisReport.diagnostics?.beltTransfers : null}
-                        beltItems={analysisReport?.diagnostics?.beltItems || []}
-                        machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
-                        sprayLevel={analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0}
-                        buildSequenceDoc={doc.buildings}
-                        autoPlayToken={autoPlayToken}
-                        onBuildAnimChange={set_build_anim}
-                        issueMarkers={issueMarkers}
-                        onError={handle_render_error}
-                        onReady={set_renderStats}
-                        onSelectionChange={set_selection}
-                    />
-                    {/* 渲染窗口右上角覆盖控件：与左上角操作提示对称 */}
-                    <div
-                        className="ssmall d-inline-flex align-items-center gap-3"
-                        style={{
-                            position: 'absolute', top: 10, right: 10, zIndex: 5,
-                            background: 'rgba(11,14,20,0.72)', border: '1px solid rgba(63,79,102,0.55)',
-                            borderRadius: 6, padding: '3px 10px', minHeight: 32, lineHeight: 1,
-                        }}
-                    >
-                        <label
-                            className="d-inline-flex align-items-center gap-1 mb-0"
-                            style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}
-                        >
-                            <input
-                                type="checkbox"
-                                className="form-check-input"
-                                id="toggle-recipe-icons"
-                                checked={showIcons}
-                                onChange={(e) => set_showIcons(e.target.checked)}
-                                style={{margin: 0, width: 14, height: 14}}
-                            />
-                            <span>配方图标</span>
-                        </label>
-                        <label
-                            className="d-inline-flex align-items-center gap-1 mb-0"
-                            style={{color: reducedMotion ? '#6f7f93' : '#cfd8e3', cursor: reducedMotion ? 'default' : 'pointer', height: 24, lineHeight: 1}}
-                            title={
-                                reducedMotion
-                                    ? '系统设置了减少动态效果，流向动画已停止'
-                                    : (softwareBackend
-                                        ? '检测到浏览器正在用 CPU 软件渲染，已自动关闭流向动画；手动开启会明显变卡'
-                                        : '传送带箭头流动')
-                            }
-                        >
-                            <input
-                                type="checkbox"
-                                className="form-check-input"
-                                id="toggle-belt-flow"
-                                checked={beltFlow && !reducedMotion}
-                                disabled={reducedMotion}
-                                onChange={(e) => {
-                                    set_belt_flow(e.target.checked);
-                                    // 手动重新开启也让提示文案改口，与「仍要开启流向」按钮保持一致
-                                    if (softwareBackend) set_flow_manually_restored(e.target.checked);
-                                }}
-                                style={{margin: 0, width: 14, height: 14}}
-                            />
-                            <span>流向</span>
-                        </label>
-                        <span className="d-inline-flex align-items-center gap-1" style={{height: 24, lineHeight: 1}}>
-                            <span style={{color: '#8fa3bf'}}>货物</span>
-                            <span className="btn-group" role="group" aria-label="货物出带方式" style={{height: 24}}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${cargoMode === 'flow-through' ? 'btn-info' : 'btn-outline-secondary'}`}
-                                    style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
-                                    title="默认：货物走到链尾即离开（带子匀速，密度反映实际流量）"
-                                    onClick={() => set_cargo_mode('flow-through')}
-                                >
-                                    湮灭
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${cargoMode === 'jam' ? 'btn-info' : 'btn-outline-secondary'}`}
-                                    style={{height: 24, padding: '0 6px', fontSize: 11, lineHeight: 1}}
-                                    title="堵塞：链尾是硬墙，货物在带上压实堆积、上游被顶停（游戏真实边界）"
-                                    onClick={() => set_cargo_mode('jam')}
-                                >
-                                    堵塞
-                                </button>
-                            </span>
-                        </span>
-                        <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
-                            <button
-                                type="button"
-                                className={`btn btn-sm ${buildAnim.playing ? 'btn-outline-warning' : 'btn-outline-info'} d-inline-flex align-items-center`}
-                                style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
-                                title={buildAnim.playing ? '跳过回放动画' : '按施工顺序回放生成过程'}
-                                onClick={() => {
-                                    if (buildAnim.playing) {
-                                        panelRef.current?.stopBuildSequence();
-                                        set_build_anim({playing: false});
-                                    } else {
-                                        panelRef.current?.setBuildAnimSpeed(buildAnimSpeed);
-                                        panelRef.current?.playBuildSequence();
-                                    }
-                                }}
-                            >
-                                {buildAnim.playing ? '跳过' : '播放动画'}
-                            </button>
-                            <select
-                                className="form-select form-select-sm"
-                                style={{height: 24, width: 62, fontSize: 11, padding: '0 4px'}}
-                                value={buildAnimSpeed}
-                                onChange={(e) => {
-                                    const speed = Number(e.target.value);
-                                    set_build_anim_speed(speed);
-                                    panelRef.current?.setBuildAnimSpeed(speed);
-                                }}
-                            >
-                                {[0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
-                            </select>
-                        </span>
-                        <span className="d-inline-flex align-items-center gap-2" style={{height: 24, lineHeight: 1}}>
-                            <span style={{color: '#8fa3bf'}}>视角</span>
-                            <span className="btn-group" role="group" aria-label="预览视角" style={{height: 24}}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'sphere' ? 'active' : ''}`}
-                                    style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
-                                    onClick={() => set_projection('sphere')}
-                                >
-                                    球面
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm btn-outline-secondary d-inline-flex align-items-center ${projection === 'flat' ? 'active' : ''}`}
-                                    style={{height: 24, padding: '0 8px', fontSize: 11, lineHeight: 1}}
-                                    onClick={() => set_projection('flat')}
-                                >
-                                    平面
-                                </button>
-                            </span>
-                        </span>
+                            {dockCollapsed ? '‹' : '›'}
+                        </button>
                     </div>
-                    {/* 底部高度手柄：拖动改预览高度，双击复位到默认 480 */}
-                    <div
-                        role="separator"
-                        aria-orientation="horizontal"
-                        title="拖动调整预览高度，双击复位"
-                        onPointerDown={handle_resize_start}
-                        onDoubleClick={reset_preview_height}
-                        style={{
-                            position: 'absolute', left: '50%', bottom: -8, transform: 'translateX(-50%)',
-                            width: 64, height: 8, zIndex: 6, cursor: 'ns-resize',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            touchAction: 'none',
-                        }}
-                    >
-                        <span style={{
-                            width: 32, height: 3, borderRadius: 1.5,
-                            // 用主题次要文字色：深色页面上是浅灰、浅色页面自动变深灰
-                            background: 'var(--bs-secondary-color)',
-                            opacity: 0.9,
-                        }}/>
+                    <div className="bp-dock-body">
+                        <div style={{display: dockTab === 'info' ? 'flex' : 'none', flexDirection: 'column', gap: 12}}>
+                                <div className="d-flex gap-1 flex-wrap">
+                                    <button type="button" className="btn btn-sm btn-primary" disabled={!doc} onClick={handle_copy_code}>
+                                        {codeCopied ? '已复制' : '复制蓝图代码'}
+                                    </button>
+                                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!doc} onClick={handle_save_file}>
+                                        保存为文件
+                                    </button>
+                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(true)}>
+                                        换蓝图
+                                    </button>
+                                </div>
+                                {doc ? (
+                                    <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+                                        {blueprintIconIds.length > 0 && (
+                                            <div className="d-flex gap-1 flex-wrap">
+                                                {blueprintIconIds.map((iconId, i) => (
+                                                    <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.itemName(iconId)}>
+                                                        <ItemIcon item={gameDataLookup.itemName(iconId)} size={30}/>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div>
+                                            <div className="text-muted">蓝图名</div>
+                                            <div className="fw-bold" style={{wordBreak: 'break-word'}}>{doc.name || '(未命名)'}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">蓝图介绍</div>
+                                            <div style={{wordBreak: 'break-word', whiteSpace: 'pre-wrap'}}>{doc.description || '—'}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">作者</div>
+                                            <div>{doc.author || '—'}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">创建版本号</div>
+                                            <div>{doc.gameVersion || '未知'}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">创建时间</div>
+                                            <div style={{wordBreak: 'break-all'}}>
+                                                {doc.createdAt && !Number.isNaN(Date.parse(doc.createdAt))
+                                                    ? new Date(doc.createdAt).toLocaleString()
+                                                    : (doc.createdAt || '—')}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-muted">建筑数 / 区域数</div>
+                                            <div>{doc.summary.buildingCount} / {doc.summary.areaCount}</div>
+                                        </div>
+                                        {itemCounts.length > 0 && (
+                                            <div>
+                                                <div className="text-muted">构成</div>
+                                                <div style={{wordBreak: 'break-word', lineHeight: 1.6}} title={itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}>
+                                                    {itemCounts.map((it) => `${gameDataLookup.itemName(it.id)}×${it.count}`).join('、')}
+                                                </div>
+                                            </div>
+                                        )}
+                                        {renderStats?.warnings?.length > 0 && (
+                                            <div className="text-warning">{renderStats.warnings.join('；')}</div>
+                                        )}
+                                        {issueMarkers.length > 0 && (
+                                            <div title="红=确定未覆盖 / 黄=宽格距提示">
+                                                <span className="text-muted">异常标记 </span>
+                                                <span className="text-warning">{issueMarkers.length} 处</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="text-muted ssmall">尚未载入蓝图。</div>
+                                )}
+                                {selection?.building ? (
+                                    <SelectedBuildingPanel
+                                        selection={selection}
+                                        doc={doc}
+                                        machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
+                                        lookup={gameDataLookup}
+                                        recipeRates={recipeRates}
+                                        sprayLevel={sprayLevel}
+                                        onClose={() => panelRef.current?.clearSelection()}
+                                    />
+                                ) : null}
+                        </div>
+                        <div style={{display: dockTab === 'analysis' ? 'flex' : 'none', flexDirection: 'column', gap: 12}}>
+                                <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
+                                <BlueprintAnalysisPanel
+                                    blueprint={doc?.rawText}
+                                    stationStackLayers={blueprintSettings.stationStackLayers}
+                                    onReport={set_analysis_report}
+                                    onOpenGraph={() => set_main_view('graph')}
+                                />
+                        </div>
+                        <div style={{display: dockTab === 'optimize' ? 'flex' : 'none', flexDirection: 'column', gap: 12}}>
+                            <BlueprintOptimizerPanel
+                                blueprint={doc?.rawText}
+                                settings={blueprintSettings}
+                                onSettingsChange={update_blueprint_settings}
+                                onApplied={handle_applied}
+                                onToggleDiffHighlight={handle_toggle_diff_highlight}
+                                diffHighlighted={highlightedIndexes !== null}
+                            />
+                        </div>
                     </div>
-                </div>
-            )}
-            {doc && selection?.building && (
-                <SelectedBuildingPanel
-                    selection={selection}
-                    doc={doc}
-                    machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
-                    lookup={gameDataLookup}
-                    recipeRates={recipeRates}
-                    sprayLevel={analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0}
-                    onSelectAll={(itemId) => panelRef.current?.selectAllByItem(itemId)}
-                    onClose={() => panelRef.current?.clearSelection()}
-                />
-            )}
-            <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
-            <BlueprintAnalysisPanel
-                blueprint={doc?.rawText}
-                stationStackLayers={blueprintSettings.stationStackLayers}
-                onReport={set_analysis_report}
-            />
-            <BlueprintOptimizerPanel
-                blueprint={doc?.rawText}
-                settings={blueprintSettings}
-                onSettingsChange={update_blueprint_settings}
-                onApplied={handle_applied}
-            />
+                </aside>
+            </div>
         </div>
     );
 }

@@ -414,7 +414,7 @@ export function utilizationCells(beltUtilization) {
  * @param {number} [fallbackFlow] 没有分析数据时的兜底流量（件/min）
  * @returns {{rate: number, mode: 'saturated'|'metered'}} rate 已折算到每块板
  */
-export function headRateForRun(run, tier, fallbackFlow = 0) {
+export function headRateForRun(run, tier, fallbackFlow = 0, mode = 'jam') {
     const layerCapacity = singleLayerCapacity(tier);
     const kind = run?.head?.kind;
     // ⚠️ 并带汇入的链首**不能自己长货**：这条 run 的货物全部来自上游支带
@@ -422,8 +422,10 @@ export function headRateForRun(run, tier, fallbackFlow = 0) {
     // 记录的是「汇入后的总流量」，不是「凭空注入量」。若照它注入，主带会被
     // 现实中不存在的货灌满，反过来把真正的 merge 通道堵死——画面上表现为
     // 支路满死（密度 1.0）而主带几乎没在消耗，且整条链比理论更堵。
-    if (kind === 'merge') return {rate: 0, mode: 'metered'};
     const inserted = Number.isFinite(run?.insertedFlow) ? run.insertedFlow : 0;
+    // 湮灭模式没有 receive() 推力通道，merge 链的货物只能靠链首按 headFlow 注入，
+    // 不注入则整条主带画空；堵塞模式仍走 receive() 推力，链首保持不自产。
+    if (kind === 'merge' && mode !== 'flow-through') return {rate: 0, mode: 'metered'};
     /**
      * 塔/仓/外部来料且链上无生产者 = 这条带本身不产货，货是从边界灌进来的。
      *

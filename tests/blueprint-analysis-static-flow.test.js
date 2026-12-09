@@ -383,13 +383,13 @@ test('混带 → AN_E_MIXED_BELT', () => {
     assert.equal(report.code, ANALYSIS_ERROR.MIXED_BELT);
 });
 
-test('同一带链多消费者共享：按需求比例分配并给出 UNSORTED_FLOW 提示', () => {
+test('同一带链多消费者共享：按需求比例分配，且不再为此警告', () => {
     const buildings = [];
     const input = beltChain(1, 5, {y: 0, parameters: [IRON_PLATE, 0]});
     buildings.push(...input.buildings);
     // 齿轮厂与电路板厂都需要铁块（不同配方共享同一带链）。
-    // 分配口径：按 fullDemand × rateCap 的需求比例切分（均分，不是游戏里的空间先后），
-    // 因此这种结构在真实游戏里可能不稳——给 UNSORTED_FLOW 提示。
+    // 分配口径：按 fullDemand × rateCap 的需求比例切分（均分，不是游戏里的空间先后）。
+    // 多配方共带是常见合法结构，不再发 AN_W_UNSORTED_FLOW（2026-12 移除该警告）。
     buildings.push(
         machine(100, {itemId: 2303, recipeId: recipeId('齿轮', 4)}),
         machine(101, {itemId: 2303, recipeId: recipeId('电路板', 4)}),
@@ -398,7 +398,10 @@ test('同一带链多消费者共享：按需求比例分配并给出 UNSORTED_F
     );
     const report = analyzeBlueprint(makeDoc(buildings), ctx);
     assert.equal(report.ok, true, report.message);
-    assert.ok(report.warnings.some((warning) => warning.code === ANALYSIS_WARNING.UNSORTED_FLOW));
+    assert.ok(!report.warnings.some((warning) =>
+        warning.code === ANALYSIS_WARNING.UNSORTED_FLOW &&
+        warning.message.includes('多个不同配方的消费者')),
+    `不应再警告多配方共带：${JSON.stringify(report.warnings)}`);
 });
 
 test('中间产物带标记代号不参与流量，仍由生产者供料', () => {
@@ -511,15 +514,30 @@ test('机器↔机器直连：熔炉的铁块直接进制造台，按目标需�
     assert.ok(Math.abs(rateOf(report, 101).rate - 1) < 1e-9);
     assert.ok(Math.abs(rateOf(report, 100).rate - 0.75) < 1e-9);
     assert.ok(Math.abs(sorterFlow(report, 300).flow - 45) < 1e-9);
-    // 运行图：熔炉没有输出带，它的输入带链接到制造台的产物带链，两台机器并作一条边
+    // 运行图：按物品种类聚合——铁块只有一张卡（直连与否都不影响成卡），
+    // 两台机器各占一条配方边；铭牌按全部生产机器计，理论产量按当前执行率计
     const {nodes, edges} = report.diagnostics.runGraph;
     const machineEdges = edges.filter((edge) => edge.kind === 'machine');
-    assert.equal(machineEdges.length, 1);
-    const nodeName = (id) => nodes.find((node) => node.id === id).itemName;
-    assert.equal(nodeName(machineEdges[0].from), '铁矿');
-    assert.equal(nodeName(machineEdges[0].to), '齿轮');
-    assert.deepEqual(machineEdges[0].machines, [101, 100]);
-    assert.deepEqual(machineEdges[0].recipes, [GEAR_RECIPE, IRON_RECIPE]);
+    assert.equal(machineEdges.length, 2);
+    const nodeOf = (name) => nodes.find((node) => node.itemName === name);
+    const plateEdge = machineEdges.find((edge) => edge.from === IRON_ORE && edge.to === IRON_PLATE);
+    const gearEdge = machineEdges.find((edge) => edge.from === IRON_PLATE && edge.to === GEAR);
+    assert.ok(plateEdge && gearEdge, JSON.stringify(machineEdges));
+    assert.deepEqual(plateEdge.machines, [100]);
+    assert.deepEqual(plateEdge.recipes, [IRON_RECIPE]);
+    assert.deepEqual(gearEdge.machines, [101]);
+    assert.deepEqual(gearEdge.recipes, [GEAR_RECIPE]);
+    assert.ok(Math.abs(plateEdge.flow - 45) < 1e-6, JSON.stringify(plateEdge));
+    assert.ok(Math.abs(gearEdge.flow - 45) < 1e-6, JSON.stringify(gearEdge));
+    const plateNodes = nodes.filter((node) => node.itemName === '铁块');
+    assert.equal(plateNodes.length, 1);
+    assert.equal(plateNodes[0].external, false);
+    assert.equal(plateNodes[0].producers, 1);
+    assert.ok(Math.abs(plateNodes[0].theoretical - 45) < 1e-6, JSON.stringify(plateNodes[0]));
+    assert.ok(Math.abs(plateNodes[0].nameplate - 60) < 1e-6, JSON.stringify(plateNodes[0]));
+    assert.ok(Math.abs(plateNodes[0].utilization - 0.75) < 1e-9);
+    assert.equal(nodeOf('铁矿').external, true);
+    assert.ok(Math.abs(nodeOf('铁矿').consumed - 45) < 1e-6);
 });
 
 test('直连分拣器运力不足：距 3 黄抓 30/min 卡住制造台，报告分拣器瓶颈', () => {

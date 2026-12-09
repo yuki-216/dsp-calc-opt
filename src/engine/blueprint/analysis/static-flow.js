@@ -6,8 +6,8 @@
  *  - 环路（带环或机器依赖环）→ AN_E_UNSUPPORTED_FLOW，不使用 LP 兜底；
  *  - 机器↔机器直连分拣器（熔炉直连制造台，不经带）每轮搬运
  *    min(源机器产出, 目标机器需求, 分拣器运力)，并作为依赖边参与环检测；
- *  - 同一带链有多个消费者时按带位上游优先分配（游戏里上游端口先拿到物品），
- *    不静默均分；多个不同配方消费者共享且供给不足时给出 AN_W_UNSORTED_FLOW；
+ *  - 同一带链多个消费者按需求比例公平分配（applyFairShares，模型选择而非
+ *    游戏空间顺序）；多配方共带是常见合法结构，不再为此发 AN_W_UNSORTED_FLOW；
  *  - 机器执行率迭代到稳定；不收敛视为不支持。
  *
  * 口径：原料边界按满物理带速 × 头部层数供料（无头带 1 层、物流塔出带 4 层）；
@@ -78,7 +78,6 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
     const effects = prepareMachineRates(graph, specs, sprayInfo, runs);
     detectMachineCycles(graph, machineLinks);
     const events = buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intakes, machineLinks);
-    warnUnsortedConsumers(runs, events, graph);
 
     const flow = solveWithConservation(order, runs, events, effects, graph, intakes);
     addMachineFlowBottlenecks(flow, graph, effects);
@@ -126,7 +125,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         // toRunId, toCellIndex}`。堵塞模式按它逐件搬运（源带抓一件、目标带收一件），
         // capacity 是分拣器运力，这是分带的**注入速率**，不是按需求值。
         beltTransfers: events.transferLinks || [],
-        runGraph: buildRunGraph({graph, runs, specs, flow, items: options.items || null}),
+        runGraph: buildRunGraph({graph, flow, items: options.items || null, effects}),
         machineRates: [...graph.machines.values()].map((machine) => {
             const effect = effects.get(machine.index);
             return {
@@ -1116,30 +1115,6 @@ function assignEventFullDemand(runEvents, effects, field) {
         group.events.forEach((event, index) => {
             event.fullDemand = total > 0 ? full * (caps[index] / total) : 0;
         });
-    }
-}
-
-/**
- * 同一带链多个不同配方消费者：按带位上游优先是模型选择，给出警告。
- */
-function warnUnsortedConsumers(runs, events, graph) {
-    for (const run of runs) {
-        const recipes = new Set();
-        let consumerCount = 0;
-        for (const cell of events.removals[run.id]) {
-            for (const event of cell) {
-                if (event.kind !== 'machine-input') continue;
-                consumerCount += 1;
-                const machine = graph.machines.get(event.machineIndex);
-                if (machine) recipes.add(machine.recipeId);
-            }
-        }
-        if (consumerCount > 1 && recipes.size > 1) {
-            graph.warnings.push({
-                code: ANALYSIS_WARNING.UNSORTED_FLOW,
-                message: `带链（${run.cells.map((belt) => belt.index).join(',')}）有多个不同配方的消费者，按带位上游优先分配`,
-            });
-        }
     }
 }
 

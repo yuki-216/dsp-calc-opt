@@ -54,10 +54,9 @@ function diffSummary(diff) {
 }
 
 export default function BlueprintOptimizerPanel({
-    blueprint, settings, onSettingsChange, autoOptimizeToken = 0, onApplied,
+    blueprint, settings, onSettingsChange, autoOptimizeToken = 0, onApplied, onToggleDiffHighlight, diffHighlighted = false,
 }) {
     const game_info = useContext(GameInfoContext);
-    const [open, set_open] = useState(false);
     const [busy, set_busy] = useState(false);
     const [stage, set_stage] = useState(null);
     const [error, set_error] = useState(null);
@@ -108,7 +107,7 @@ export default function BlueprintOptimizerPanel({
         }
         const safetyValue = Number(settings?.safety);
         if (!(safetyValue > 0 && safetyValue <= 1)) {
-            set_error('安全线必须是 0~1 之间的小数（默认 0.85）');
+            set_error('安全线必须是 0~1 之间的小数（默认 0.95）');
             return;
         }
         set_busy(true);
@@ -191,15 +190,17 @@ export default function BlueprintOptimizerPanel({
     const powerText = (power) => power
         ? `${power.poles} 塔 / 未覆盖 ${power.uncoveredWarning} / ${power.networks} 网`
         : '未检查';
+    const downgradeIndexes = (optimized?.diff || [])
+        .filter((entry) => entry.change === 'modified' && ['belt', 'inserter', 'machine'].includes(entry.kind))
+        .map((entry) => entry.index);
+    const powerChanged = Boolean(optimized?.ok && optimized.before.power && optimized.after.power
+        && (optimized.before.power.poles !== optimized.after.power.poles
+            || optimized.before.power.uncoveredWarning !== optimized.after.power.uncoveredWarning
+            || optimized.before.power.networks !== optimized.after.power.networks));
 
     return (
-        <div className="border rounded mb-2" style={{background: 'var(--bs-tertiary-bg)'}}>
-            <button
-                type="button"
-                className="btn btn-sm w-100 d-flex align-items-center gap-2 text-start px-2 py-1"
-                onClick={() => set_open((value) => !value)}
-                aria-expanded={open}
-            >
+        <div className="mb-2">
+            <div className="d-flex align-items-center gap-2 text-start px-2 py-1">
                 <FaMagic className="text-warning"/>
                 <span className="fw-bold">优化蓝图</span>
                 <span className="text-muted ssmall ms-2">
@@ -211,40 +212,39 @@ export default function BlueprintOptimizerPanel({
                                 ? '优化未完成'
                                 : blueprint ? '手动优化' : '先载入蓝图'}
                 </span>
-                <span className="ms-auto text-muted ssmall">{open ? '收起 ▲' : '展开 ▼'}</span>
-            </button>
-            {open && (
+            </div>
                 <div className="px-2 pb-2">
-                    <div className="rounded border p-2 my-1 ssmall" style={{background: 'var(--bs-body-bg)'}}>
-                        <div className="d-flex flex-wrap align-items-center gap-2">
-                            <span
-                                className="fw-bold"
+                    <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 12}}>
+                        <div>
+                            <div
+                                className="fw-bold mb-1"
                                 title="调换模块只交换现有等级位置，不升级/降级；电力补漏只追加 2201，重新生成会删除全部现有 2201 后按最小覆盖重建。"
                             >
                                 优化模块
-                            </span>
-                            {[
-                                ['belts', '带级降级'],
-                                ['inserterDown', '分拣器降级'],
-                                ['machineSwap', '设备等级调换'],
-                                ['inserterSwap', '分拣器等级调换'],
-                            ].map(([key, label]) => (
-                                <label key={key} className="form-check form-check-inline mb-0">
-                                    <input
-                                        className="form-check-input"
-                                        type="checkbox"
-                                        checked={modules[key]}
-                                        onChange={() => toggleModule(key)}
-                                    />
-                                    <span className="form-check-label">{label}</span>
-                                </label>
-                            ))}
+                            </div>
+                            <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px'}}>
+                                {[
+                                    ['belts', '带级降级'],
+                                    ['inserterDown', '分拣器降级'],
+                                    ['machineSwap', '设备等级调换'],
+                                    ['inserterSwap', '分拣器等级调换'],
+                                ].map(([key, label]) => (
+                                    <label key={key} className="form-check mb-0">
+                                        <input
+                                            className="form-check-input"
+                                            type="checkbox"
+                                            checked={modules[key]}
+                                            onChange={() => toggleModule(key)}
+                                        />
+                                        <span className="form-check-label">{label}</span>
+                                    </label>
+                                ))}
+                            </div>
                         </div>
-                        <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
-                            <span className="text-muted">电力补塔</span>
+                        <div>
+                            <div className="text-muted mb-1">电力补塔</div>
                             <select
-                                className="form-select form-select-sm"
-                                style={{width: 230}}
+                                className="form-select form-select-sm w-100"
                                 value={powerRepair}
                                 onChange={(event) => set_powerRepair(event.target.value)}
                             >
@@ -254,9 +254,25 @@ export default function BlueprintOptimizerPanel({
                                 <option value="regenerate-warning">重新生成（按警告）</option>
                                 <option value="regenerate-hint">重新生成（连提示）</option>
                             </select>
+                        </div>
+                        <div className="d-flex align-items-center gap-2">
+                            <label className="d-inline-flex align-items-center gap-1 mb-0" title="容量要求 = 需求 / 安全线">
+                                <span className="text-muted">安全线</span>
+                                <input
+                                    type="number"
+                                    className="form-control form-control-sm"
+                                    style={{width: 72}}
+                                    min="0.5"
+                                    max="1"
+                                    step="0.01"
+                                    value={settings?.safety ?? '0.95'}
+                                    disabled={busy}
+                                    onChange={(event) => onSettingsChange?.({safety: event.target.value})}
+                                />
+                            </label>
                             <button
                                 type="button"
-                                className="btn btn-sm btn-outline-success"
+                                className="btn btn-sm btn-outline-success flex-grow-1"
                                 onClick={handle_optimize}
                                 disabled={!blueprint || busy}
                             >
@@ -264,7 +280,6 @@ export default function BlueprintOptimizerPanel({
                             </button>
                         </div>
                     </div>
-
                     {busy && (
                         <div className="text-muted ssmall mb-1">
                             <span className="spinner-border spinner-border-sm me-1"/>
@@ -274,26 +289,14 @@ export default function BlueprintOptimizerPanel({
                     {error && <div className="alert alert-danger py-1 px-2 ssmall mb-1">{error}</div>}
 
                     {optimized && (
-                        <div className={`alert py-1 px-2 ssmall mb-1 ${optimized.ok ? 'alert-success' : 'alert-warning'}`}>
+                        <div className="ssmall mt-4" style={{display: 'flex', flexDirection: 'column', gap: 6}}>
                             {optimized.ok ? (
                                 <>
                                     <div className="fw-bold">
-                                        优化完成：改动 {optimized.diff.length} 处，迭代 {optimized.iterations} 次
-                                        {optimized.savings.delta !== 0 && (
-                                            <>；带/分拣器成本 {optimized.savings.before} → {optimized.savings.after}
-                                                （-{optimized.savings.delta}）</>
-                                        )}
-                                    </div>
-                                    <div>
-                                        最终产物：
-                                        {optimized.after.products.filter((product) => product.kind === 'final').map((product) => (
-                                            <span key={product.itemId} className="me-3">
-                                                {product.itemName} {product.rate.toFixed(2)}/min
-                                            </span>
-                                        ))}
+                                        优化完成：改动 {optimized.diff.length} 处
                                     </div>
                                     {optimizedModules.length > 0 && (
-                                        <div>
+                                        <div className="text-muted">
                                             模块：{optimizedModules.map((entry) =>
                                                 entry.id.startsWith('power')
                                                     ? `${entry.label} 新增${entry.added || 0}/删除${entry.removed || 0}`
@@ -301,36 +304,52 @@ export default function BlueprintOptimizerPanel({
                                                     : `${entry.label} ${entry.changes || entry.added || 0}`).join('；')}
                                         </div>
                                     )}
-                                    {optimized.before.power && optimized.after.power && (
-                                        <div>
-                                            供电：{powerText(optimized.before.power)} → {powerText(optimized.after.power)}
+                                    {powerChanged && (
+                                        <div className="text-muted">
+                                            供电：{powerText(optimized.after.power)}
                                         </div>
                                     )}
                                     {Number.isFinite(optimized.savings.inserterPowerKwBefore) &&
                                         Number.isFinite(optimized.savings.inserterPowerKwAfter) &&
-                                        Math.abs(optimized.savings.inserterPowerKwDelta || 0) > 0.01 && (
-                                        <div>
-                                            分拣器功耗：{optimized.savings.inserterPowerKwBefore.toFixed(1)} → {optimized.savings.inserterPowerKwAfter.toFixed(1)} kW
-                                            （{optimized.savings.inserterPowerKwDelta >= 0 ? '-' : '+'}{Math.abs(optimized.savings.inserterPowerKwDelta).toFixed(1)} kW）
+                                        Math.abs(optimized.savings.inserterPowerKwDelta || 0) > 0.01 && (() => {
+                                            const kwDelta = optimized.savings.inserterPowerKwAfter - optimized.savings.inserterPowerKwBefore;
+                                            return (
+                                                <div className="text-muted">
+                                                    预估分拣器功耗 {optimized.savings.inserterPowerKwAfter.toFixed(1)} kW{' '}
+                                                    <span style={{color: kwDelta <= 0 ? 'var(--bs-success)' : 'var(--bs-danger)'}}>
+                                                        总计：{kwDelta > 0 ? '+' : ''}{kwDelta.toFixed(1)} kW
+                                                    </span>
+                                                </div>
+                                            );
+                                        })()}
+                                    {optimized.diff.length > 0 && (
+                                        <div className="d-flex align-items-center gap-2 flex-wrap">
+                                            <span className="text-muted">
+                                                明细：{diffSummary(optimized.diff).slice(0, 6)
+                                                    .map((entry) => `${entry.label}×${entry.count}`).join('；')}
+                                            </span>
+                                            {onToggleDiffHighlight && downgradeIndexes.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    className={`btn btn-sm py-0 ${diffHighlighted ? 'btn-primary' : 'btn-outline-secondary'}`}
+                                                    onClick={() => onToggleDiffHighlight(downgradeIndexes)}
+                                                    title="在蓝图预览中高亮全部降级设备（再次点击取消）"
+                                                >
+                                                    {diffHighlighted ? '取消高亮' : '选中降级设备'}
+                                                </button>
+                                            )}
                                         </div>
                                     )}
                                     {optimized.diff.length > 0 && (
-                                        <div className="text-muted">
-                                            明细：{diffSummary(optimized.diff).slice(0, 6)
-                                                .map((entry) => `${entry.label}×${entry.count}`).join('；')}
-                                        </div>
-                                    )}
-                                    {optimized.warnings.length > 0 && (
-                                        <div className="text-warning">跳过：{optimized.warnings.join('；')}</div>
-                                    )}
+                                        <>
                                     <textarea
                                         id="bp-optimize-output"
-                                        className="form-control form-control-sm font-monospace mt-1"
+                                        className="form-control form-control-sm font-monospace mt-2"
                                         style={{height: 48, fontSize: 10}}
                                         readOnly
                                         value={optimized.blueprint}
                                     />
-                                    <div className="d-flex gap-2 mt-1">
+                                    <div className="d-flex gap-2 mt-2">
                                         <button type="button" className="btn btn-sm btn-success"
                                             onClick={() => onApplied?.(optimized.blueprint)}>
                                             应用到预览
@@ -339,14 +358,15 @@ export default function BlueprintOptimizerPanel({
                                             {copied ? '已复制' : '复制蓝图串'}
                                         </button>
                                     </div>
+                                        </>
+                                    )}
                                 </>
                             ) : (
                                 <span><span className="fw-bold">{optimized.code}</span>：{optimized.message}</span>
                             )}
                         </div>
                     )}
-                </div>
-            )}
+            </div>
         </div>
     );
 }

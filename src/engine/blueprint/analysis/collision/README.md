@@ -10,6 +10,7 @@
 - 资源：`resources.assets`，SHA-256 `8343173562b15b06a400d70cb1510a106d7654f96342857e5925ded5fd1900d1`
 - 提取：源项目 `dyson-sphere-box` 的 `scripts/factory/extract-build-colliders.py`（UnityPy 1.25.4），只含数值，不含模型/美术/反编译代码。
 - 目录自身带 `source`、`rules`、`caveats`、`coverage` 元数据；分析器加载时会校验 schema、buildId 与程序集哈希。
+- 复核（2026-12）：对本机游戏 `0.10.35.29659`（晚于目录来源版本）从 `resources.assets` 重新提取比对——63 个模型 `buildColliders` 数值不变（float32 容差内）、`ItemProtoSet.Signature` 不变、`CanBuild` 物品映射全覆盖；该版本新增模型（665–684）均为植被/装饰，无新增可建造建筑。目录数据因此仍覆盖当前游戏，未改动。可复跑：`python scripts/verify-game-colliders.py`（只读游戏文件，需 UnityPy；脚本按 `PrefabDesc.ReadPrefab` 规则提取比对）。
 
 ## 坐标适配（`frame.js`）
 
@@ -37,5 +38,6 @@
 - 分拣器动态拉伸盒已按原生公式复刻；槽位修正/角度/0.8 m 自动匹配已通过反编译核对，
   生成器 `preflight.js` 已检查槽位修正，但分析器对输入蓝图尚未逐条检查。
 - 带与带碰撞取决于粘贴 `dotsCursor`，蓝图不存该值，只输出未验证提示。
+- 带段陡坡（原生 `TooSteep`）按切平面近似比对 `|Δz|/|seg| > 0.6`；与碰撞盒缺失分开计数，`AN_W_BELT_TOO_STEEP` 与 `AN_W_COLLISION_UNVERIFIED` 互不混计。
 - 喷涂机附加通道使用源项目数值近似；分流器/其它不支持建筑在阶段 A 已整图拒绝。
 - 结论只能写“源项目离线模型判定冲突/未发现冲突”，不能写“游戏内必定贴不进去”。
