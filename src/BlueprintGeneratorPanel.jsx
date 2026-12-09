@@ -7,7 +7,7 @@ import {BlueprintGeneratorClient, blueprintPlanFingerprint} from './blueprint_ge
  * 蓝图生成面板（M2）：计算结果 → 双排优先 compact 蓝图串。
  *
  * 参数为 M2 最小集：纬带档位（1~4，半球固定北）+ 密铺模块；
- * 允许带级/允许分拣器/安全线来自 BlueprintSharedSettings。
+ * 允许带级/允许分拣器/安全线由 settings 入参传入（控件在优化面板，生成页恢复时另行组合）。
  * 生成时所有设备按满速需求 / 安全线选最低允许等级；末台残余由生成后的优化器处理。
  * 生成在 Worker 中进行（重算+布局+编码），主线程只做状态与预览。
  */

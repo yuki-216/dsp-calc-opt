@@ -11,7 +11,7 @@ import {
     assignRunGraphLayers, assignRunGraphCrossOrder, layoutRunGraph,
 } from '../src/blueprint-run-graph-layout.js';
 import {readFileSync} from 'node:fs';
-import {decodeBlueprint} from '../src/engine/blueprint/codec/index.js';
+import {decodeBlueprint, encodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
 
 const ctx = createVanillaAnalysisContext();
@@ -151,6 +151,32 @@ test('runGraph：未连接的孤机不产生自环边，节点 id 为物品 id',
     const runGraph = report.diagnostics.runGraph;
     assert.ok(runGraph.nodes.every((node) => Number.isInteger(node.id)));
     assert.ok(runGraph.edges.every((edge) => edge.from !== edge.to));
+});
+
+test('runGraph：堆叠研究站按原始建筑数计台数（非聚合台数）', () => {
+    const DIAMOND = itemId('金刚石');
+    const TITANIUM_CRYSTAL = itemId('钛晶石');
+    const MATRIX = itemId('结构矩阵');
+    const in1 = chain(1, 3, {x: 8, y: 0, parameters: [DIAMOND, 0]});
+    const in2 = chain(10, 3, {x: 8, y: 2, parameters: [TITANIUM_CRYSTAL, 0]});
+    const doc = makeDoc([
+        ...in1.buildings, ...in2.buildings,
+        machine(100, {itemId: 2901, recipeId: 27, x: 10, y: 1, z: 0}),
+        {...machine(101, {itemId: 2901, recipeId: 27, x: 10, y: 1, z: 3}), inputObjIdx: 100, inputFromSlot: 15},
+        inserter(200, {from: in1.last, to: 100, x: 10, y: 0, x2: 10, y2: 1}),
+        inserter(201, {from: in2.last, to: 100, x: 10, y: 2, x2: 10, y2: 1}),
+        belt(20, {x: 10, y: 5, output: 21}),
+        belt(21, {x: 11, y: 5}),
+        inserter(202, {from: 100, to: 20, x: 10, y: 2, x2: 10, y2: 4}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const node = report.diagnostics.runGraph.nodes.find((n) => n.itemId === MATRIX);
+    assert.ok(node, JSON.stringify(report.diagnostics.runGraph.nodes));
+    // 两层堆叠 = 两台原始建筑；理论/铭牌仍是整栈聚合量（2 × 7.5 = 15/min）
+    assert.equal(node.producers, 2);
+    assert.ok(Math.abs(node.theoretical - 15) < 0.01, JSON.stringify(node));
+    assert.ok(Math.abs(node.nameplate - 15) < 0.01, JSON.stringify(node));
 });
 
 test('runGraph：磁铁直连磁线圈——直连物品与带供物品一样按种类聚合显示', () => {
@@ -420,4 +446,16 @@ test('渲染冒烟：真实蓝图样本（refinery-same-side）的 runGraph 可�
     const html = renderToString(createElement(BlueprintRunGraph, {runGraph}));
     assert.ok(html.includes('<svg'));
     assert.ok(html.includes(runGraph.nodes[0].itemName), '应渲染真实物品名');
+});
+
+test('blueprintFingerprint：信封时间/名称不同但建筑相同 → 指纹相同（去重依据）', async () => {
+    const server = await getViteServer();
+    const {blueprintFingerprint} = await server.ssrLoadModule('/src/BlueprintViewerPage.jsx');
+    const fixture = readFileSync(new URL('./fixtures/blueprint/refinery-same-side.txt', import.meta.url), 'utf8').trim();
+    const doc = decodeBlueprint(fixture);
+    const variantDoc = {...doc, name: '改名', createdAt: '2020-01-01T00:00:00.000Z'};
+    const variant = decodeBlueprint(encodeBlueprint(variantDoc, doc.envelopeVersion ?? 1).blueprint, true);
+    assert.equal(blueprintFingerprint(variant), blueprintFingerprint(doc));
+    const changed = {...doc, buildings: doc.buildings.slice(1)};
+    assert.notEqual(blueprintFingerprint(changed), blueprintFingerprint(doc));
 });

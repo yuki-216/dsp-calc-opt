@@ -2,6 +2,7 @@ import {useContext, useEffect, useRef, useState} from 'react';
 import {FaMagic} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
+import LevelTiles, {BELT_LEVEL_ITEMS, INSERTER_LEVEL_ITEMS} from './BlueprintLevelTiles';
 
 /**
  * 蓝图优化面板：与「分析蓝图」分开。
@@ -85,6 +86,14 @@ export default function BlueprintOptimizerPanel({
 
     const toggleModule = (key) => {
         set_modules((previous) => ({...previous, [key]: !previous[key]}));
+    };
+
+    const toggleLevel = (key, level) => {
+        const current = settings?.[key] || [];
+        const next = current.includes(level)
+            ? current.filter((entry) => entry !== level)
+            : [...current, level].sort((a, b) => a - b);
+        onSettingsChange?.({[key]: next});
     };
 
     const handle_optimize = async () => {
@@ -215,6 +224,24 @@ export default function BlueprintOptimizerPanel({
             </div>
                 <div className="px-2 pb-2">
                     <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 12}}>
+                        <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                                <span className="text-muted">允许带级</span>
+                                <LevelTiles
+                                    items={BELT_LEVEL_ITEMS}
+                                    selected={settings?.beltLevels || []}
+                                    onToggle={(level) => toggleLevel('beltLevels', level)}
+                                />
+                            </div>
+                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                                <span className="text-muted">允许分拣器</span>
+                                <LevelTiles
+                                    items={INSERTER_LEVEL_ITEMS}
+                                    selected={settings?.inserterLevels || []}
+                                    onToggle={(level) => toggleLevel('inserterLevels', level)}
+                                />
+                            </div>
+                        </div>
                         <div>
                             <div
                                 className="fw-bold mb-1"
@@ -297,11 +324,19 @@ export default function BlueprintOptimizerPanel({
                                     </div>
                                     {optimizedModules.length > 0 && (
                                         <div className="text-muted">
-                                            模块：{optimizedModules.map((entry) =>
-                                                entry.id.startsWith('power')
-                                                    ? `${entry.label} 新增${entry.added || 0}/删除${entry.removed || 0}`
-                                                        + (entry.optimal === false ? `（近优，下界 ${entry.lowerBound ?? '?'}）` : '')
-                                                    : `${entry.label} ${entry.changes || entry.added || 0}`).join('；')}
+                                            模块：{optimizedModules.flatMap((entry) => {
+                                                if (entry.id.startsWith('power')) {
+                                                    return [`${entry.label} 新增${entry.added || 0}/删除${entry.removed || 0}`
+                                                        + (entry.optimal === false ? `（近优，下界 ${entry.lowerBound ?? '?'}）` : '')];
+                                                }
+                                                if (entry.id === 'belts' || entry.id === 'inserterDown') {
+                                                    const parts = [];
+                                                    if (entry.downgrades > 0) parts.push(`${entry.label} ${entry.downgrades}`);
+                                                    if (entry.upgrades > 0) parts.push(`${entry.label.replace('降级', '升级')} ${entry.upgrades}`);
+                                                    return parts.length ? parts : [`${entry.label} 0`];
+                                                }
+                                                return [`${entry.label} ${entry.changes || entry.added || 0}`];
+                                            }).join('；')}
                                         </div>
                                     )}
                                     {powerChanged && (
@@ -333,9 +368,9 @@ export default function BlueprintOptimizerPanel({
                                                     type="button"
                                                     className={`btn btn-sm py-0 ${diffHighlighted ? 'btn-primary' : 'btn-outline-secondary'}`}
                                                     onClick={() => onToggleDiffHighlight(downgradeIndexes)}
-                                                    title="在蓝图预览中高亮全部降级设备（再次点击取消）"
+                                                    title="在蓝图预览中高亮全部变化设备（再次点击取消）"
                                                 >
-                                                    {diffHighlighted ? '取消高亮' : '选中降级设备'}
+                                                    {diffHighlighted ? '取消高亮' : '高亮变化设备'}
                                                 </button>
                                             )}
                                         </div>

@@ -54,7 +54,8 @@ export function buildRunGraph({graph, flow, items, effects}) {
         for (const [itemId, full] of effect.fullOutputs) {
             const agg = aggOf(itemId);
             agg.nameplate += full;
-            agg.producers += 1;
+            // 台数按原始建筑计：堆叠研究站整栈只有一个聚合根，按 stackIndexes 全栈数量数
+            agg.producers += machine.stackIndexes?.length || 1;
         }
     }
 
@@ -73,7 +74,7 @@ export function buildRunGraph({graph, flow, items, effects}) {
                     edge = {from: inputId, to: outputId, kind: 'machine', count: 0, flow: 0, machines: [], recipes: []};
                     edgeMap.set(key, edge);
                 }
-                edge.count += 1;
+                edge.count += machine.stackIndexes?.length || 1;
                 edge.flow += fullInput * (machine.rate || 0);
                 if (!edge.machines.includes(machine.index)) edge.machines.push(machine.index);
                 if (machine.recipeId > 0 && !edge.recipes.includes(machine.recipeId)) {

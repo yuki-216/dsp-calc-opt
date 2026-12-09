@@ -60,6 +60,22 @@ function format_history_time(ts) {
         : `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
 }
 
+/**
+ * 蓝图内容指纹（去重用）：只取建筑本体字段（编号/物品/模型/位置/出入连接/参数），
+ * 不含信封时间/校验等每次导出都会变的字段——同一蓝图换个导出时间再载入也算一条。
+ */
+export function blueprintFingerprint(doc) {
+    const rows = (doc?.buildings || []).map((b) => [
+        b.index, b.itemId, b.modelIndex,
+        b.localOffset?.x, b.localOffset?.y, b.localOffset?.z,
+        b.outputObjIdx ?? -1, b.inputObjIdx ?? -1,
+        b.outputToSlot ?? 0, b.inputFromSlot ?? 0,
+        b.parameters || [],
+    ]);
+    rows.sort((a, b) => a[0] - b[0]);
+    return JSON.stringify(rows);
+}
+
 export default function BlueprintViewerPage({onBack, isActive = true}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
@@ -240,13 +256,30 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
     const [history, set_history] = useState(() => {
         try {
             const parsed = JSON.parse(persistGet(HISTORY_KEY) || '[]');
-            return Array.isArray(parsed) ? parsed.filter((e) => e && typeof e.rawText === 'string') : [];
+            if (!Array.isArray(parsed)) return [];
+            // 旧条目补指纹并顺手按指纹/原文去重（保留靠前的一条）
+            const seen = new Set();
+            const out = [];
+            for (const e of parsed.filter((entry) => entry && typeof entry.rawText === 'string')) {
+                let fp = e.fp || null;
+                if (!fp) {
+                    try { fp = blueprintFingerprint(decodeBlueprint(e.rawText, true)); } catch { fp = null; }
+                }
+                const key = fp || e.rawText;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                out.push(fp ? {...e, fp} : e);
+            }
+            return out;
         } catch { return []; }
     });
-    const record_history = useCallback((rawText, name) => {
+    const record_history = useCallback((rawText, name, decodedDoc) => {
+        const fp = decodedDoc ? blueprintFingerprint(decodedDoc) : null;
         set_history((prev) => {
-            const entry = {name: name || '未命名蓝图', rawText, openedAt: Date.now()};
-            let next = [entry, ...prev.filter((e) => e.rawText !== rawText)].slice(0, 8);
+            // 已有同一蓝图（原文相同或内容指纹相同）则不重复记录，列表保持原样
+            if (prev.some((e) => e.rawText === rawText || (fp && e.fp && e.fp === fp))) return prev;
+            const entry = {name: name || '未命名蓝图', rawText, openedAt: Date.now(), ...(fp ? {fp} : {})};
+            let next = [entry, ...prev].slice(0, 8);
             while (next.length > 1 && next.reduce((sum, e) => sum + e.rawText.length, 0) > 4000000) next = next.slice(0, -1);
             try { persistSet(HISTORY_KEY, JSON.stringify(next)); } catch { /* 配额超限则本次不落盘 */ }
             return next;
@@ -271,7 +304,7 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
             set_doc({...decoded, rawText: trimmed});
             set_error(null);
             set_highlighted_indexes(null);
-            record_history(trimmed, decoded.name);
+            record_history(trimmed, decoded.name, decoded);
             set_landing_open(false);
         } catch (err) {
             set_doc(null);

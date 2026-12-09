@@ -72,6 +72,16 @@ test('过度带级会被降到最低可行等级且产量不变', () => {
     assert.ok(result.savings.delta > 0);
 });
 
+test('优化产物蓝图名加 -opt 后缀并保留原作者追加地址', () => {
+    const base = makeBlueMachineDoc();
+    const doc = {...base, author: '某玩家'};
+    const result = optimizeBlueprint(doc, ctx, {maxRounds: 1});
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    assert.equal(decoded.name, '分析测试-opt');
+    assert.equal(decoded.author, '某玩家yuki-216.github.io/dsp-calc-opt/');
+});
+
 test('只允许 [2,3] 时不会降到 Mk.I', () => {
     const doc = makeBlueMachineDoc();
     const result = optimizeBlueprint(doc, ctx, {
@@ -92,6 +102,28 @@ test('只允许 [2,3] 时不会降到 Mk.I', () => {
     }
     const belts = decoded.buildings.filter((building) => building.itemId >= 2001 && building.itemId <= 2003);
     assert.ok(belts.every((building) => building.itemId === 2002), '应统一降到 Mk.II');
+});
+
+test('当前带级不在可选集内时强制替换到可选带级（升档）', () => {
+    const base = makeBlueMachineDoc();
+    const doc = {
+        ...base,
+        buildings: base.buildings.map((building) => (building.itemId === 2003
+            ? {...building, itemId: 2001, modelIndex: 35}
+            : building)),
+    };
+    const result = optimizeBlueprint(doc, ctx, {
+        maxRounds: 1,
+        includeInserters: false,
+        beltLevels: [2, 3],
+    });
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const belts = decoded.buildings.filter((building) => building.itemId >= 2001 && building.itemId <= 2003);
+    assert.ok(belts.length >= 5);
+    assert.ok(belts.every((building) => building.itemId === 2002), '全部应强制升到可选的 Mk.II');
+    const plate = result.after.products.find((product) => product.itemId === IRON_PLATE && product.kind === 'final');
+    assert.ok(plate && Math.abs(plate.rate - 60) < 1e-6, `产量应保持 60，实际 ${plate?.rate}`);
 });
 
 test('利用率超过安全线的输入带不降级', () => {
@@ -142,6 +174,22 @@ test('分拣器按排降级并保持同排等级一致', () => {
     assert.ok(result.diff.every((entry) => entry.kind === 'inserter'));
     assert.ok(result.savings.inserterPowerKwBefore > result.savings.inserterPowerKwAfter,
         `分拣器功耗应下降：${result.savings.inserterPowerKwBefore} → ${result.savings.inserterPowerKwAfter}`);
+});
+
+test('当前分拣器等级不在可选集内时强制替换到可选等级（升档）', () => {
+    const doc = makeBlueMachineDoc();
+    const result = optimizeBlueprint(doc, ctx, {
+        maxRounds: 1,
+        includeBelts: false,
+        inserterLevels: [4],
+    });
+    assert.equal(result.ok, true, result.message);
+    const decoded = decodeBlueprint(result.blueprint, true);
+    const inserters = decoded.buildings.filter((building) => building.itemId >= 2011 && building.itemId <= 2014);
+    assert.equal(inserters.length, 2);
+    assert.ok(inserters.every((building) => building.itemId === 2014), '应全部强制升到可选的白抓');
+    const plate = result.after.products.find((product) => product.itemId === IRON_PLATE && product.kind === 'final');
+    assert.ok(plate && Math.abs(plate.rate - 60) < 1e-6, `产量应保持 60，实际 ${plate?.rate}`);
 });
 
 test('末台定向降级:只按真实残余效率降该台的分拣器', () => {

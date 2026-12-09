@@ -98,10 +98,16 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
         const changes = kind === 'power'
             ? (result.added || 0) + (result.removed || 0)
             : countChanges(beforeDoc, currentDoc, kind);
+        const levelChanges = (kind === 'belt' || kind === 'inserter')
+            ? countLevelChanges(beforeDoc, currentDoc, kind) : null;
         warnings.push(...(result.warnings || []));
         const previous = modules.find((entry) => entry.id === id);
         if (previous) {
             previous.changes += changes;
+            if (levelChanges) {
+                previous.downgrades = (previous.downgrades || 0) + levelChanges.downgrades;
+                previous.upgrades = (previous.upgrades || 0) + levelChanges.upgrades;
+            }
             previous.added = (previous.added || 0) + (result.added || 0);
             previous.removed = (previous.removed || 0) + (result.removed || 0);
             previous.iterations += result.iterations || 0;
@@ -116,6 +122,7 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
                 added: result.added || 0,
                 removed: result.removed || 0,
                 iterations: result.iterations || 0,
+                ...(levelChanges ? {downgrades: levelChanges.downgrades, upgrades: levelChanges.upgrades} : {}),
                 warnings: result.warnings || [],
                 ...(result.optimal !== undefined ? {optimal: result.optimal} : {}),
                 ...(result.lowerBound !== undefined ? {lowerBound: result.lowerBound} : {}),
@@ -197,7 +204,13 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
     }
 
     const diff = buildDiff(doc, currentDoc, ctx);
-    const encoded = encodeBlueprint(currentDoc, currentDoc.envelopeVersion ?? 1);
+    // 优化产物署名：蓝图名加 -opt 后缀；作者在原文本之后追加本项目地址（原作者保留）
+    const finalDoc = {
+        ...currentDoc,
+        name: `${currentDoc.name || ''}-opt`,
+        author: `${currentDoc.author || ''}yuki-216.github.io/dsp-calc-opt/`,
+    };
+    const encoded = encodeBlueprint(finalDoc, currentDoc.envelopeVersion ?? 1);
     const beforeCost = totalCost(doc, costs);
     const afterCost = totalCost(currentDoc, costs);
     const beforeSummary = summarize(baselineReport);
@@ -243,6 +256,30 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
     let iterations = 0;
     const warnings = [];
 
+    // 不可选带级整体替换：低于下限直接升到最小可选级（容量更大，无需试改）；
+    // 高于上限按逐格可行性降到下方最大可行可选级，不可行保持原级。流量分配不变，报告无需重算。
+    {
+        const flowByIndex = new Map(usage.map((cell) => [cell.index, cell.flow || 0]));
+        const normalizedDoc = cloneDoc(currentDoc);
+        let normalizedChanged = false;
+        for (const building of normalizedDoc.buildings) {
+            const level = beltLevelOf(building.itemId);
+            if (!level || options.beltLevels.includes(level)) continue;
+            const flow = flowByIndex.get(building.index) || 0;
+            let target = null;
+            const lowerDesc = options.beltLevels.filter((l) => l < level).sort((a, b) => b - a);
+            for (const l of lowerDesc) {
+                if (beltPhysicalSpeed(l) + EPSILON >= flow / options.safety) { target = l; break; }
+            }
+            target ??= options.beltLevels.find((l) => l > level) ?? null;
+            if (target && target !== level) {
+                setBeltLevel(normalizedDoc, building.index, target);
+                normalizedChanged = true;
+            }
+        }
+        if (normalizedChanged) currentDoc = normalizedDoc;
+    }
+
     const candidates = [];
     for (const [runId, cells] of byRun) {
         cells.sort((a, b) => a.cellIndex - b.cellIndex);
@@ -263,7 +300,10 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
             const currentCapacity = beltPhysicalSpeed(level);
             const currentUtilization = cell.flow / currentCapacity;
             if (currentUtilization > options.safety + EPSILON) {
-                targets.set(cell.index, level);
+                // 超安全线不降级；但当前级不在可选集内时仍强制升到上方最小可选级（容量更大，不断产）
+                const forced = options.beltLevels.includes(level) ? level
+                    : (options.beltLevels.find((l) => l > level) ?? level);
+                targets.set(cell.index, forced);
                 continue;
             }
             const target = lowestFeasibleLevel(options.beltLevels, level, cell.flow, options.safety);
@@ -287,7 +327,7 @@ function optimizeBelts(doc, report, ctx, baselineFinals, options) {
             }
             stretchStart = i + 1;
         }
-        hasDowngrade = cells.some((cell, i) => targets.get(cell.index) < levels[i]);
+        hasDowngrade = cells.some((cell, i) => targets.get(cell.index) !== levels[i]);
         if (!feasible || !hasDowngrade) continue;
         candidates.push({runId, cells, targets, currentLevel});
     }
@@ -399,6 +439,33 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         .map((entry) => [entry.index, entry]));
     const buildingById = new Map(doc.buildings.map((building) => [building.index, building]));
 
+    // 不可选分拣器等级整体替换：低于下限升到最小可选级；高于上限按各自分拣器流量降到最大可行可选级，
+    // 仍不可行则升到上方最小可选级。流量分配不变，报告无需重算。
+    {
+        const normalizedDoc = cloneDoc(currentDoc);
+        let normalizedChanged = false;
+        for (const building of normalizedDoc.buildings) {
+            if (!isInserter(building)) continue;
+            const level = building.itemId - INSERTER_ITEM_BASE;
+            if (options.inserterLevels.includes(level)) continue;
+            const flow = usageById.get(building.index)?.flow || 0;
+            const distanceInfo = inserterDistance(building.parameters || []);
+            const beltLevel = connectedBeltLevel(building, buildingById);
+            let target = null;
+            const lowerDesc = options.inserterLevels.filter((l) => l < level).sort((a, b) => b - a);
+            for (const l of lowerDesc) {
+                if (inserterCapacity(INSERTER_ITEM_BASE + l, distanceInfo.distance, beltLevel) + EPSILON >= flow / options.safety) { target = l; break; }
+            }
+            target ??= options.inserterLevels.find((l) => l > level) ?? null;
+            if (target && target !== level) {
+                building.itemId = INSERTER_ITEM_BASE + target;
+                building.modelIndex = ITEM_MODEL_INDEX[building.itemId] ?? building.modelIndex;
+                normalizedChanged = true;
+            }
+        }
+        if (normalizedChanged) currentDoc = normalizedDoc;
+    }
+
     // 确定性批量降级：入选组已要求组内利用率全 ≤ 安全线且目标等级可行，降级不改变流量分配，
     // 故整批直接应用 + 一次终检；失败才落回下面逐组试改。
     let batchAccepted = false;
@@ -421,14 +488,12 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
             const currentLevels = new Set(members.map((building) => building.itemId - INSERTER_ITEM_BASE));
             if (currentLevels.size !== 1) continue;
             const currentLevel = [...currentLevels][0];
-            if (!options.inserterLevels.includes(currentLevel)) continue;
             const flows = group.indexes.map((index) => usageById.get(index));
             if (flows.some((entry) => !entry)) continue;
-            if (flows.some((entry) => entry.utilization > options.safety + EPSILON)) continue;
-            const target = lowestFeasibleInserterLevel(
+            const target = inserterGroupTarget(
                 options.inserterLevels, currentLevel, flows, members, doc, options.safety, options.sizingCache,
             );
-            if (!target || target >= currentLevel) continue;
+            if (!target) continue;
             plans.push({indexes: group.indexes, target});
         }
         if (plans.length > 1) {
@@ -468,16 +533,14 @@ function optimizeInserters(doc, report, ctx, baselineFinals, options) {
         const currentLevels = new Set(members.map((building) => building.itemId - INSERTER_ITEM_BASE));
         if (currentLevels.size !== 1) continue; // 同排混合等级不自动处理
         const currentLevel = [...currentLevels][0];
-        if (!options.inserterLevels.includes(currentLevel)) continue;
 
         const flows = group.indexes.map((index) => usageById.get(index));
         if (flows.some((entry) => !entry)) continue; // 未测到流量，跳过
-        if (flows.some((entry) => entry.utilization > options.safety + EPSILON)) continue;
 
-        const target = lowestFeasibleInserterLevel(
+        const target = inserterGroupTarget(
             options.inserterLevels, currentLevel, flows, members, doc, options.safety, options.sizingCache,
         );
-        if (!target || target >= currentLevel) continue;
+        if (!target) continue;
 
         const trial = cloneDoc(currentDoc);
         for (const index of group.indexes) {
@@ -570,7 +633,6 @@ export function optimizePartialMachineInserters(doc, report, ctx, baselineFinals
             byLevel.get(level).push(inserter);
         }
         for (const [currentLevel, members] of byLevel) {
-            if (!options.inserterLevels.includes(currentLevel)) continue;
             const flows = members.map((building) => usageById.get(building.index));
             if (flows.some((entry) => !entry)) continue;
             const adjustedFlows = flows.map((entry) => ({
@@ -578,13 +640,20 @@ export function optimizePartialMachineInserters(doc, report, ctx, baselineFinals
                 flow: (entry.flow || 0) * rateRatio,
             }));
             if (!adjustedFlows.some((entry) => (entry.flow || 0) > 1e-9)) continue;
-            if (adjustedFlows.some((entry) => entry.capacity > 0
-                && entry.flow / entry.capacity > options.safety + EPSILON)) continue;
-            const targetLevel = lowestFeasibleInserterLevel(
+            let targetLevel = lowestFeasibleInserterLevel(
                 options.inserterLevels, currentLevel, adjustedFlows, members, currentDoc,
                 options.safety, options.sizingCache,
             );
-            if (!targetLevel || targetLevel >= currentLevel) continue;
+            if (!targetLevel) {
+                // 无可行降级；当前级不在可选集内时强制升到上方最小可选级（容量更大，仍走保产试算）
+                if (!options.inserterLevels.includes(currentLevel)) {
+                    targetLevel = options.inserterLevels.find((level) => level > currentLevel) ?? null;
+                }
+                if (!targetLevel) continue;
+            } else if (adjustedFlows.some((entry) => entry.capacity > 0
+                && entry.flow / entry.capacity > options.safety + EPSILON)) {
+                continue;
+            }
 
             const trial = cloneDoc(currentDoc);
             for (const inserter of members) {
@@ -666,6 +735,22 @@ function lowestFeasibleInserterLevel(allowed, currentLevel, flows, members, doc,
     return null;
 }
 
+/**
+ * 整排分拣器目标等级：有可行降级时要求当前利用率全 ≤ 安全线后降级；
+ * 当前级不在可选集内且无可行降级时，强制升到上方最小可选级（容量更大必可行）。
+ */
+function inserterGroupTarget(allowed, currentLevel, flows, members, doc, safety, cache = null) {
+    const feasible = lowestFeasibleInserterLevel(allowed, currentLevel, flows, members, doc, safety, cache);
+    if (feasible) {
+        if (flows.some((entry) => entry.utilization > safety + EPSILON)) return null;
+        return feasible;
+    }
+    if (!allowed.includes(currentLevel)) {
+        return allowed.find((level) => level > currentLevel) ?? null;
+    }
+    return null;
+}
+
 function connectedBeltLevel(inserter, byIndex) {
     for (const index of [inserter.inputObjIdx, inserter.outputObjIdx]) {
         const target = byIndex.get(index);
@@ -699,11 +784,19 @@ function roundHalf(value) {
 }
 
 function lowestFeasibleLevel(allowed, currentLevel, flow, safety) {
-    const lower = allowed.filter((level) => level < currentLevel).sort((a, b) => a - b);
-    for (const level of lower) {
+    const sorted = [...allowed].sort((a, b) => a - b);
+    if (sorted.includes(currentLevel)) {
+        for (const level of sorted.filter((l) => l < currentLevel)) {
+            if (beltPhysicalSpeed(level) + EPSILON >= flow / safety) return level;
+        }
+        return currentLevel;
+    }
+    // 不在可选集内：优先降到下方最大的可行可选级，否则强制升到上方最小可选级（容量更大必可行）
+    const lowerDesc = sorted.filter((l) => l < currentLevel).sort((a, b) => b - a);
+    for (const level of lowerDesc) {
         if (beltPhysicalSpeed(level) + EPSILON >= flow / safety) return level;
     }
-    return currentLevel;
+    return sorted.find((l) => l > currentLevel) ?? currentLevel;
 }
 
 function finalRates(report) {
@@ -734,6 +827,22 @@ function cloneDoc(doc) {
             localOffset2: {...building.localOffset2},
         })),
     };
+}
+
+function countLevelChanges(beforeDoc, afterDoc, kind) {
+    const beforeByIndex = new Map(beforeDoc.buildings.map((building) => [building.index, building]));
+    const levelOf = kind === 'belt' ? beltLevelOf : (itemId) => itemId - INSERTER_ITEM_BASE;
+    let downgrades = 0;
+    let upgrades = 0;
+    for (const building of afterDoc.buildings) {
+        const before = beforeByIndex.get(building.index);
+        if (!before || before.itemId === building.itemId) continue;
+        const beforeLevel = levelOf(before.itemId);
+        const afterLevel = levelOf(building.itemId);
+        if (afterLevel < beforeLevel) downgrades += 1;
+        else if (afterLevel > beforeLevel) upgrades += 1;
+    }
+    return {downgrades, upgrades};
 }
 
 function countChanges(beforeDoc, afterDoc, kind) {
