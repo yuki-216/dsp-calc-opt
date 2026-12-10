@@ -32,7 +32,7 @@ function NeedItem({item, count, set_needs_list}) {
         <ItemIcon item={item}/>
         <span className="ms-1 me-2">x</span>
         <div className="input-group input-group-sm w-fit d-inline-flex">
-            <input type="text" className={`form-control form-control-sm w-6em ${count < 0 ? 'text-supply' : ''}`}
+            <input type="text" className={`form-control form-control-sm ${count < 0 ? 'text-supply' : ''} needs-count-input`} style={{width: '4.5em', flex: '0 0 auto'}}
                    title="负数需求表示外部供给"
                    value={editing !== null ? editing : count}
                    onChange={edit_count} onBlur={blur_count}/>

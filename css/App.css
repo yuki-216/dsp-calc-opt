@@ -87,8 +87,9 @@ body > .app-shell {
 }
 
 .ore-input {
-    /* 刚好显示格式化值（最长约 2147.12/s 一类 9 字符），再宽纯占地 */
-    width: 82px;
+    /* 按精简数字的宽度（5.74G / 253.65M 一类 5-7 字符）：再宽纯占地；
+       编辑时原始数值更长会在框内横向滚动，不影响显示 */
+    width: 68px;
     text-align: right;
 }
 
@@ -127,7 +128,8 @@ body > .app-shell {
 }
 
 .optim-weight-input {
-    width: 68px;
+    /* 无增产剂加权百分比（0.1 一类短数值）：够显示个位整数带一位小数即可 */
+    width: 52px;
     text-align: right;
 }
 
@@ -139,6 +141,12 @@ body > .app-shell {
 /* 需求数量输入框 */
 .w-6em {
     width: 6em;
+}
+
+/* 已添加需求的数量框：定宽不参与 input-group 拉伸（5 位数字空间，与「添加」框同口径） */
+.needs-count-input {
+    width: 5em;
+    flex: 0 0 auto;
 }
 
 /* 负数需求 = 外部供给 */

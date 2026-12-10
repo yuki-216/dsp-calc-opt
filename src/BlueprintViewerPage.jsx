@@ -458,52 +458,6 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                 换蓝图
                             </button>
                         )}
-                        {landingOpen && (
-                            <div className="bp-landing" onDragOver={(e) => e.preventDefault()} onDrop={handle_drop}>
-                                <div className="bp-landing-card">
-                                    <h2>预览戴森球计划蓝图</h2>
-                                    <p className="bp-landing-sub">粘贴从游戏复制的蓝图代码，或者把蓝图 .txt 文件拖到这里。</p>
-                                    <textarea
-                                        className="bp-landing-code"
-                                        placeholder="BLUEPRINT:…"
-                                        value={landingInput}
-                                        onChange={(e) => set_landing_input(e.target.value)}
-                                        spellCheck={false}
-                                    />
-                                    <div className="bp-landing-row">
-                                        <button type="button" className="btn btn-info btn-sm" onClick={handle_paste_clipboard}>从剪贴板粘贴</button>
-                                        <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => fileInputRef.current?.click()}>选择文件</button>
-                                        {landingInput.trim() && (
-                                            <button type="button" className="btn btn-primary btn-sm" onClick={() => load_text(landingInput, '粘贴蓝图')}>载入</button>
-                                        )}
-                                        <span className="text-muted ssmall" style={{marginLeft: 'auto'}}>支持到游戏 {game_info?.game_data?.game_version || ''}</span>
-                                    </div>
-                                    {history.length > 0 && (
-                                        <>
-                                            <div className="bp-landing-history-head">
-                                                <span className="text-muted ssmall">最近打开</span>
-                                                <button type="button" className="bp-history-clear" onClick={clear_history}>清空记录</button>
-                                            </div>
-                                            <div className="bp-landing-history">
-                                                {history.map((entry, i) => (
-                                                    <button key={i} type="button" className="bp-history-item" onClick={() => load_text(entry.rawText, '最近打开')}>
-                                                        <FaCubes className="text-secondary"/>
-                                                        <span className="bp-history-name">{entry.name || '未命名蓝图'}</span>
-                                                        <span className="bp-history-time">{format_history_time(entry.openedAt)}</span>
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </>
-                                    )}
-                                    <div className="d-flex align-items-center gap-2 mt-2">
-                                        <span className="text-muted ssmall flex-grow-1">只保存在这台设备的浏览器里。</span>
-                                        {doc && (
-                                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(false)}>返回预览</button>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
                 {doc && (
                     <>
                         <span className="fw-bold" title={`游戏版本 ${doc.gameVersion || '未知'}`}>
@@ -559,6 +513,52 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                 onChange={handle_file}
             />
             <div className={`bp-workbench${dockCollapsed ? ' is-collapsed' : ''}${dockHoverOpen ? ' is-hover-open' : ''}`}>
+                {landingOpen && (
+                    <div className="bp-landing" onDragOver={(e) => e.preventDefault()} onDrop={handle_drop}>
+                        <div className="bp-landing-card">
+                            <h2>预览戴森球计划蓝图</h2>
+                            <p className="bp-landing-sub">粘贴从游戏复制的蓝图代码，或者把蓝图 .txt 文件拖到这里。</p>
+                            <textarea
+                                className="bp-landing-code"
+                                placeholder="BLUEPRINT:…"
+                                value={landingInput}
+                                onChange={(e) => set_landing_input(e.target.value)}
+                                spellCheck={false}
+                            />
+                            <div className="bp-landing-row">
+                                <button type="button" className="btn btn-info btn-sm" onClick={handle_paste_clipboard}>从剪贴板粘贴</button>
+                                <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => fileInputRef.current?.click()}>选择文件</button>
+                                {landingInput.trim() && (
+                                    <button type="button" className="btn btn-primary btn-sm" onClick={() => load_text(landingInput, '粘贴蓝图')}>载入</button>
+                                )}
+                                <span className="text-muted ssmall" style={{marginLeft: 'auto'}}>支持到游戏 {game_info?.game_data?.game_version || ''}</span>
+                            </div>
+                            {history.length > 0 && (
+                                <>
+                                    <div className="bp-landing-history-head">
+                                        <span className="text-muted ssmall">最近打开</span>
+                                        <button type="button" className="bp-history-clear" onClick={clear_history}>清空记录</button>
+                                    </div>
+                                    <div className="bp-landing-history">
+                                        {history.map((entry, i) => (
+                                            <button key={i} type="button" className="bp-history-item" onClick={() => load_text(entry.rawText, '最近打开')}>
+                                                <FaCubes className="text-secondary"/>
+                                                <span className="bp-history-name">{entry.name || '未命名蓝图'}</span>
+                                                <span className="bp-history-time">{format_history_time(entry.openedAt)}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+                            <div className="d-flex align-items-center gap-2 mt-2">
+                                <span className="text-muted ssmall flex-grow-1">只保存在这台设备的浏览器里。</span>
+                                {doc && (
+                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(false)}>返回预览</button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
                 <div className="bp-canvascol">
                     <div className="bp-canvas-wrap">
                         <div style={{display: mainView === 'preview' ? 'flex' : 'none', flex: 1, minHeight: 0, position: 'relative'}}>
