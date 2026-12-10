@@ -28,4 +28,6 @@ test('expandLaunchNeeds 把伪项并入弹射物需求并移除伪项', () => {
     );
     assert.deepEqual(expandLaunchNeeds({'火箭发射': 7.5}), {'小型运载火箭': 7.5});
     assert.deepEqual(expandLaunchNeeds({'太阳帆发射': 0, '铁块': 30}), {'铁块': 30});
+    // 已矿化发射项不展开（视为外部发射供给）
+    assert.deepEqual(expandLaunchNeeds({'太阳帆发射': 60}, new Set(['太阳帆发射'])), {});
 });

@@ -25,13 +25,16 @@ export function launchDeviceCount(rate, launchName, sprayLevel = 0) {
     return Math.ceil(value / (spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel)));
 }
 
-/** 把需求字典中的发射伪项并入对应弹射物需求（伪项本身不入引擎），返回新字典 */
-export function expandLaunchNeeds(needsDict) {
+/** 把需求字典中的发射伪项并入对应弹射物需求（伪项本身不入引擎），返回新字典。
+ * 已矿化（视为原矿）的发射项不展开：视为外部发射供给（与正常行矿化后隐藏、走外部输入同口径）。 */
+export function expandLaunchNeeds(needsDict, mineralizedLaunchNames = null) {
     const merged = {...(needsDict || {})};
     for (const [launchName, spec] of Object.entries(LAUNCH_ITEMS)) {
         const rate = Number(merged[launchName]) || 0;
         delete merged[launchName];
-        if (rate > 0) merged[spec.bulletName] = (Number(merged[spec.bulletName]) || 0) + rate;
+        if (rate > 0 && !mineralizedLaunchNames?.has(launchName)) {
+            merged[spec.bulletName] = (Number(merged[spec.bulletName]) || 0) + rate;
+        }
     }
     return merged;
 }

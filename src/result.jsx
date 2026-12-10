@@ -634,7 +634,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
     };
 
     // 置顶电力行（如果选择了燃料且有电力需求）
-    if (selectedFuel && selectedFuel !== "无" && total_power_demand > 0) {
+    if (selectedFuel && selectedFuel !== "无" && total_power_demand > 0 && !("电力" in mineralize_list)) {
         const totalEnergy = total_power_demand;
         const fuelRecipe = getFuelRecipe(selectedFuel, game_data);
         if (fuelRecipe) {
@@ -658,7 +658,29 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
 
             result_table_rows.unshift(
                 <tr key="__power__" className="table-info">
-                    <td></td>
+                    {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
+                    <td>
+                        <div className="d-flex gap-1">
+                            {is_compact ? (
+                                <button className="btn btn-sm ssmall mineralize-btn btn-primary"
+                                        onClick={() => mineralize("电力")}
+                                        title="视为原矿">
+                                    <FaTimes/>
+                                </button>
+                            ) : (
+                                <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
+                                        onClick={() => mineralize("电力")}>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                                </button>
+                            )}
+                            <button className="btn btn-sm btn-outline-secondary ssmall"
+                                    onClick={() => openInNewTab("电力", totalEnergy)}
+                                    title="在新窗口计算（视为原矿）">
+                                <FaExternalLinkAlt/>
+                            </button>
+                        </div>
+                    </td>
                     <td>
                         <div className="d-flex align-items-center text-nowrap">
                             <ItemIcon item="电力" tooltip={is_compact}/>
@@ -684,7 +706,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             </div>
                         </div>
                     </td>
-                    <td>
+                    <td className="text-center">
                         {fuelRecipeIndex >= 0 && (
                             <ProModeSelect recipe_id={fuelRecipeIndex} onChange={changeFuelProMode}
                                            choice={fuelScheme?.增产模式 || 0}/>
@@ -707,12 +729,13 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         }
     }
 
-    // 发射目标行（置于电力行之后；仅当添加列表中选入对应发射项时显示，速率即发射项需求量）
+    // 发射目标行（置于电力行之后；仅当添加列表中选入对应发射项时显示，速率即发射项需求量；矿化时与正常行一致隐藏）
     {
         const launchRow = (launchName, rowKey) => {
             const spec = LAUNCH_ITEMS[launchName];
             const rate = Number(needs_list?.[launchName]) || 0;
             if (!(rate > 0)) return null;
+            if (launchName in mineralize_list) return null;
             const recipeId = item_data[spec.bulletName]?.[scheme_data.item_recipe_choices?.[spec.bulletName]];
             const schemeRecipe = recipeId !== undefined ? scheme_data.scheme_for_recipe?.[recipeId] : null;
             const sprayLevel = schemeRecipe?.['增产剂等级'] || 0;
@@ -725,7 +748,29 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             };
             return (
                 <tr key={rowKey} className="table-info">
-                    <td></td>
+                    {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
+                    <td>
+                        <div className="d-flex gap-1">
+                            {is_compact ? (
+                                <button className="btn btn-sm ssmall mineralize-btn btn-primary"
+                                        onClick={() => mineralize(launchName)}
+                                        title="视为原矿">
+                                    <FaTimes/>
+                                </button>
+                            ) : (
+                                <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
+                                        onClick={() => mineralize(launchName)}>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                                </button>
+                            )}
+                            <button className="btn btn-sm btn-outline-secondary ssmall"
+                                    onClick={() => openInNewTab(launchName, rate)}
+                                    title="在新窗口计算（视为原矿）">
+                                <FaExternalLinkAlt/>
+                            </button>
+                        </div>
+                    </td>
                     <td>
                         <div className="d-flex align-items-center text-nowrap">
                             <ItemIcon item={launchName} tooltip={is_compact}/>
@@ -758,8 +803,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             </div>
                         </div>
                     </td>
-                    {/* 发射只能加速：强制模式走 ProModeSelect 原生单选项渲染，不回写弹射物配方方案 */}
-                    <td>
+                    {/* 发射只能加速：强制模式走 ProModeSelect 原生单选项渲染，与只能加速配方同口径 */}
+                    <td className="text-center">
                         <ProModeSelect recipe_id={recipeId} choice={1} onChange={() => {}}
                                        forcedOptions={[{value: 1, label: "加速", className: pro_mode_class[1]}]}/>
                     </td>

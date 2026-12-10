@@ -203,7 +203,7 @@ export function ContextProvider({children}) {
     const engineCalculate = useMemo(() => {
         return async function(needs_dict) {
             // needs_dict 格式: {物品名: 数量}；发射速率目标（scheme_data.launch_rates）并入对应弹射物需求
-            const mergedNeeds = expandLaunchNeeds(needs_dict);
+            const mergedNeeds = expandLaunchNeeds(needs_dict, new Set(Object.keys(settings?.mineralize_list || {})));
             // 需求为空时清除错误
             if (Object.keys(mergedNeeds).length === 0) {
                 setTimeout(() => setCalculationError(null), 0);
@@ -247,7 +247,7 @@ export function ContextProvider({children}) {
                 return null;
             }
         };
-    }, [engine, game_info, scheme_data]);
+    }, [engine, game_info, scheme_data, settings]);
 
     // 燃料选择状态（从 scheme_data 中读取）
     const selected_fuel = scheme_data.selected_fuel || "无";
