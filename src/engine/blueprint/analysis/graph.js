@@ -13,6 +13,7 @@ import {
     resolveProductionMode, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS,
     WHITE_INSERTER_ITEM_ID,
     beltLevelOfItem, buildingCategory, inserterDistance, inserterLevelOfItem, inserterCapacity,
+    PRODUCTION_MODE, launcherBulletItemId, launcherBaseRate,
     recipeFullRates,
 } from './rules.js';
 
@@ -161,7 +162,7 @@ export function buildAnalysisGraph(doc, ctx) {
                 {buildingIndex: b.index},
             );
         }
-        if (category === 'power' || category === 'monitor' || category === 'defense') {
+        if (category === 'power' || category === 'monitor' || category === 'defense' || category === 'foundation') {
             ignored.push({index: b.index, itemId: b.itemId, category});
             if (isConnected(b)) {
                 warnings.push({
@@ -170,6 +171,28 @@ export function buildAnalysisGraph(doc, ctx) {
                     indexes: [b.index],
                 });
             }
+            continue;
+        }
+
+        if (category === 'launcher') {
+            // 电磁弹射器/垂直发射井：消耗弹射物并发射，按最终产物类设备建模（合成机器，耗弹射物、发射即最终产物）
+            const bulletItemId = launcherBulletItemId(b.itemId);
+            graph.machines.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                recipeId: 0,
+                recipe: null,
+                machineSpeed: 1,
+                productionMode: PRODUCTION_MODE.SPEED,
+                craftsPerMinute: launcherBaseRate(b.itemId),
+                baseInputs: [{itemId: bulletItemId, perCraft: 1}],
+                baseOutputs: [],
+                inputPorts: [],
+                outputPorts: [],
+                rate: 1,
+                launcher: {bulletItemId},
+            });
             continue;
         }
 

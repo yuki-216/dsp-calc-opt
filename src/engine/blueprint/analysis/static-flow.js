@@ -17,7 +17,7 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    MAX_STACK_LAYERS, PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES,
+    MAX_STACK_LAYERS, PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES, launchAccMilli,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
 import {buildRunGraph} from './run-graph.js';
@@ -152,6 +152,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         bottlenecks: flow.bottlenecks,
         produced: flow.produced,
         consumed: flow.consumed,
+        launched: flow.launched,
         externalSupply: flow.externalSupply,
         groundExit: flow.groundExit,
         stationIn: flow.stationIn,
@@ -676,6 +677,12 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
             } else {
                 productMultiplier = effect.product;
             }
+            effectApplied = true;
+        }
+
+        // 发射器：喷涂加速走 Cargo.accTableMilli（与通用增产剂速度乘区不同，等级 3 为 1.75 而非 2.0）
+        if (machine.launcher && sprayed && sprayInfo.level > 0) {
+            speedMultiplier = 1 + launchAccMilli(sprayInfo.level);
             effectApplied = true;
         }
 
@@ -1266,6 +1273,7 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
 
     const produced = new Map();
     const consumed = new Map();
+    const launched = new Map();
     for (const machine of machines) {
         const effect = effects.get(machine.index);
         for (const [itemId, full] of effect.fullInputs) {
@@ -1274,11 +1282,17 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
         for (const [itemId, full] of effect.fullOutputs) {
             produced.set(itemId, (produced.get(itemId) || 0) + full * machine.rate);
         }
+        if (machine.launcher) {
+            for (const [itemId, full] of effect.fullInputs) {
+                launched.set(itemId, (launched.get(itemId) || 0) + full * machine.rate);
+            }
+        }
     }
 
     return {
         produced,
         consumed,
+        launched,
         externalSupply: pass.externalSupply,
         groundExit: pass.groundExit,
         stationIn: pass.stationIn,

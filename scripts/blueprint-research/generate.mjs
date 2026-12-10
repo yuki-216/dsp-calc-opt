@@ -24,7 +24,6 @@ const COLL = path.join(ROOT, 'TTenYX全流程蓝图包v9.7');
 const TOP = path.join(ROOT, '全站Top300');
 const records = JSON.parse(fs.readFileSync(RECORDS, 'utf8'));
 const manifest = MANIFEST ? JSON.parse(fs.readFileSync(MANIFEST, 'utf8')) : [];
-const manifestById = new Map(manifest.map(m=>[m.id, m]));
 const manifestByRel = new Map((manifest||[]).filter(m=>m.rel).map(m=>[m.rel, m]));
 
 const FAIL_EXPLAIN = {

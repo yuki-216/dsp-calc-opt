@@ -32,7 +32,6 @@ for (const f of allMd) {
   if (m) docByRel.set(m[1].trim(), f);
 }
 const esc=(s)=>String(s==null?'':s).replace(/\|/g,'\\|').replace(/\n/g,' ');
-const cnt=(r,name)=> (r.itemCounts||{})[name]||0;
 const cntHas=(r,k)=>Object.entries(r.itemCounts||{}).filter(([k2])=>k2.includes(k)).reduce((a,[,v])=>a+v,0);
 
 function deepSection(r){

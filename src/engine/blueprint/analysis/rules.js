@@ -12,7 +12,36 @@ export const WHITE_INSERTER_ITEM_ID = 2014;
 export const SPLITTER_ITEM_ID = 2020;
 export const MONITOR_ITEM_ID = 2030;
 export const PILER_ITEM_ID = 2040;
-export const STORAGE_ITEM_IDS = [2101, 2102];
+export const STORAGE_ITEM_IDS = [2101, 2102, 2106];
+export const FOUNDATION_ITEM_ID = 1131;
+export const EJECTOR_ITEM_ID = 2311;
+export const SILO_ITEM_ID = 2312;
+
+/** 发射器弹射物：电磁弹射器吃太阳帆、垂直发射井吃小型运载火箭 */
+export const LAUNCHER_BULLET_ITEM_ID = {2311: 1501, 2312: 1503};
+
+/**
+ * 发射器基础发射速率（件/min，未喷涂、满功率）。
+ * 反编译口径：EjectorDesc chargeFrame=60/coldFrame=60、SiloDesc 240/240，
+ * ItemProto 显示速率 = 3600/(chargeFrame+coldFrame)；语料命名互证（37.5 小火箭 = 5 台×7.5）。
+ */
+export const LAUNCHER_BASE_RATE = {2311: 3600 / (60 + 60), 2312: 3600 / (240 + 240)};
+
+/** Cargo.accTableMilli（喷涂增产使发射充放电加速的加成表，增产等级 0..10） */
+export const LAUNCH_ACC_TABLE_MILLI = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5];
+
+export function launcherBulletItemId(itemId) {
+    return LAUNCHER_BULLET_ITEM_ID[itemId] || 0;
+}
+
+export function launcherBaseRate(itemId) {
+    return LAUNCHER_BASE_RATE[itemId] || 0;
+}
+
+export function launchAccMilli(level) {
+    const index = Math.max(0, Math.min(10, Math.floor(level) || 0));
+    return LAUNCH_ACC_TABLE_MILLI[index];
+}
 export const STATION_ITEM_IDS = [2103, 2104];
 export const ORBITAL_COLLECTOR_ITEM_ID = 2105;
 export const STORAGE_TANK_ITEM_ID = 2106;
@@ -158,7 +187,7 @@ export class AnalysisError extends Error {
 /**
  * 建筑分类（只看 itemId；机器/其它由 graph.js 结合 recipeId 与连接再判定）
  * @param {number} itemId
- * @returns {'belt'|'inserter'|'piler'|'splitter'|'monitor'|'sprayer'|'station'|'storage'|'orbital-collector'|'storage-tank'|'dispenser'|'power'|'extractor'|'fractionator'|'lab'|'defense'|'unknown'}
+ * @returns {'belt'|'inserter'|'piler'|'splitter'|'monitor'|'sprayer'|'station'|'storage'|'orbital-collector'|'storage-tank'|'dispenser'|'power'|'extractor'|'fractionator'|'lab'|'defense'|'foundation'|'launcher'|'unknown'}
  */
 export function buildingCategory(itemId) {
     if (BELT_ITEM_IDS.includes(itemId)) return 'belt';
@@ -177,6 +206,8 @@ export function buildingCategory(itemId) {
     if (itemId === FRACTIONATOR_ITEM_ID) return 'fractionator';
     if (LAB_ITEM_IDS.includes(itemId)) return 'lab';
     if (itemId >= DEFENSE_ITEM_MIN && itemId <= DEFENSE_ITEM_MAX) return 'defense';
+    if (itemId === EJECTOR_ITEM_ID || itemId === SILO_ITEM_ID) return 'launcher';
+    if (itemId === FOUNDATION_ITEM_ID) return 'foundation';
     return 'unknown';
 }
 

@@ -200,7 +200,7 @@ for (const f of files) {
     rec.bytes = text.length;
     const t0 = Date.now();
     let doc = null, decodeErr = null;
-    try { doc = decodeBlueprint(text); } catch(e){ decodeErr = e; try { doc = decodeBlueprint(text,false);} catch(e2){} }
+    try { doc = decodeBlueprint(text); } catch(e){ decodeErr = e; try { doc = decodeBlueprint(text,false);} catch { /* 宽松模式也失败：doc 保持 null，走 decodeError 分支 */ } }
     rec.decodeMs = Date.now()-t0;
     if (!doc) { rec.decodeError = String(decodeErr && decodeErr.message || decodeErr); records.push(rec); continue; }
     rec.strictOk = !decodeErr;

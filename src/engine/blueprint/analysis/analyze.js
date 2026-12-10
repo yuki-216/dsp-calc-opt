@@ -156,6 +156,15 @@ function analyzeBlueprint(doc, ctx) {
             : analyzeCollision(graph, {catalog: ctx.colliderCatalog});
         if (collision) graph.warnings.push(...collision.warnings);
 
+        const launched = [...(flow.launched?.entries() || [])]
+            .filter(([, rate]) => rate > 1e-9)
+            .map(([itemId, rate]) => ({
+                itemId,
+                itemName: ctx.items.get(itemId)?.Name || String(itemId),
+                perMinute: rate,
+            }));
+        diagnostics.launched = launched;
+
         const products = buildProducts({
             produced: flow.produced,
             consumed: flow.consumed,
@@ -169,6 +178,7 @@ function analyzeBlueprint(doc, ctx) {
         return buildSuccessReport({
             graph,
             products,
+            launched,
             bottlenecks: flow.bottlenecks,
             spray: {level: spray.level, sources: spray.sources, usage: diagnostics.sprayerUsage},
             power,

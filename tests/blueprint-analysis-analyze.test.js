@@ -5,7 +5,7 @@ import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
 import {ANALYSIS_ERROR} from '../src/engine/blueprint/analysis/rules.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
-    makeDoc, belt, inserter, machine, station,
+    makeDoc, belt, inserter, machine, station, sprayer,
 } from './helpers/blueprint-fixture.js';
 
 const ctx = createVanillaAnalysisContext();
@@ -48,6 +48,26 @@ test('分流器参与物流 → 不支持建筑', () => {
         {...belt(2, {x: 1, y: 0}), itemId: 2020, modelIndex: 38},
     ]);
     assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.UNSUPPORTED_BUILDING);
+});
+
+
+test('地基 1131 被连接引用 → 忽略不阻塞分析', () => {
+    const doc = makeDoc([
+        belt(1, {parameters: [IRON_ORE, 0], output: 2}),
+        {...belt(2, {x: 1, y: 0}), itemId: 1131, modelIndex: 500},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+});
+
+test('储液罐 2106 作为仓储端点 → 不再整图拒绝', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2106},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
 });
 
 test('未连接的分流器被忽略，不阻塞分析', () => {
@@ -126,4 +146,41 @@ test('物流塔供应槽输入原料：C>R 不产生剩余产物', () => {
     assert.equal(product.kind, 'final');
     assert.ok(Math.abs(product.rate - 60) < 1e-6, `实际 ${product.rate}`);
     assert.equal(report.products.some((entry) => entry.itemId === IRON_ORE), false);
+});
+
+test('电磁弹射器 2311：太阳帆外部供给 → 发射 30/min', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [1501, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2311},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.deepEqual(report.launched, [{itemId: 1501, itemName: '太阳帆', perMinute: 30}]);
+});
+
+test('垂直发射井 2312：火箭外部供给 → 发射 7.5/min', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [1503, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2312},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.deepEqual(report.launched, [{itemId: 1503, itemName: '小型运载火箭', perMinute: 7.5}]);
+});
+
+test('喷涂太阳帆喂弹射器：Mk.III 发射速率 ×1.75 = 52.5/min', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [1501, 0], output: 2}),
+        belt(2, {x: 1, y: 0}),
+        inserter(3, {from: 2, to: 4, x: 2, y: 0, x2: 3, y2: 0}),
+        {...machine(4, {x: 3, y: 0}), itemId: 2311},
+        sprayer(9, {x: 0, y: 0}),
+        belt(8, {x: 5, y: 0, parameters: [1143, 0], output: 9}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.equal(report.launched.length, 1);
+    assert.equal(report.launched[0].perMinute, 52.5);
 });
