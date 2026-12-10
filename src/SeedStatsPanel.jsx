@@ -192,13 +192,13 @@ export default function SeedStatsPanel({ isActive, starNum, onViewStats }) {
                 <>
                     <p className="stats-panel-desc">遍历全部种子，按恒星数量分组计算统计期望（1倍资源）</p>
                     <div className="stats-buttons">
-                        <button className="stats-btn primary" onClick={handleStart} disabled={busy || isRunning} title="从头开始计算（清空进度和已有均值，新数据从零累加）">
+                        <button className="btn btn-sm btn-primary" onClick={handleStart} disabled={busy || isRunning} title="从头开始计算（清空进度和已有均值，新数据从零累加）">
                             <FaPlay /> 开始
                         </button>
-                        <button className="stats-btn danger" onClick={handleStop} disabled={busy || !isRunning} title="优雅停止计算">
+                        <button className="btn btn-sm btn-outline-danger" onClick={handleStop} disabled={busy || !isRunning} title="优雅停止计算">
                             <FaStop /> 停止
                         </button>
-                        <button className="stats-btn" onClick={handleResume} disabled={busy || isRunning || !hasProgress} title="从上次完成的下一颗继续（保留已有均值继续累加）">
+                        <button className="btn btn-sm btn-secondary" onClick={handleResume} disabled={busy || isRunning || !hasProgress} title="从上次完成的下一颗继续（保留已有均值继续累加）">
                             <FaRedo /> 恢复
                         </button>
                     </div>
@@ -226,9 +226,9 @@ export default function SeedStatsPanel({ isActive, starNum, onViewStats }) {
                 {maxRelErr !== null && (
                     <div className="stats-rel-err">
                         星区汇总最大相对误差: <strong>{(maxRelErr.value * 100).toFixed(2)}%</strong>
-                        {maxRelErr.value < CONVERGENCE_THRESHOLD && <span className="badge-ok"> ✓ 已收敛</span>}
-                        {maxRelErr.value >= CONVERGENCE_THRESHOLD && maxRelErr.value < WARNING_THRESHOLD && <span className="badge-warn"> ⚠ 接近</span>}
-                        {maxRelErr.value >= WARNING_THRESHOLD && <span className="badge-bad"> ✗ 需更多样本</span>}
+                        {maxRelErr.value < CONVERGENCE_THRESHOLD && <span className="badge-ok">已收敛</span>}
+                        {maxRelErr.value >= CONVERGENCE_THRESHOLD && maxRelErr.value < WARNING_THRESHOLD && <span className="badge-warn">接近</span>}
+                        {maxRelErr.value >= WARNING_THRESHOLD && <span className="badge-bad">需更多样本</span>}
                         <span style={{ marginLeft: 8, color: 'var(--bs-secondary-color)', fontSize: 12 }}>
                             @ {maxRelErr.starNum}星 {maxRelErr.label}
                         </span>
@@ -237,7 +237,7 @@ export default function SeedStatsPanel({ isActive, starNum, onViewStats }) {
             </div>
 
             <button
-                className="query-button"
+                className="btn btn-sm btn-outline-primary"
                 onClick={handleView}
                 disabled={busy || (!hasProgress && !isRunning)}
                 title={`查看${starNum}星统计结果`}
@@ -247,7 +247,7 @@ export default function SeedStatsPanel({ isActive, starNum, onViewStats }) {
             </button>
 
             {error && (
-                <div className="stats-error">
+                <div className="alert alert-danger d-flex align-items-center gap-2 mb-0">
                     <FaExclamationTriangle />
                     <span>{error}</span>
                 </div>

@@ -107,6 +107,24 @@ export function platesPerCapacity(capacity, layerCapacity) {
 }
 
 /**
+ * 一条预览链（单一带级 path）的每块板载货数。
+ *
+ * 必须优先用**该链首格自身**的容量（含层数）：一条分析 run 可以中途换带级
+ * （如塔出带先 Mk.I 再 Mk.III），run 首格容量是首格带级的绝对值，拿它除以下游
+ * 链的单层容量会把层数算错（如 1440÷1800→1），交接处看起来堆叠丢失、闪变成 1 层。
+ * 逐格容量只有在缺分析数据时才回退到 run 首格容量。
+ *
+ * @param {number} cellCapacity 该链首格带 beltUtilization.capacity（含层数），缺失传 0
+ * @param {number} runCellCapacity run 首格容量（回退用）
+ * @param {number} tier 该链带级
+ * @returns {number} 每块板承载物品数（≥1）
+ */
+export function chainPlatesFor(cellCapacity, runCellCapacity, tier) {
+    const capacity = Number(cellCapacity) > 0 ? Number(cellCapacity) : Number(runCellCapacity);
+    return platesPerCapacity(capacity, singleLayerCapacity(tier));
+}
+
+/**
  * 链尾排空速率（每块板件/min）＝ 出口**收料能力** ÷ 每块板载货数。
  *
  * ⚠️ 输入是「能力」而不是「需求流量」：塔/仓是终端接收方，产能无限
@@ -391,6 +409,9 @@ export function utilizationCells(beltUtilization) {
             capacity: Number.isFinite(cell.capacity) ? cell.capacity : 0,
             removed: Number.isFinite(cell.removed) ? cell.removed : 0,
             inserted: Number.isFinite(cell.inserted) ? cell.inserted : 0,
+            // 喷涂等级（0..3）：货物板侧面喷涂箭头标记数按此画，缺数据视为未喷涂
+            sprayLevel: Number.isFinite(cell.sprayLevel)
+                ? Math.min(3, Math.max(0, Math.round(cell.sprayLevel))) : 0,
         };
         // 同一条带可能出现在多个 run 中（分叉/合并），取负载更高的一份
         const prev = map.get(cell.index);
@@ -412,9 +433,11 @@ export function utilizationCells(beltUtilization) {
  *        diagnostics.runs 的一项
  * @param {number} tier
  * @param {number} [fallbackFlow] 没有分析数据时的兜底流量（件/min）
+ * @param {number} [platesOverride] 调用方按该链首格容量算好的每块板载货数
+ *        （见 chainPlatesFor）；run 中途换带级时必须传，否则速率按错误层数折算
  * @returns {{rate: number, mode: 'saturated'|'metered'}} rate 已折算到每块板
  */
-export function headRateForRun(run, tier, fallbackFlow = 0, mode = 'jam') {
+export function headRateForRun(run, tier, fallbackFlow = 0, mode = 'jam', platesOverride = null) {
     const layerCapacity = singleLayerCapacity(tier);
     const kind = run?.head?.kind;
     // ⚠️ 并带汇入的链首**不能自己长货**：这条 run 的货物全部来自上游支带
@@ -439,7 +462,7 @@ export function headRateForRun(run, tier, fallbackFlow = 0, mode = 'jam') {
     if (greedy) return {rate: layerCapacity, mode: 'saturated'};
     const head = Number.isFinite(run?.headFlow) ? run.headFlow : Number(fallbackFlow) || 0;
     const flow = head + inserted;
-    const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
+    const plates = platesOverride ?? platesPerCapacity(run?.cellCapacity, layerCapacity);
     return {rate: Math.max(0, flow / plates), mode: 'metered'};
 }
 

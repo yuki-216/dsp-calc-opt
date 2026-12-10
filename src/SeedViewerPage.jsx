@@ -9,7 +9,6 @@ import SeedStatsResult from './SeedStatsResult';
 import { OreQuantityModeToggle } from './ui_components.jsx';
 import OrbitalCollectorPanel from './OrbitalCollectorPanel';
 import {persistGet, persistSet} from './sandbox.js';
-import './SeedViewer.css';
 
 // 验证函数
 const validateSeedId = (id) => {
@@ -326,7 +325,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
         <div className="seed-viewer-page">
             {/* 输入面板 */}
             <div className="input-panel">
-                <button className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 mb-2"
+                <button className="btn btn-sm btn-outline-primary align-self-start"
                         onClick={() => onNavigate?.('calculator')}>
                     <FaArrowLeft/>
                     <span>返回计算器</span>
@@ -340,6 +339,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                     <label htmlFor="seedId">种子ID</label>
                     <input
                         id="seedId"
+                        className="form-control"
                         type="number"
                         value={seedId}
                         onChange={(e) => setSeedId(Number(e.target.value))}
@@ -355,6 +355,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                     <label htmlFor="starNum">恒星数量</label>
                     <select
                         id="starNum"
+                        className="form-select"
                         value={starNum}
                         onChange={(e) => setStarNum(Number(e.target.value))}
                         disabled={isLoading}
@@ -369,6 +370,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                     <label htmlFor="resourceIndex">资源倍率</label>
                     <select
                         id="resourceIndex"
+                        className="form-select"
                         value={resourceIndex}
                         onChange={(e) => setResourceIndex(Number(e.target.value))}
                         disabled={isLoading}
@@ -382,7 +384,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                 </div>
 
                 <button
-                    className="query-button"
+                    className="btn btn-primary"
                     onClick={handleQuery}
                     disabled={isLoading || !wasmReady}
                 >
@@ -403,7 +405,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                 <SeedStatsPanel isActive={isActive} starNum={starNum} onViewStats={handleViewStats} />
 
                 {error && (
-                    <div className="error-message">
+                    <div className="alert alert-danger d-flex align-items-center gap-2 mb-0">
                         <FaExclamationTriangle />
                         <span>{error}</span>
                     </div>
@@ -411,13 +413,13 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
 
                 {/* 选择状态：独立显示，不与模式切换放在同一个框内 */}
                 {result && viewMode === 'seed' && (
-                    <div className="ore-selection-status small text-muted">
+                    <div className="ore-selection-status">
                         已选择：{oreSelection.galaxy ? '星区统计' : `${oreSelection.stars.size} 颗恒星`}
                     </div>
                 )}
 
                 {statsData && viewMode === 'stats' && (
-                    <div className="ore-selection-status small text-muted">
+                    <div className="ore-selection-status">
                         已选择：{statsOreSelection.galaxy ? '星区统计' : `${statsOreSelection.stars.size} 颗恒星`}
                     </div>
                 )}
@@ -431,7 +433,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                         />
                         {result && viewMode === 'seed' && (
                             <button
-                                className="action-button"
+                                className="btn btn-sm btn-outline-primary"
                                 onClick={applySelectedOreQuantities}
                                 disabled={!oreSelection.galaxy && oreSelection.stars.size === 0}
                                 title="按当前模式应用到矿物可用量"
@@ -441,7 +443,7 @@ export default function SeedViewerPage({ onNavigate, isActive }) {
                         )}
                         {statsData && viewMode === 'stats' && (
                             <button
-                                className="action-button"
+                                className="btn btn-sm btn-outline-primary"
                                 onClick={applySelectedStatsOreQuantities}
                                 disabled={!statsOreSelection.galaxy && statsOreSelection.stars.size === 0}
                                 title="按当前模式应用统计数据到矿物可用量"

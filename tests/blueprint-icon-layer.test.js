@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import * as THREE from 'three';
+
 import {
     IconLayer, cullOverlaps, iconPushDistance,
     PROLIFERATOR_LEVEL_COLORS, PRODUCTION_MODE_COLORS,
@@ -87,4 +89,19 @@ test('applyEffects：只给生效的建筑写环色/填充，其它清零', () =
     assert.deepEqual([...fill.slice(4, 8)], [0, 0, 0, 0], '未生效机器无填充');
     assert.deepEqual([...ring.slice(8, 12)], [0, 0, 0, 0], '标记图标无环');
     assert.equal(layer.geometry.getAttribute('aRing').needsUpdate, true);
+});
+
+test('图集加载失败：failed 置位、onError 回调、retry 用同一批图标再试', async () => {
+    const errors = [];
+    const layer = new IconLayer(new THREE.Group(), {
+        url: 'https://invalid.example/icon.png',
+        onError: (_err, url) => errors.push(url),
+    });
+    const items = [{center: {x: 0, y: 0, z: 0}, uv: [0, 0, 1, 1]}];
+    assert.equal(await layer.build(items), 0, '失败时不画');
+    assert.equal(layer.failed, true);
+    assert.deepEqual(errors, ['https://invalid.example/icon.png']);
+    assert.equal(await layer.retry(), 0, '仍失败时不画');
+    assert.equal(errors.length, 2, '重试再次失败应再次回调');
+    layer.dispose();
 });

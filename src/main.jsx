@@ -12,8 +12,14 @@ import {persistGet, persistSet} from './sandbox.js';
 import 'bootstrap';
 
 import 'bootstrap/scss/bootstrap.scss';
+// 设计 token（覆盖 Bootstrap 变量）与统一控件规格，须在 App.css 之前
+import '../css/tokens.css';
+import '../css/components.css';
 // app-specific CSS
 import '../css/App.css';
+// 页面样式须排在 Bootstrap / 统一控件规格之后，否则同优先级规则会被 Bootstrap 覆盖
+import './DependencyGraph.css';
+import './SeedViewer.css';
 
 ReactDOM.createRoot(document.getElementById('icon-styles')).render(
     <IconStyles/>

@@ -1,5 +1,7 @@
 import {useMemo} from 'react';
 import {FaTimes} from 'react-icons/fa';
+import {ItemIcon} from './ui_components.jsx';
+import {parseStationInfo} from './engine/blueprint/analysis/graph.js';
 
 /**
  * 选中建筑详情侧栏（3D 点击联动）。
@@ -44,8 +46,41 @@ function describeSpray(rate, sprayLevel) {
     return {label, detail: `未生效：${reason}`, active: false};
 }
 
+/** 物流塔槽位逻辑枚举（官方 ELogisticStorage） */
+const LOGIC_LABELS = {1: '供应', 2: '需求'};
+/** 槽位保持模式（官方 keepMode：0 未启用 / 1 保持满仓 / 2 保持半仓 / 3 保持清空） */
+const KEEP_MODE_LABELS = {1: '保持满仓', 2: '保持半仓', 3: '保持清空'};
+
+/** 航程/距离格式化：米制三档；官方默认的极大值（≥1e9 m）与未设值显示「无限」 */
+function formatDistance(meters) {
+    if (!(meters > 0) || meters >= 1e9) return '无限';
+    if (meters >= 10000) return `${Math.round(meters / 100) / 10} km`;
+    return `${Math.round(meters)} m`;
+}
+
+/**
+ * 运输机最远路程（官方 UI 口径）：参数里存的是航程角的余弦，显示为角度（-1 = 180°）。
+ */
+function formatDroneRange(cosValue) {
+    const clamped = Math.min(1, Math.max(-1, Number(cosValue) || 0));
+    return `${Math.round(Math.acos(clamped) * 180 / Math.PI)}°`;
+}
+
+/** 运输船航程：官方按光年显示（trip/2400000，≥9999 ly 显示为 ∞） */
+function formatShipRange(meters) {
+    const ly = (Number(meters) || 0) / 2400000;
+    return ly >= 9999 ? '∞' : `${Math.round(ly)} ly`;
+}
+
+/** 最大充电功率：参数为每 tick 工作耗电，显示功率 = ×60（与官方窗口换算一致） */
+function formatChargePower(workEnergyPerTick) {
+    const watts = (Number(workEnergyPerTick) || 0) * 60;
+    if (!(watts > 0)) return null;
+    return watts >= 1e6 ? `${(watts / 1e6).toFixed(2)} MW` : `${(watts / 1e3).toFixed(1)} kW`;
+}
+
 export default function SelectedBuildingPanel({
-    selection, machineRates, lookup, recipeRates, sprayLevel = 0, onClose,
+    selection, machineRates, lookup, recipeRates, sprayLevel = 0, stationStackLayers = 4, onClose,
 }) {
     const building = selection?.building ?? null;
     const rate = useMemo(() => {
@@ -66,6 +101,14 @@ export default function SelectedBuildingPanel({
     // 只在分析成功时才有 productionMode/sprayEffected（recipeRates 兜底数据不含增产信息）
     const spray = useMemo(() => describeSpray(rate, sprayLevel), [rate, sprayLevel]);
 
+    // 物流塔（2103/2104）：蓝图参数里的槽位设置与塔级设置全量解析展示
+    const stationInfo = useMemo(
+        () => (building && (building.itemId === 2103 || building.itemId === 2104)
+            ? parseStationInfo(building.parameters, building.itemId)
+            : null),
+        [building],
+    );
+
     if (!building) return null;
     const itemName = lookup?.itemName?.(building.itemId) || `#${building.itemId}`;
     const recipeName = rate?.recipeId
@@ -77,8 +120,7 @@ export default function SelectedBuildingPanel({
 
     return (
         <div
-            className="border rounded p-2 mb-2 ssmall"
-            style={{background: 'var(--bs-tertiary-bg)'}}
+            className="panel-raised ssmall mb-2"
         >
             <div className="d-flex align-items-center gap-2 mb-1">
                 {tier && (
@@ -113,6 +155,63 @@ export default function SelectedBuildingPanel({
                 {building.areaIndex >= 0 && <span>区域 {building.areaIndex}</span>}
                 {selection.indexes.length > 1 && <span>已选 {selection.indexes.length} 个</span>}
             </div>
+            {stationInfo && (
+                <div className="mt-2">
+                    <div className="text-muted fw-bold" style={{fontSize: 11}}>物流塔设置</div>
+                    <div style={{display: 'flex', flexDirection: 'column'}}>
+                        {[
+                            ['输出堆叠', stationInfo.pilerCount > 0
+                                ? `${stationInfo.pilerCount} 层`
+                                : `跟随科技上限（参数 ${stationStackLayers} 层）`],
+                            // 最大充电功率：蓝图参数 workEnergyPerTick(320) 换算（官方窗口同口径）
+                            stationInfo.workEnergyPerTick > 0 && ['最大充电功率', formatChargePower(stationInfo.workEnergyPerTick)],
+                            ['自动补充运输机', stationInfo.droneAutoReplenish ? '开' : '关'],
+                            // 运输船/翘曲/轨道采集器只对星际站（2104）有意义；行星内站参数里虽有占位值，
+                            // 游戏内不生效，不显示以免误导（船与翘曲字段对行星内站读到的只是默认值残留）
+                            building.itemId === 2104 && ['自动补充运输船', stationInfo.shipAutoReplenish ? '开' : '关'],
+                            stationInfo.deliveryDrones > 0 && ['运输机起送量', `${stationInfo.deliveryDrones}%`],
+                            building.itemId === 2104 && stationInfo.deliveryShips > 0 && ['运输船起送量', `${stationInfo.deliveryShips}%`],
+                            ['运输机最远路程', formatDroneRange(stationInfo.tripRangeDrones)],
+                            building.itemId === 2104 && ['运输船航程', formatShipRange(stationInfo.tripRangeShips)],
+                            building.itemId === 2104 && stationInfo.includeOrbitCollector !== null && ['含轨道采集器', stationInfo.includeOrbitCollector ? '是' : '否'],
+                            building.itemId === 2104 && stationInfo.warpEnableDist > 0 && ['翘曲距离', formatDistance(stationInfo.warpEnableDist)],
+                            building.itemId === 2104 && stationInfo.warperNecessary !== null && ['必须翘曲', stationInfo.warperNecessary ? '是' : '否'],
+                        ].filter(Boolean).map(([label, value]) => (
+                            <div key={label} className="d-flex justify-content-between gap-2" style={{fontSize: 11, padding: '1px 0'}}>
+                                <span className="text-muted">{label}</span>
+                                <span>{value}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="text-muted fw-bold mt-2" style={{fontSize: 11}}>
+                        插槽设置（{stationInfo.slots.filter((slot) => slot.itemId > 0).length}/{stationInfo.slots.length} 栏有物品）
+                    </div>
+                    {stationInfo.slots.map((slot, slotIndex) => slot.itemId > 0 && (
+                        <div key={slotIndex} className="d-flex align-items-center gap-1" style={{fontSize: 11, padding: '1px 0'}}>
+                            <span className="text-muted" style={{minWidth: 14}}>{slotIndex + 1}</span>
+                            <ItemIcon item={lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`} size={18} tooltip={false}/>
+                            <span className="flex-grow-1 text-truncate">{lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`}</span>
+                            <span className="text-muted">
+                                本地{LOGIC_LABELS[slot.localLogic] || '无'}
+                                {/* 远程逻辑只有星际站（2104）有；行星内站参数里虽有占位值，游戏内不生效不显示 */}
+                                {building.itemId === 2104 && ` / 远程${LOGIC_LABELS[slot.remoteLogic] || '无'}`}
+                            </span>
+                            <span className="text-muted">上限 {slot.max}</span>
+                            {slot.keepMode > 0 && (
+                                <span className="text-muted">
+                                    {KEEP_MODE_LABELS[slot.keepMode] || `保持模式 ${slot.keepMode}`}
+                                    {slot.keepIncRatio > 0 && ` · 增产 ${Math.round(slot.keepIncRatio * 100)}%`}
+                                </span>
+                            )}
+                        </div>
+                    ))}
+                    {stationInfo.slots.filter((slot) => slot.itemId <= 0).length > 0 && (
+                        <div className="text-muted" style={{fontSize: 11}}>
+                            其余 {stationInfo.slots.filter((slot) => slot.itemId <= 0).length} 栏为空
+                        </div>
+                    )}
+                </div>
+            )}
             {rate ? (
                 <div className="d-flex flex-wrap gap-4 mt-1">
                     {outputs.length > 0 && (

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 
 import {
     BELT_TIER_SPEED, CARGO_SPACING_FULL, FALLBACK_UTILIZATION,
-    cargoSpeed, createCargoTape, devicesForChain, headRateForRun,
+    cargoSpeed, chainPlatesFor, createCargoTape, devicesForChain, headRateForRun,
     normalizeUtilization, platesPerCapacity, singleLayerCapacity, slotCountOf,
     steadyPhase, utilizationCells,
 } from '../src/engine/blueprint/preview/cargo-model.js';
-import {cargoStackScale} from '../src/engine/blueprint/preview/cargo-plate.js';
+import {cargoPlateGeometry, cargoStackScale, PLATE_HALF_HEIGHT, UV_NONE} from '../src/engine/blueprint/preview/cargo-plate.js';
 
 /** 建纸带并从稳态相位起步（相位 0 是「刚开带、上游还没货」的暖机态，不是画面常态） */
 function tapeAtSteady(options) {
@@ -47,6 +47,63 @@ test('容量折算：4 层塔出带（1440）在 Mk.I 上是每块板 4 件', ()
     assert.equal(platesPerCapacity(360, 360), 1);
     assert.equal(platesPerCapacity(0, 360), 1, '没有容量数据时按 1 件/板');
     assert.equal(platesPerCapacity(100, 360), 1, '低于单层容量也只算 1（不放大）');
+});
+
+test('chainPlatesFor：等级交接处用本链首格容量算层数，不被 run 首格带级污染', () => {
+    // 塔出带先 Mk.I（4 层 = 1440）后换 Mk.III：下游链首格容量 7200，按本链容量算是 4 层；
+    // 若拿 run 首格 1440 除 Mk.III 单层 1800 会算成 1（交接处堆叠丢失的旧 bug）
+    assert.equal(chainPlatesFor(7200, 1440, 3), 4);
+    assert.equal(chainPlatesFor(1440, 1440, 1), 4);
+    // 反向交接 Mk.III → Mk.I：下游首格 1440（4 层 × 360）同样是 4
+    assert.equal(chainPlatesFor(1440, 7200, 1), 4);
+    // 缺逐格数据时回退 run 首格容量
+    assert.equal(chainPlatesFor(0, 1440, 1), 4);
+    assert.equal(chainPlatesFor(0, 0, 3), 1);
+});
+
+test('headRateForRun：platesOverride 优先于 run 首格容量折算', () => {
+    const run = {head: {kind: 'machine'}, hasProducer: true, headFlow: 2880, cellCapacity: 7200};
+    // 不传 override 时按 run 首格（Mk.III 容量）除 Mk.I 单层算出 20，速率被压得过稀
+    assert.equal(headRateForRun(run, 1).rate, 144);
+    // 传入本链首格算出的 4 后，速率按实际每块板载货折算
+    assert.equal(headRateForRun(run, 1, 0, 'jam', 4).rate, 720);
+});
+
+test('utilizationCells：透传并钳制 sprayLevel（缺失按未喷涂）', () => {
+    const cells = utilizationCells([
+        {index: 1, utilization: 0.5, sprayLevel: 2},
+        {index: 2, utilization: 0.5},
+        {index: 3, utilization: 0.5, sprayLevel: 9},
+    ]);
+    assert.equal(cells.get(1).sprayLevel, 2);
+    assert.equal(cells.get(2).sprayLevel, 0);
+    assert.equal(cells.get(3).sprayLevel, 3);
+});
+
+test('货物板几何：顶面 uv 在 [0,1]、平侧面 uv.y 在 [-1,0]、倒角为 UV_NONE 哨兵', () => {
+    const geometry = cargoPlateGeometry();
+    const uv = geometry.getAttribute('uv');
+    const pos = geometry.getAttribute('position');
+    let topCount = 0;
+    let sideCount = 0;
+    let bevelCount = 0;
+    for (let i = 0; i < uv.count; i += 1) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        if (u === UV_NONE) {
+            bevelCount += 1;
+            assert.equal(v, UV_NONE);
+        } else if (Math.abs(pos.getZ(i) - PLATE_HALF_HEIGHT) < 1e-6) {
+            topCount += 1;
+            assert.ok(u >= 0 && u <= 1 && v >= 0 && v <= 1, `顶面 uv 应在 [0,1]：${u},${v}`);
+        } else {
+            sideCount += 1;
+            assert.ok(u >= 0 && u <= 1, `平侧面 u 应在 [0,1]：${u}`);
+            assert.ok(v >= -1 && v <= 0, `平侧面编码 v 应在 [-1,0]：${v}`);
+        }
+    }
+    assert.equal(topCount, 6, '顶面 2 个三角形');
+    assert.ok(sideCount > 0 && bevelCount > 0, '平侧面与倒角都应存在');
 });
 
 test('利用率归一化：null/NaN 走兜底，超界夹紧', () => {

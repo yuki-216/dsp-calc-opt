@@ -3,7 +3,7 @@ import {CompactModeContext, DefaultSettingsContext, FuelContext, FuelSetterConte
 import {HorizontalMultiButtonSelect} from './recipe.jsx';
 import {pro_mode_class, mkShort, isSemiOrNarrower, isMidOrNarrower} from './result.jsx';
 import {optimizeProliferatorStrategy} from './engine/proliferator-optimizer.js';
-import {FaMagic, FaChevronDown, FaChevronUp} from 'react-icons/fa';
+import {FaMagic, FaChevronDown, FaChevronUp, FaInfoCircle} from 'react-icons/fa';
 import {ItemIcon} from './ui_components.jsx';
 import {getFuelData, getAllowedRecipes} from './game_data.js';
 import {build_recipe_preset, matches_recipe_preset} from './recipe-preset.js';
@@ -72,16 +72,18 @@ export function Settings() {
         <div className="d-flex flex-wrap align-items-center gap-3">
             <label className="d-flex align-items-center gap-1 text-nowrap">
                 <span>精度位数</span>
-                <input type="number" value={settings.fixed_num} min={0} max={2} step={1} style={{width: '2em'}}
+                <input type="number" className="form-control form-control-sm" value={settings.fixed_num}
+                       min={0} max={2} step={1} style={{width: '52px'}}
                        onChange={e => change_setting(e, "fixed_num", 'int', 0)}/>
             </label>
             <label className="d-flex align-items-center gap-1 text-nowrap">
                 <span>研究站层数</span>
-                <input type="number" value={settings.stack_research_lab} min={3} max={15} step={1} style={{width: '3em'}}
+                <input type="number" className="form-control form-control-sm" value={settings.stack_research_lab}
+                       min={3} max={15} step={1} style={{width: '60px'}}
                        onChange={e => change_setting(e, "stack_research_lab", 'int', 3)}/>
             </label>
             <label className="d-flex align-items-center gap-1 text-nowrap">
-                <input type="checkbox" checked={!!settings.proliferate_itself}
+                <input type="checkbox" className="form-check-input" checked={!!settings.proliferate_itself}
                        onChange={e => set_settings(prev => ({...prev, proliferate_itself: e.target.checked}))}/>
                 增产剂自喷涂
             </label>
@@ -91,7 +93,7 @@ export function Settings() {
         <div className="d-flex flex-wrap align-items-center gap-3">
             <div className="d-flex align-items-center gap-1">
                 <span className="text-nowrap">挖矿单位耗电</span>
-                <input type="range" min={0} max={100} step={1}
+                <input type="range" className="form-range" min={0} max={100} step={1}
                        value={settings.mining_power_slider || 0}
                        onChange={e => set_settings({mining_power_slider: Number(e.target.value)})}
                        title="最左=挖矿机覆盖6矿脉(2.333 kW/个)，最右=大矿机覆盖16矿脉3倍速(9.19 kW/个)"
@@ -102,13 +104,14 @@ export function Settings() {
             </div>
             <div className="d-flex align-items-center gap-1">
                 <span className="text-nowrap">采集速度</span>
-                <input type="number" value={Math.round((settings.gas_collect_speed || 1) * 100)} step={10} min={100}
-                       style={{width: '4em'}}
+                <input type="number" className="form-control form-control-sm"
+                       value={Math.round((settings.gas_collect_speed || 1) * 100)} step={10} min={100}
+                       style={{width: '68px'}}
                        onChange={e => set_settings({gas_collect_speed: Math.max(100, parseFloat(e.target.value) || 100) / 100})}/>
                 <span>%</span>
             </div>
             <label className="d-flex align-items-center gap-1 text-nowrap">
-                <input type="checkbox" checked={!!settings.exclude_miner_power}
+                <input type="checkbox" className="form-check-input" checked={!!settings.exclude_miner_power}
                        onChange={e => set_settings(prev => ({...prev, exclude_miner_power: e.target.checked}))}/>
                 不计挖矿电力
             </label>
@@ -143,21 +146,21 @@ export function Settings() {
         <div className="d-flex flex-wrap align-items-center gap-3">
             <label className="d-flex align-items-center gap-1 text-nowrap"
                    title="自动优化时，生产增产剂 Mk.I/II/III 的配方可自由选择各级增产剂（≤最高等级），不受优化增产等级限制（各级增产剂本就在产线上，无混用顾虑）">
-                <input type="checkbox" checked={!!settings.proliferate_flexible_levels}
+                <input type="checkbox" className="form-check-input" checked={!!settings.proliferate_flexible_levels}
                        onChange={e => set_settings(prev => ({...prev, proliferate_flexible_levels: e.target.checked}))}/>
                 增产剂自由等级
             </label>
             {optimStrategy === 'min_rare_weight' && (
                 <label className="d-flex align-items-center gap-1 text-nowrap"
                        title="将刺笋结晶/金伯利矿石/分形硅石的稀缺度按可替代普通矿折算（替代比例95%）">
-                    <input type="checkbox" checked={!!settings.rare_ore_practicality}
+                    <input type="checkbox" className="form-check-input" checked={!!settings.rare_ore_practicality}
                            onChange={e => set_settings(prev => ({...prev, rare_ore_practicality: e.target.checked}))}/>
                     珍稀实用性修正
                 </label>
             )}
             <label className="d-flex align-items-center gap-1 text-nowrap"
                    title="限制批量预设和自动优化的加速模式选择">
-                <input type="checkbox" checked={!!settings.proliferate_no_accelerate}
+                <input type="checkbox" className="form-check-input" checked={!!settings.proliferate_no_accelerate}
                        onChange={e => set_settings(prev => ({...prev, proliferate_no_accelerate: e.target.checked}))}/>
                 限制加速模式
             </label>
@@ -227,8 +230,7 @@ function FactorySelect({factory, list, icon_size}) {
         if (options.length <= 1) return null;
         return <span className="d-inline-flex align-items-center gap-1">
             <ItemIcon item={options[0].item_icon} size={22}/>
-            <select className="form-select form-select-sm"
-                    style={{width: '4em', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
+            <select className="form-select form-select-sm select-compact w-4em"
                     value={cur} onChange={e => set_factory(Number(e.target.value))}>
                 {options.map((o, idx) => <option key={o.value} value={o.value}>Mk{idx + 1}</option>)}
             </select>
@@ -249,27 +251,23 @@ export function FuelSelect() {
     const fuelData = getFuelData(global_state.game_data);
 
     return (
-        <div className="d-flex align-items-center flex-wrap">
-            <small className="fw-bold me-2">燃料选择</small>
+        <div className="d-flex align-items-center flex-wrap gap-2">
+            <span className="field-title">燃料选择</span>
             <div className="d-flex" style={{gap: '2px'}}>
                 {fuelData.map(fuel => (
-                    <div
+                    <button
+                        type="button"
                         key={fuel.name}
-                        className={`py-1 px-1 d-flex align-items-center justify-content-center cursor-pointer small border rounded ${
-                            selectedFuel === fuel.name
-                                ? 'bg-selected'
-                                : 'bg-unselected'
-                        }`}
-                        style={fuel.name === "无" ? {minWidth: `${icon_size + 8}px`} : {}}
+                        className={`tile ${selectedFuel === fuel.name ? 'is-active' : ''}`}
                         onClick={() => setSelectedFuel(fuel.name)}
                         title={fuel.name === "无" ? "不进行燃料计算" : `${fuel.name} (${fuel.heatValue}MJ) - ${fuel.device}`}
                     >
                         {fuel.name === "无" ? (
-                            <span className="small">无</span>
+                            <span>无</span>
                         ) : (
                             <ItemIcon item={fuel.name} size={icon_size} />
                         )}
-                    </div>
+                    </button>
                 ))}
             </div>
         </div>
@@ -440,8 +438,7 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
     return <>
         <div className="mt-3 d-inline-flex flex-wrap column-gap-3 row-gap-2 align-items-center batch-setting-container">
             <select
-                className="form-select form-select-sm"
-                style={{width: 'auto', minWidth: '100px'}}
+                className="form-select form-select-sm optim-strategy-select"
                 value={optimStrategy}
                 onChange={(e) => setOptimStrategy(e.target.value)}
                 disabled={isOptimizing}
@@ -454,7 +451,7 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                 <option value="min_buildings">最小建筑数</option>
             </select>
             <button
-                className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1"
+                className="btn btn-sm btn-outline-success"
                 onClick={runOptimization}
                 disabled={isOptimizing || Object.keys(needs_list || {}).length === 0}
                 title={isOptimizing ? '优化进行中...' : `自动优化增产策略（${optimStrategy === 'min_rare_weight' ? '珍稀权重' : optimStrategy === 'min_net_heat' ? '最小净热值' : optimStrategy === 'min_footprint' ? '最小占地' : optimStrategy === 'min_buildings' ? '最小建筑数' : '最小化总耗电'}）`}
@@ -464,29 +461,27 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                     {isOptimizing ? `优化中 ${optimProgress.current}/${optimProgress.total}` : '自动优化'}
                 </span>
             </button>
-            <small className="fw-bold">优化增产等级</small>
+            <span className="field-title">优化增产等级</span>
             <div className="d-flex" style={{gap: '2px'}}>
                 {[1, 2, 3].map(level => {
                     const pro_data = game_data.proliferator_data[level];
                     // 数据源无此等级增产剂(如创世之书无 Mk.I/Mk.II)时不显示按钮
                     if (!pro_data?.增产剂) return null;
                     const is_selected = selected_level === level;
-                    return <div key={level}
-                                className={`py-1 px-1 d-flex align-items-center cursor-pointer small border rounded
-                                    ${is_selected ? 'bg-selected' : 'bg-unselected'}`}
+                    return <button type="button" key={level}
+                                className={`tile ${is_selected ? 'is-active' : ''}`}
                                 onClick={() => select_level(level)}
                                 title={`${pro_data.增产剂} ${is_selected ? '(当前优化等级)' : '(设为优化等级)'}`}
                     >
                         <ItemIcon item={pro_data.增产剂} size={32}/>
-                    </div>;
+                    </button>;
                 })}
             </div>
             {/* 增产剂自由等级/珍稀实用性修正已移入设置面板第四行 */}
-            <label className="d-inline-flex align-items-center gap-1 small text-nowrap" title="增产剂带来的目标改善低于此比例时，保留无增产剂方案">
+            <label className="d-inline-flex align-items-center gap-2 field-title" title="增产剂带来的目标改善低于此比例时，保留无增产剂方案">
                 <span>无增产剂加权</span>
                 <input
-                    className="form-control form-control-sm"
-                    style={{width: '64px'}}
+                    className="form-control form-control-sm optim-weight-input"
                     type="number"
                     min="0"
                     step="0.1"
@@ -498,45 +493,31 @@ export function OptimizerControls({needs_list, set_show_ore_quantities, statsApp
                 <span>%</span>
             </label>
             {showCollectorHint && (
-                <a className="ms-2 small text-nowrap orbital-hint-link" onClick={() => onNavigate?.('seed-viewer')}
+                <a className="small text-nowrap orbital-hint-link" onClick={() => onNavigate?.('seed-viewer')}
                    title="前往种子查看器的轨道采集器面板，按该星球参数获取精确产量">
                     去获取轨道采集器精确值
                 </a>
             )}
             {optimStrategy === 'min_power' && (
-                <small className="text-muted ms-1" style={{whiteSpace: 'nowrap'}}>💡 最小净热值更精确</small>
+                <span className="hint"><FaInfoCircle/> 最小净热值更精确</span>
             )}
             {showStatsApplied && optimStrategy === 'min_rare_weight' && (
-                <small className="text-muted ms-1" style={{whiteSpace: 'nowrap'}}>💡已自动应用统计均值</small>
+                <span className="hint"><FaInfoCircle/> 已自动应用统计均值</span>
             )}
         </div>
         {optimLogs.length > 0 && (
-            <div className="mt-2 border rounded p-2">
-                <div className="d-flex align-items-center justify-content-between mb-1">
-                    <small className="fw-bold">优化日志</small>
+            <div className="panel mt-2">
+                <div className="d-flex align-items-center justify-content-between mb-2">
+                    <span className="field-title">优化日志</span>
                     <button
-                        className="btn btn-sm btn-link p-0 text-decoration-none"
+                        className="btn btn-sm btn-link"
                         onClick={() => setShowLogs(!showLogs)}
                     >
                         {showLogs ? <><FaChevronUp/> 收起</> : <><FaChevronDown/> 展开</>}
                     </button>
                 </div>
                 {showLogs && (
-                    <pre
-                        ref={logContainerRef}
-                        className="mb-0 small"
-                        style={{
-                            maxHeight: '300px',
-                            overflowY: 'auto',
-                            fontFamily: 'monospace',
-                            fontSize: '12px',
-                            lineHeight: '1.4',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-all'
-                        }}
-                    >
-                        {optimLogs.join('\n')}
-                    </pre>
+                    <pre ref={logContainerRef} className="optim-log mb-0">{optimLogs.join('\n')}</pre>
                 )}
             </div>
         )}
@@ -697,7 +678,7 @@ export function BatchPresetControls() {
 
     return (
         <div className="mt-3 d-inline-flex flex-wrap column-gap-3 row-gap-2 align-items-center batch-setting-container">
-            <small className="fw-bold batch-title">批量预设</small>
+            <span className="field-title batch-title">批量预设</span>
             {game_data.game_name === 'Vanilla' && (
                 <div className="pro-mode-toggle">
                     {[
@@ -727,8 +708,7 @@ export function BatchPresetControls() {
             {isMidOrNarrower(compact_mode) ? (
                 <span className="d-inline-flex align-items-center gap-1">
                     <ItemIcon item={proliferate_options.find(o => o.value === display_pro_num)?.item_icon} size={22}/>
-                    <select className="form-select form-select-sm"
-                            style={{width: '4em', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
+                    <select className="form-select form-select-sm select-compact w-4em"
                             value={display_pro_num} onChange={e => change_pro_num(Number(e.target.value))}>
                         {proliferate_options.map(o => <option key={o.value} value={o.value}>{o.label || mkShort(o.item_icon)}</option>)}
                     </select>

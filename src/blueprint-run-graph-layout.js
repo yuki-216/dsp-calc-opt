@@ -6,7 +6,8 @@
  * 分层：配方边可能构成生产回路（如氢循环），不能直接 Kahn——
  * 先 Tarjan SCC 缩点，回路组内节点共用一层，再对缩点 DAG 做 Kahn 分层 + 下移优化。
  * 层内先重心排序，再按前驱/后继均值连续对齐，冲突簇按均值居中强制最小中心距；
- * 首层可用 options.firstLayerOrder 指定槽位顺序（界面拖动换位的持久化结果）。
+ * 任意层都可用 options.layerOrders（{层秩: [id...]}）指定槽位顺序（界面拖动换位的持久化结果）；
+ * options.firstLayerOrder 为旧版兼容写法（等同 rank 0）。
  * 引线在规范坐标里分段贝塞尔绕卡生成（routeEdgeCanonical），输出 edgePaths 与边一一对应。
  * 坐标：规范坐标 cross/along → 复用 dependency-graph-orientation 的方向变换。
  */
@@ -203,7 +204,7 @@ export function layoutRunGraph(nodes, edges, options = {}) {
     const cardGap = options.cardGap || (horizontal ? 32 : 26);
     const {w: cardW, h: cardH} = RUN_GRAPH_CARD;
     if (nodes.length === 0) {
-        return {positions: new Map(), width: 0, height: 0, layerOf: new Map(), cycleGroups: []};
+        return {positions: new Map(), width: 0, height: 0, layerOf: new Map(), cycleGroups: [], firstLayerIds: [], layersByRank: [], rankOf: new Map()};
     }
 
     const {layerOf, cycleGroups} = assignRunGraphLayers(nodes, edges);
@@ -220,17 +221,29 @@ export function layoutRunGraph(nodes, edges, options = {}) {
     const rankOf = new Map(sortedLayers.map((layer, rank) => [layer, rank]));
     const cardSpan = (horizontal ? cardH : cardW) + cardGap;
 
-    // 首层自定义顺序：列入名单的节点按名单占槽位并在对齐时钉住（不被均值拉走）
-    const firstLayerOrder = options.firstLayerOrder || [];
-    const firstLayerOrderIndex = new Map(firstLayerOrder.map((id, index) => [id, index]));
+    // 各层自定义顺序：列入名单的节点按名单占槽位并在对齐时钉住（不被均值拉走）；
+    // layerOrders 以层秩（压缩后的连续层序）为键，firstLayerOrder 等同 rank 0（旧版兼容）
+    const layerOrders = {...(options.layerOrders || {})};
+    if (options.firstLayerOrder?.length && !layerOrders[0]) layerOrders[0] = options.firstLayerOrder;
+    const orderIndexByRank = new Map(Object.entries(layerOrders).map(([rank, order]) => [
+        Number(rank), new Map((order || []).map((id, index) => [id, index])),
+    ]));
     const firstLayerIds = layerIds.get(sortedLayers[0]) || [];
-    const pinnedIds = new Set(firstLayerIds.filter((id) => firstLayerOrderIndex.has(id)));
+    const pinnedIds = new Set();
+    for (const [rank, layer] of sortedLayers.entries()) {
+        const orderIndex = orderIndexByRank.get(rank);
+        if (!orderIndex) continue;
+        for (const id of layerIds.get(layer)) {
+            if (orderIndex.has(id)) pinnedIds.add(id);
+        }
+    }
 
     const canonical = new Map(); // id → 规范坐标（中心点）
     for (const layer of sortedLayers) {
         const ids = layerIds.get(layer).sort((a, b) => {
-            if (rankOf.get(layer) === 0 && (firstLayerOrderIndex.has(a) || firstLayerOrderIndex.has(b))) {
-                return ((firstLayerOrderIndex.get(a) ?? Infinity) - (firstLayerOrderIndex.get(b) ?? Infinity)) || (a - b);
+            const orderIndex = orderIndexByRank.get(rankOf.get(layer));
+            if (orderIndex && (orderIndex.has(a) || orderIndex.has(b))) {
+                return ((orderIndex.get(a) ?? Infinity) - (orderIndex.get(b) ?? Infinity)) || (a - b);
             }
             return (cross.get(a) - cross.get(b)) || (a - b);
         });
@@ -344,6 +357,9 @@ export function layoutRunGraph(nodes, edges, options = {}) {
         positions,
         edgePaths,
         firstLayerIds,
+        // 每秩一层（排序后的 id 数组）与 id→秩，供界面对任意层做拖动换位
+        layersByRank: sortedLayers.map((layer) => [...layerIds.get(layer)]),
+        rankOf: new Map(nodes.map((node) => [node.id, rankOf.get(layerOf.get(node.id))])),
         width: (maxX - minX) + cardW + RUN_GRAPH_PAD * 2,
         height: (maxY - minY) + cardH + RUN_GRAPH_PAD * 2,
         layerOf,

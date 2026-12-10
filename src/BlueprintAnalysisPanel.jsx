@@ -3,6 +3,7 @@ import {FaChartBar} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
 import BlueprintRunGraph from './BlueprintRunGraph';
+import {ItemIcon} from './ui_components.jsx';
 
 /**
  * 蓝图分析面板（只分析，不优化）。
@@ -18,7 +19,26 @@ const STAGE_LABELS = {
     analyze: '静态带流/供电/碰撞',
 };
 
-export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, onReport, onOpenGraph}) {
+/** 警告指向的具体建筑编号：优先通用 indexes 字段，其次各警告自带的结构化字段 */
+function warningIndexesOf(warning) {
+    if (!warning || typeof warning !== 'object') return null;
+    for (const field of ['indexes', 'belts', 'stations', 'buildings', 'machines']) {
+        const value = warning[field];
+        if (Array.isArray(value) && value.length > 0 && value.every((entry) => Number.isInteger(entry))) return value;
+    }
+    if (Array.isArray(warning.missing) && warning.missing.length > 0) {
+        const indexes = warning.missing.map((entry) => entry?.index).filter((entry) => Number.isInteger(entry));
+        if (indexes.length > 0) return indexes;
+    }
+    return null;
+}
+
+function sameIndexes(a, b) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length
+        && a.every((value, index) => value === b[index]);
+}
+
+export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, onReport, onOpenGraph, onToggleHighlight, highlightedIndexes = null}) {
     const game_info = useContext(GameInfoContext);
     const [busy, set_busy] = useState(false);
     const [stage, set_stage] = useState(null);
@@ -103,6 +123,27 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
         ? (report.spray.usage || []).reduce((sum, entry) => sum + (entry.feedPerMinute || 0), 0)
         : 0;
 
+    // 有具体对象的警告给高亮按钮（与优化页「高亮变化设备」同模式）：点击在预览中高亮/取消
+    const renderWarning = (warning, index, listKey, className) => {
+        const indexes = onToggleHighlight ? warningIndexesOf(warning) : null;
+        const active = indexes !== null && sameIndexes(highlightedIndexes, indexes);
+        return (
+            <li key={`${warning.code}-${listKey}-${index}`} className={className}>
+                {warning.code}: {warning.message}
+                {indexes && (
+                    <button
+                        type="button"
+                        className={`btn btn-sm py-0 ms-1 ${active ? 'btn-primary' : 'btn-outline-secondary'}`}
+                        onClick={() => onToggleHighlight(indexes)}
+                        title="在蓝图预览中高亮相关建筑（再次点击取消）"
+                    >
+                        {active ? '取消高亮' : '高亮'}
+                    </button>
+                )}
+            </li>
+        );
+    };
+
     return (
         <div className="mb-2">
             <div className="d-flex align-items-center gap-2 text-start px-2 py-1">
@@ -151,7 +192,7 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                     title={report.power?.assumption || '供电覆盖检查'}
                                 >
                                     供电 {report.power
-                                        ? `${report.power.poles} 塔 / 未覆盖 ${report.power.uncoveredWarning?.length ?? 0}`
+                                        ? `${report.power.poles} 节点${report.power.substations ? `（含卫星配电站 ${report.power.substations}）` : ''} / 未覆盖 ${report.power.uncoveredWarning?.length ?? 0}`
                                         : '未检查'}
                                     {report.power?.consumption?.inserters && ` / 分拣器 ${report.power.consumption.inserters.totalKw.toFixed(0)}kW`}
                                 </span>
@@ -164,8 +205,10 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                 <div className="fw-bold">最终产物：</div>
                                 {products.length === 0 && <div className="text-muted">无</div>}
                                 {products.map((product) => (
-                                    <div key={product.itemId}>
-                                        {product.itemName} {product.rate.toFixed(2)}/min
+                                    <div key={product.itemId} className="d-flex align-items-center gap-2" style={{padding: '1px 0'}}>
+                                        <ItemIcon item={product.itemName} size={20} tooltip={false}/>
+                                        <span className="flex-grow-1 text-truncate">{product.itemName}</span>
+                                        <span>{product.rate.toFixed(2)}<span className="text-muted"> /min</span></span>
                                     </div>
                                 ))}
                             </div>
@@ -254,16 +297,8 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                         警告 {warningList.length} 条 / 提示 {hintList.length} 条
                                     </summary>
                                     <ul className="mb-0 ps-3">
-                                        {warningList.slice(0, 12).map((warning, index) => (
-                                            <li key={`${warning.code}-${index}`} className="text-danger">
-                                                {warning.code}: {warning.message}
-                                            </li>
-                                        ))}
-                                        {hintList.slice(0, 12).map((warning, index) => (
-                                            <li key={`${warning.code}-hint-${index}`} className="text-warning">
-                                                {warning.code}: {warning.message}
-                                            </li>
-                                        ))}
+                                        {warningList.slice(0, 12).map((warning, index) => renderWarning(warning, index, 'warning', 'text-danger'))}
+                                        {hintList.slice(0, 12).map((warning, index) => renderWarning(warning, index, 'hint', 'text-warning'))}
                                     </ul>
                                 </details>
                             )}

@@ -11,7 +11,7 @@ import {NeedsList} from './needs_list.jsx';
 import {Result} from './result.jsx';
 import {Settings, BatchPresetControls, OptimizerControls, FuelSelect} from './settings.jsx';
 import {ItemIcon, OreQuantityModeToggle} from './ui_components.jsx';
-import {FaTrashAlt, FaCog, FaMountain, FaFileExport} from 'react-icons/fa';
+import {FaTrashAlt, FaCog, FaMountain, FaFileExport, FaQuestionCircle} from 'react-icons/fa';
 import {ConfigPanel} from './ConfigPanel.jsx';
 import {formatAmount} from './seed_viewer_binding';
 import {getStats, buildOreQuantities, getStatsOreIndex, STATS_ORE_ITEMS} from './seed_stats_api';
@@ -88,8 +88,7 @@ function OreInput({item, value, mode, onChange}) {
     return (
         <input
             type="text"
-            className="form-control form-control-sm"
-            style={{width: '90px', fontSize: '11px'}}
+            className="form-control form-control-sm ore-input"
             placeholder="∞"
             value={editing !== null ? editing : (value ? formatAvailableValue(item, value, mode) : '')}
             onFocus={() => setEditing(value > 0 ? String(value) : '')}
@@ -183,14 +182,13 @@ function OreQuantitiesPanel({game_info, settings, set_settings, onNavigate, onSt
     }, [statsStarNum, statsMode, oreItems, oreQuantities, set_settings, onStatsApplied]);
 
     return (
-        <div className="border rounded p-2 mt-1">
-            <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <div className="panel mt-2">
+            <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
                 <OreQuantityModeToggle mode={statsMode} onChange={(mode) => set_settings({ ore_quantity_mode: mode })} />
-                <label className="small text-muted" htmlFor="oreStatsStarNum">恒星数</label>
+                <label className="hint-label" htmlFor="oreStatsStarNum">恒星数</label>
                 <select
                     id="oreStatsStarNum"
-                    className="form-select form-select-sm"
-                    style={{ width: '88px' }}
+                    className="form-select form-select-sm ore-star-select"
                     value={statsStarNum}
                     onChange={(e) => {
                         userChangedStarRef.current = true;
@@ -204,21 +202,25 @@ function OreQuantitiesPanel({game_info, settings, set_settings, onNavigate, onSt
                 </select>
                 <button
                     type="button"
-                    className="btn btn-link btn-sm p-0"
+                    className="btn btn-link btn-sm"
                     onClick={() => onNavigate?.('seed-viewer')}
+                    title="前往种子查看器，应用具体种子及恒星范围"
                 >
-                    前往种子查看器应用具体种子及恒星范围
+                    种子查看器 →
                 </button>
             </div>
             {statsError && <small className="text-danger d-block mb-2">统计数据应用失败：{statsError}</small>}
             <div className="d-flex flex-wrap gap-2">
                 {oreItems.map(item => (
-                    <div key={item} className="d-flex align-items-center gap-1" title={item}>
+                    <label key={item} className="ore-field" title={item}>
                         <ItemIcon item={item} size={24} />
                         <OreInput item={item} value={oreQuantities[item]} mode={statsMode} onChange={handleChange} />
-                    </div>
+                    </label>
                 ))}
-                <small className="text-muted align-self-center">留空 = 无限（不参与瓶颈计算），若全部填空，则无权重加和</small>
+                <span className="hint align-self-center fast-tooltip"
+                      data-tooltip="留空 = 无限（不参与瓶颈计算）；若全部填空，则无权重加和">
+                    <FaQuestionCircle/> 留空 = 无限
+                </span>
             </div>
         </div>
     );
@@ -291,26 +293,26 @@ export default function App({needs_list, set_needs_list, newTabData, onNavigate}
         {/* 顶部面板：不参与滚动 */}
         <div className="app-top-panel">
             {/*燃料选择、清空数据缓存按钮、采矿参数&其他设置是否显示按钮*/}
-            <div className="d-flex column-gap-4 row-gap-2 flex-wrap mt-2 align-items-center">
+            <div className="d-flex flex-wrap align-items-center gap-3 mt-2">
                 <FuelSelect/>
-                {/* 清空缓存/参数设置/矿物可用量:精简模式靠右紧密(同弹出面板按钮) */}
+                {/* 清空缓存/配置管理/设置/矿物可用量：精简模式靠右紧密 */}
                 <div className="d-inline-flex align-items-center toolbar-btns">
-                    <button className="btn btn-outline-danger btn-sm d-inline-flex align-items-center gap-1"
+                    <button className="btn btn-sm btn-outline-danger"
                             onClick={clearData} title="清空数据缓存">
                         <FaTrashAlt/>
                         <span className="toolbar-btn-text">清空缓存</span>
                     </button>
-                    <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${show_config ? 'btn-primary' : 'btn-outline-secondary'}`}
+                    <button className={`btn btn-sm ${show_config ? 'btn-outline-primary' : 'btn-secondary'}`}
                             onClick={() => set_show_config(s => !s)} title="配置导入 / 导出">
                         <FaFileExport/>
                         <span className="toolbar-btn-text">配置管理</span>
                     </button>
-                    <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${misc_show ? 'btn-primary' : 'btn-outline-primary'}`}
+                    <button className={`btn btn-sm ${misc_show ? 'btn-outline-primary' : 'btn-secondary'}`}
                             onClick={() => set_misc_show(s => !s)} title="参数设置">
                         <FaCog/>
                         <span className="toolbar-btn-text">设置</span>
                     </button>
-                    <button className={`btn btn-sm d-inline-flex align-items-center gap-1 ${show_ore_quantities ? 'btn-primary' : 'btn-outline-secondary'}`}
+                    <button className={`btn btn-sm ${show_ore_quantities ? 'btn-outline-primary' : 'btn-secondary'}`}
                             onClick={() => set_show_ore_quantities(s => !s)} title="矿物可用量设置">
                         <FaMountain/>
                         <span className="toolbar-btn-text">矿物可用量</span>

@@ -35,13 +35,15 @@ export function buildRunGraph({graph, flow, items, effects}) {
         const name = items?.get?.(itemId)?.Name;
         return name || `#${itemId}`;
     };
+    // 设备类型简称：只报类型不报等级——「制造台 Mk.II」→「制造台」（熔炉/化工厂/研究站本无等级后缀）
+    const equipmentShortName = (itemId) => itemNameOf(itemId).replace(/\s*Mk\.\s*[IVX]+$/i, '').trim();
 
     // 每种物品的聚合账：铭牌只由 effects 的 fullOutputs 给出（执行率 1.0 的产出），
     // 理论产量与总消耗直接取守恒求解的 produced/consumed 账（已乘各自机器执行率）。
     const aggregates = new Map();
     const aggOf = (itemId) => {
         if (!aggregates.has(itemId)) {
-            aggregates.set(itemId, {theoretical: 0, nameplate: 0, consumed: 0, producers: 0});
+            aggregates.set(itemId, {theoretical: 0, nameplate: 0, consumed: 0, producers: 0, producerTypes: new Map()});
         }
         return aggregates.get(itemId);
     };
@@ -54,8 +56,11 @@ export function buildRunGraph({graph, flow, items, effects}) {
         for (const [itemId, full] of effect.fullOutputs) {
             const agg = aggOf(itemId);
             agg.nameplate += full;
-            // 台数按原始建筑计：堆叠研究站整栈只有一个聚合根，按 stackIndexes 全栈数量数
-            agg.producers += machine.stackIndexes?.length || 1;
+            // 台数按原始建筑计：堆叠研究站整栈只有一个聚合根，按 stackIndexes 全栈数量数；
+            // 同时按设备物品（熔炉/制造台等 machine.itemId）分开计数，供卡片显示具体生产设备类型
+            const machineCount = machine.stackIndexes?.length || 1;
+            agg.producers += machineCount;
+            agg.producerTypes.set(machine.itemId, (agg.producerTypes.get(machine.itemId) || 0) + machineCount);
         }
     }
 
@@ -102,6 +107,17 @@ export function buildRunGraph({graph, flow, items, effects}) {
             utilization: agg.nameplate > 0 ? agg.theoretical / agg.nameplate : null,
             consumed: agg.consumed,
             producers: agg.producers,
+            // 按简称合并：不同等级的同一设备（如制造台 Mk.I/II/III）合成一行计数
+            producerTypes: (() => {
+                const byShortName = new Map();
+                for (const [producerItemId, count] of agg.producerTypes) {
+                    const name = equipmentShortName(producerItemId);
+                    const existing = byShortName.get(name);
+                    if (existing) existing.count += count;
+                    else byShortName.set(name, {itemId: producerItemId, name, count});
+                }
+                return [...byShortName.values()].sort((a, b) => b.count - a.count || a.itemId - b.itemId);
+            })(),
             external: agg.producers === 0,
         }));
 

@@ -13,7 +13,7 @@ function ItemSelectPanel({fuzz_result, onSelect, icon_grid, icon_size}) {
     const doms = icon_grid.icons.map(({col, row, item}) => {
         let class_opacity = fuzz_set.has(item) ? "" : "opacity-25";
         return <div key={col + "#" + row}
-                    className={`bg-body-secondary bg-opacity-10 cursor-pointer hover-bg-opacity-50 ${class_opacity}`}
+                    className={`icon-cell ${class_opacity}`}
                     style={{gridRow: row, gridColumn: col}}
                     onClick={() => onSelect(item)}>
             <ItemIcon item={item} size={icon_size}/>
@@ -118,15 +118,11 @@ export function ItemSelect({item, set_item, text, btn_class, icon}) {
     }
 
     let search_result_doms = fuzz_result.length > RESULT_LIMIT ? [] : fuzz_result.map((name, i) => {
-        let hl_class = i == 0 ? "bg-opacity-75" : "bg-opacity-25";
-        return <>
-            <div key={name} className={`text-white bg-secondary ${hl_class} rounded-3\
-      p-1 d-flex align-items-center gap-2 cursor-pointer`}
-                 onClick={() => on_select_item(name)}>
-                <ItemIcon item={name} tooltip={false} size={search_icon_size}/>
-                <small>{name}</small>
-            </div>
-        </>
+        return <div key={name} className={`search-hit ${i == 0 ? 'is-first' : ''} d-flex align-items-center gap-2`}
+                    onClick={() => on_select_item(name)}>
+            <ItemIcon item={name} tooltip={false} size={search_icon_size}/>
+            <small>{name}</small>
+        </div>
     });
 
     function on_search_keydown(e) {
@@ -155,7 +151,7 @@ export function ItemSelect({item, set_item, text, btn_class, icon}) {
     }
 
     return <>
-        <button className={`btn py-1 px-2 ${btn_class} d-inline-flex align-items-center gap-1`}
+        <button className={`btn ${btn_class}`}
                 onClick={show} title={text}>
             {item && <><ItemIcon item={item} size={24} tooltip={false}/>
                 <span className="ms-1"></span></>}
@@ -168,9 +164,9 @@ export function ItemSelect({item, set_item, text, btn_class, icon}) {
         {createPortal(
             <div ref={ref} className="modal" tabIndex="-1">
                 <div className="modal-dialog mw-fit">
-                    <div className="modal-content bg-dark flex-column" style={{"--bs-bg-opacity": 0.85}}>
+                    <div className="modal-content flex-column">
                         <div className="px-3 pt-3 pb-1 d-flex flex-column gap-2">
-                            <input ref={input_ref} className="round rounded-3 py-1 px-2"
+                            <input ref={input_ref} className="form-control"
                                    placeholder={pyReady ? "搜索（支持拼音）" : "搜索"}
                                    onChange={e => do_search(e.target.value)} onKeyDown={on_search_keydown}/>
                             {search_result_doms.length > 0 &&

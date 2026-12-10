@@ -1,9 +1,12 @@
 /**
- * 供电校验（docs/蓝图分析器.md §9）：2201 电力感应塔覆盖 + 蓝图内单电网。
+ * 供电校验（docs/蓝图分析器.md §9）：电力节点（2201 电力感应塔 + 2212 卫星配电站）
+ * 覆盖 + 蓝图内单电网。
  *
  * 口径：
- *  - 覆盖：消费者“接电位置”到最近电塔的球面弦长 ≤ 10.5 m；
- *  - 电网：电塔两两弦长 ≤ 22.5 m 连边，并查集，要求蓝图内单连通分量；
+ *  - 覆盖：消费者“接电位置”到任一电塔/卫星配电站的球面弦长 ≤ 该节点自身覆盖半径
+ *    （电塔 10.5 m / 卫星配电站 26.5 m，官方 PowerDesc 实测）；
+ *  - 电网：节点两两弦长 ≤ 两端连接距离较大值（电塔 22.5 m / 配电站 53.5 m）连边，
+ *    并查集，要求蓝图内单连通分量；
  *  - 不检查发电量、燃料或外部供电能力；
  *  - 蓝图 localOffset_x/y 是经纬网格，z 是 1.333333 m 高度单位。原生 PowerSystem 会把
  *    节点/消费者按自身 alt 归一化到同一球面，因此高度 z 不参与覆盖/连接距离；
@@ -24,6 +27,14 @@ import {nativeBands, LATITUDE_STEP} from '../preview/surface-mapping.js';
 export const POWER_NODE_ITEM_ID = 2201;
 export const POWER_COVER_RADIUS = 10.5;
 export const POWER_CONNECT_DISTANCE = 22.5;
+/**
+ * 卫星配电站（轨道子站，物品 2212）：同为电力节点，官方 PowerDesc 实测
+ * coverRadius 26.5 / connectDistance 53.5（电力感应塔为 10.5 / 22.5）。
+ * 覆盖按各节点自身半径判定，连接距离取两端较大值（官方 PowerSystem 同口径）。
+ */
+export const ORBITAL_SUBSTATION_ITEM_ID = 2212;
+export const SUBSTATION_COVER_RADIUS = 26.5;
+export const SUBSTATION_CONNECT_DISTANCE = 53.5;
 
 /**
  * 分拣器功耗（kW，用户核对值）：
@@ -170,7 +181,7 @@ export function analyzePower(graph, options = {}) {
     if (wide.consumers.length > 0 && wide.poles.length === 0) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_UNCOVERED,
-            message: `蓝图有 ${wide.consumers.length} 个用电建筑，但没有任何 2201 电力感应塔`,
+            message: `蓝图有 ${wide.consumers.length} 个用电建筑，但没有任何电力节点（2201 电力感应塔 / 卫星配电站）`,
         });
     } else if (uncoveredWarning.length > 0) {
         const summary = summarizeUncovered(uncoveredWarning);
@@ -178,6 +189,7 @@ export function analyzePower(graph, options = {}) {
             code: ANALYSIS_WARNING.POWER_UNCOVERED,
             message: `${uncoveredWarning.length} 个用电建筑在窄格距下仍未覆盖（${summary}；` +
                 `首个：${uncoveredWarning[0].kind} ${uncoveredWarning[0].index}）`,
+            indexes: uncoveredWarning.map((entry) => entry.index),
         });
     }
     if (uncoveredHint.length > 0) {
@@ -186,18 +198,19 @@ export function analyzePower(graph, options = {}) {
             severity: 'hint',
             message: `${uncoveredHint.length} 个用电建筑仅在宽格距下未覆盖（${summarizeUncovered(uncoveredHint)}；` +
                 '实际是否通电取决于粘贴纬度，属提示而非确定错误）',
+            indexes: uncoveredHint.map((entry) => entry.index),
         });
     }
     if (narrow.networks > 1) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_MULTI_NETWORK,
-            message: `蓝图内 2201 电塔在窄格距下仍分成 ${narrow.networks} 个互不连通的电网（连接距离 ${connectDistance} m）`,
+            message: `蓝图内电力节点在窄格距下仍分成 ${narrow.networks} 个互不连通的电网（连接距离取两端较大值：电塔 ${connectDistance} m / 卫星配电站 ${SUBSTATION_CONNECT_DISTANCE} m）`,
         });
     } else if (wide.networks > 1) {
         warnings.push({
             code: ANALYSIS_WARNING.POWER_COVERAGE_HINT,
             severity: 'hint',
-            message: `宽格距下 2201 电塔分成 ${wide.networks} 个电网，窄格距下为 1 个；取决于粘贴纬度`,
+            message: `宽格距下电力节点分成 ${wide.networks} 个电网，窄格距下为 1 个；取决于粘贴纬度`,
         });
     }
 
@@ -207,6 +220,7 @@ export function analyzePower(graph, options = {}) {
         coverRadius,
         connectDistance,
         poles: wide.poles.length,
+        substations: wide.poles.filter((pole) => pole.substation).length,
         consumers: wide.consumers.length,
         counts,
         uncovered,
@@ -264,7 +278,17 @@ function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
     const poles = [];
     for (const building of graph.buildings) {
         if (building.itemId === POWER_NODE_ITEM_ID) {
-            poles.push({index: building.index, position: positionFor(building)});
+            poles.push({
+                index: building.index, position: positionFor(building),
+                coverRadius, connectDistance, substation: false,
+            });
+        } else if (building.itemId === ORBITAL_SUBSTATION_ITEM_ID) {
+            poles.push({
+                index: building.index, position: positionFor(building),
+                coverRadius: SUBSTATION_COVER_RADIUS,
+                connectDistance: SUBSTATION_CONNECT_DISTANCE,
+                substation: true,
+            });
         }
     }
     poles.sort((a, b) => a.index - b.index);
@@ -293,10 +317,13 @@ function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
     const uncoveredByKey = new Map();
     for (const consumer of consumers) {
         let nearest = Infinity;
+        let covered = false;
         for (const pole of poles) {
-            nearest = Math.min(nearest, distance(consumer.position, pole.position));
+            const dist = distance(consumer.position, pole.position);
+            nearest = Math.min(nearest, dist);
+            if (dist <= pole.coverRadius + EPSILON) covered = true;
         }
-        if (nearest > coverRadius + EPSILON) {
+        if (!covered) {
             const entry = {
                 kind: consumer.kind,
                 index: consumer.index,
@@ -313,7 +340,7 @@ function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
         consumers,
         uncovered,
         uncoveredByKey,
-        networks: countNetworks(poles, connectDistance),
+        networks: countNetworks(poles),
     };
 }
 
@@ -449,7 +476,7 @@ function eastWestAtRow(segments, row) {
     return 200 * Math.cos(latitude) * (2 * Math.PI / (segments * 5));
 }
 
-function countNetworks(poles, connectDistance) {
+function countNetworks(poles) {
     if (poles.length === 0) return 0;
     const parent = new Map();
     for (const pole of poles) parent.set(pole.index, pole.index);
@@ -466,7 +493,9 @@ function countNetworks(poles, connectDistance) {
     };
     for (let i = 0; i < poles.length; i += 1) {
         for (let j = i + 1; j < poles.length; j += 1) {
-            if (distance(poles[i].position, poles[j].position) <= connectDistance + EPSILON) {
+            // 连接距离取两端较大值（官方 PowerSystem：max(connDistance2) 判定连边）
+            const edgeDistance = Math.max(poles[i].connectDistance, poles[j].connectDistance);
+            if (distance(poles[i].position, poles[j].position) <= edgeDistance + EPSILON) {
                 const a = find(poles[i].index);
                 const b = find(poles[j].index);
                 if (a !== b) parent.set(b, a);

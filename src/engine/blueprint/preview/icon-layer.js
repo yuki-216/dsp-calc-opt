@@ -202,13 +202,18 @@ const camTmp = new THREE.Vector3();
 export class IconLayer {
     /**
      * @param {THREE.Object3D} parent
-     * @param {{url: string, worldSize?: number, depthTest?: boolean, sphereRadius?: number}} options
+     * @param {{url: string, worldSize?: number, depthTest?: boolean, sphereRadius?: number,
+     *          onError?: (err: Error, url: string) => void}} options
      *        worldSize：图标世界边长（米，随场景缩放）；
      *        depthTest：是否参与深度遮挡（配方图标 true，悬浮标记 false）；
-     *        sphereRadius：球面模式用于背面剔除（平面模式传 0）
+     *        sphereRadius：球面模式用于背面剔除（平面模式传 0）；
+     *        onError：图集加载失败回调（供调用方给用户可见提示，见 retry）
      */
     constructor(parent, options) {
         this.url = options.url;
+        this.onError = options.onError || null;
+        /** 图集加载失败标志：失败时整层不建网格，retry() 可再次尝试 */
+        this.failed = false;
         this.worldSize = options.worldSize ?? ICON_WORLD_SIZE;
         this.depthTest = options.depthTest !== false;
         this.sphereRadius = options.sphereRadius ?? 0;
@@ -269,11 +274,16 @@ export class IconLayer {
     async build(items) {
         this.clear();
         if (!items.length) return 0;
+        // 先存一份实例清单：加载失败时 retry() 才能用同一批图标再试一次
+        this._items = items;
+        this.failed = false;
         if (!this.texture) {
             try {
                 this.texture = await new THREE.TextureLoader().loadAsync(this.url);
             } catch (err) {
+                this.failed = true;
                 console.warn('[blueprint-preview] 配方图标图集加载失败，不显示图标', err);
+                this.onError?.(err, this.url);
                 return 0;
             }
             this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -335,6 +345,12 @@ export class IconLayer {
         this.ringMesh.visible = this.visible;
         this.group.add(this.ringMesh);
         return items.length;
+    }
+
+    /** 图集加载失败后用同一批图标重试一次；未失败时直接返回已画图标数 */
+    async retry() {
+        if (!this.failed || !this._items.length) return this._items.length;
+        return this.build(this._items);
     }
 
     /**

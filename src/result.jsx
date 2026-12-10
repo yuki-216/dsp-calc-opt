@@ -206,8 +206,7 @@ export function ProNumSelect({recipe_id, choice, onChange, icon_size}) {
     // mid 及更窄:按钮换成下拉选择框;只有"无"一个可选项时不可更改,直接隐藏
     if (isMidOrNarrower(compact_mode)) {
         if (pro_num_options.length <= 1) return null;
-        return <select className="form-select form-select-sm"
-                       style={{width: '100%', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
+        return <select className="form-select form-select-sm select-compact w-100"
                        value={effective_choice} onChange={e => onChange(Number(e.target.value))}>
             {pro_num_options.map(o => <option key={o.value} value={o.value}>{o.label || mkShort(o.item_icon)}</option>)}
         </select>;
@@ -266,8 +265,7 @@ export function ProModeSelect({recipe_id, choice, onChange}) {
 
     // 窄档(slender,原 narrow 语义):增产模式按钮改为下拉框(同增产等级列样式)
     if (compact_mode === 'slender') {
-        return <select className="form-select form-select-sm"
-                       style={{width: '100%', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
+        return <select className="form-select form-select-sm select-compact w-100"
                        value={effectiveChoice ?? ''}
                        onChange={e => onChange(Number(e.target.value))}>
             {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -305,8 +303,7 @@ export function FactorySelect({recipe_id, choice, onChange, no_gap, icon_size}) 
     // 选项直接按等级序号显示 Mk1/Mk2/Mk3(不依赖原名是否 Mk 命名,本质即第几级)
     if (isSemiOrNarrower(compact_mode)) {
         if (options.length <= 1) return null;
-        return <select className="form-select form-select-sm"
-                       style={{width: '100%', padding: '0.1rem 0.4rem', fontSize: '0.85em', appearance: 'none', backgroundImage: 'none'}}
+        return <select className="form-select form-select-sm select-compact w-100"
                        value={choice} onChange={e => onChange(Number(e.target.value))}>
             {options.map((o, idx) => <option key={o.value} value={o.value}>Mk{idx + 1}</option>)}
         </select>;
@@ -1220,8 +1217,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         {createPortal(
             <div ref={ore_modal_ref} className="modal" tabIndex="-1">
                 <div className="modal-dialog mw-fit">
-                    <div className="modal-content bg-body flex-column" style={{"--bs-bg-opacity": 0.85}}>
-                        <div className="modal-header border-secondary">
+                    <div className="modal-content flex-column">
+                        <div className="modal-header">
                             <h6 className="modal-title">原矿化 &amp; 多余产物 &amp; 原矿需求 &amp; 电力 &amp; 占地</h6>
                             <button type="button" className="btn-close" data-bs-dismiss="modal"/>
                         </div>
@@ -1336,8 +1333,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         {createPortal(
             <div ref={building_modal_ref} className="modal" tabIndex="-1">
                 <div className="modal-dialog mw-fit">
-                    <div className="modal-content bg-body flex-column" style={{"--bs-bg-opacity": 0.85}}>
-                        <div className="modal-header border-secondary">
+                    <div className="modal-content flex-column">
+                        <div className="modal-header">
                             <h6 className="modal-title">建筑统计 &amp; 其余目标值</h6>
                             <button type="button" className="btn-close" data-bs-dismiss="modal"/>
                         </div>

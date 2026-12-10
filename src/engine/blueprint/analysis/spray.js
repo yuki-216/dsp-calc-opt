@@ -59,6 +59,7 @@ export function attachBeltDevices(graph, options = {}) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.SPRAYER_NO_BELT,
                 message: `喷涂机 ${sprayer.index} 不在任何传送带格上，视为无效`,
+                indexes: [sprayer.index],
             });
         }
     }
@@ -69,6 +70,7 @@ export function attachBeltDevices(graph, options = {}) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.PILER_NO_BELT,
                 message: `自动集装机 ${piler.index} 不在任何传送带格上，视为无效`,
+                indexes: [piler.index],
             });
         }
     }
@@ -97,6 +99,7 @@ export function resolveSprayLevels(graph, beltItems) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.SPRAYER_NO_FEED,
                 message: `喷涂机 ${sprayer.index} 没有实际涂料进料带/分拣器，视为无效`,
+                indexes: [sprayer.index],
             });
             continue;
         }
@@ -108,6 +111,7 @@ export function resolveSprayLevels(graph, beltItems) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.SPRAYER_NO_FEED,
                 message: `喷涂机 ${sprayer.index} 的供料物品 ${feed.itemId} 不是增产剂，视为无效`,
+                indexes: [sprayer.index],
             });
             continue;
         }
@@ -121,6 +125,8 @@ export function resolveSprayLevels(graph, beltItems) {
             level,
             feedItemId: feed.itemId,
             feedKind: feed.kind,
+            // 增产剂供料带（带供料时其 index）：预览据此给供料带上的增产剂货补喷涂标记
+            feedBeltIndex: feed.kind === 'belt' ? feed.index : null,
         });
     }
 

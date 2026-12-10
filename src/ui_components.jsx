@@ -1,6 +1,6 @@
 import {createContext, useContext, useState, useEffect} from 'react';
 import {Dropdown, Nav, Navbar, OverlayTrigger, Tooltip} from 'react-bootstrap';
-import {FaCubes, FaExternalLinkAlt, FaProjectDiagram, FaQq, FaReact, FaSearch} from 'react-icons/fa';
+import {FaCubes, FaExternalLinkAlt, FaGithub, FaProjectDiagram, FaQq, FaSearch} from 'react-icons/fa';
 import {useRegisterSW} from 'virtual:pwa-register/react';
 import {GAME_DATA_SOURCES, get_game_data} from './game_data';
 import {GameInfoContext, GameInfoSetterContext} from './contexts.jsx';
@@ -64,6 +64,9 @@ export function IconStyles() {
 }
 
 function Icon({icon, size, mod}) {
+    // 无图标可查（如增产等级为「无」时选项没有 item_icon）→ 不渲染，
+    // 避免落入下方「?」缺图占位（那是给查不到图集条目的真缺图用的）
+    if (!icon) return null;
     let style = null;
     let usedMod = null;
     // 回退链:先在当前数据源(mod)雪碧图找,未命中回退 Vanilla
@@ -126,6 +129,17 @@ export function ItemIcon({item, size, tooltip}) {
 
 // ========== Header ==========
 
+/** 品牌标记：行星 + 轨道环 */
+function BrandMark() {
+    return (
+        <svg className="brand-mark" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" fill="currentColor"/>
+            <ellipse cx="12" cy="12" rx="10.2" ry="4.4" fill="none" stroke="currentColor" strokeWidth="1.5"
+                     transform="rotate(-24 12 12)"/>
+        </svg>
+    );
+}
+
 export function Header({onNavigate, currentPage}) {
     const version = import.meta.env.VITE_APP_VERSION;
     const game_info = useContext(GameInfoContext);
@@ -176,11 +190,11 @@ export function Header({onNavigate, currentPage}) {
     }
 
     return (
-        <Navbar className="px-3 text-nowrap" bg="body-tertiary">
-            <Navbar.Brand href="#" className="d-inline-flex align-items-baseline"
+        <Navbar className="text-nowrap">
+            <Navbar.Brand href="#" className="d-inline-flex align-items-center gap-2"
                           onClick={(e) => { e.preventDefault(); onNavigate && onNavigate('calculator'); }}>
-                <FaReact className="me-2 align-self-center"/>
-                <span className="me-1">戴森球计划量化计算器</span>
+                <BrandMark/>
+                <span>戴森球计划量化计算器</span>
                 <span className="text-muted ssmall">v{version}</span>
             </Navbar.Brand>
             {/* 无 expand/toggle:导航栏始终展开,无汉堡菜单 */}
@@ -188,7 +202,7 @@ export function Header({onNavigate, currentPage}) {
                 <Nav>
                     <Nav.Link
                         href="#"
-                        className={`d-inline-flex align-items-center gap-1 ${currentPage === 'dependency-graph' ? 'active' : ''}`}
+                        active={currentPage === 'dependency-graph'}
                         onClick={handle_dependency_graph}
                         title="查看依赖关系图"
                     >
@@ -197,7 +211,7 @@ export function Header({onNavigate, currentPage}) {
                     </Nav.Link>
                     <Nav.Link
                         href="#"
-                        className={`d-inline-flex align-items-center gap-1 ${currentPage === 'seed-viewer' ? 'active' : ''}`}
+                        active={currentPage === 'seed-viewer'}
                         onClick={handle_seed_viewer}
                         title="查看种子资源分布"
                     >
@@ -206,7 +220,7 @@ export function Header({onNavigate, currentPage}) {
                     </Nav.Link>
                     <Nav.Link
                         href="#"
-                        className={`d-inline-flex align-items-center gap-1 ${currentPage === 'blueprint-viewer' ? 'active' : ''}`}
+                        active={currentPage === 'blueprint-viewer'}
                         onClick={handle_blueprint_viewer}
                         title="粘贴或导入蓝图串，在行星上预览布局"
                     >
@@ -215,7 +229,7 @@ export function Header({onNavigate, currentPage}) {
                     </Nav.Link>
                     <Nav.Link
                         href="#"
-                        className="d-inline-flex align-items-center gap-1"
+                        active={false}
                         onClick={handle_new_window}
                         title="在新窗口打开空白计算页（不继承当前需求表）"
                     >
@@ -225,34 +239,28 @@ export function Header({onNavigate, currentPage}) {
                     {/* <Nav.Link href="https://www.bilibili.com/read/readlist/rl630834" target="_blank">逻辑原理</Nav.Link> */}
                     {/* <Nav.Link href="https://space.bilibili.com/16051534">联系作者</Nav.Link> */}
                 </Nav>
-                <Nav>
+                {/* 右簇：次级信息收成小图标，不再占一整行文字 */}
+                <div className="ms-auto d-inline-flex align-items-center gap-1">
+                    <span className="navbar-text header-version">游戏版本 v{gameVersion}</span>
+                    <a href="https://github.com/yuki-216/dsp-calc-opt" target="_blank" rel="noopener noreferrer"
+                       className="nav-icon-link"
+                       title="GitHub：若对您有帮助，不妨来点个免费的 star">
+                        <FaGithub/>
+                    </a>
                     <OverlayTrigger
                         placement="bottom"
                         delay={{show: 250, hide: 400}}
                         overlay={renderTooltip}
                     >
-                        <Nav.Link href="#" className="d-flex align-items-center">
-                            <FaQq className="mr-1"/> QQ
+                        <Nav.Link href="#" className="nav-icon-link" title="联系方式">
+                            <FaQq/>
                         </Nav.Link>
                     </OverlayTrigger>
-                </Nav>
-
-                {/* 右簇:github/版本+mod切换,整体 ms-auto 推到最右并紧贴(github/版本不再各自 ms-auto) */}
-                <div className="ms-auto d-inline-flex align-items-center gap-2">
-                    <span className="navbar-text small header-github">
-                        <a href="https://github.com/yuki-216/dsp-calc-opt" target="_blank" rel="noopener noreferrer"
-                           className="text-primary text-decoration-underline">
-                            github: 若对您有帮助，不妨来点个免费的star吧
-                        </a>
-                    </span>
-                    <span className="navbar-text small header-version">
-                        游戏版本 v{gameVersion}
-                    </span>
                     {/* onSelect 必须设在 Dropdown 上(react-bootstrap 2.x 的 DropdownItem 不接收 onSelect prop,
                         它经 SelectableContext 从 Dropdown 触发,且依赖 Item 的 eventKey)——否则点击只关闭菜单不切换 */}
                     <Dropdown align="end" className="header-mod-switch"
                               onSelect={(eventKey) => switchSource(eventKey)}>
-                        <Dropdown.Toggle variant="outline-secondary" size="sm">
+                        <Dropdown.Toggle variant="secondary" size="sm">
                             {GAME_DATA_SOURCES[gameName]?.display ?? gameName}
                         </Dropdown.Toggle>
                         <Dropdown.Menu>

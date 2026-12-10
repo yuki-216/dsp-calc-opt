@@ -172,6 +172,7 @@ export function denseWarnings(result) {
     return [{
         code: ANALYSIS_WARNING.DENSE_UNVERIFIED,
         message: `有 ${result.unverifiedBelts.length} 条传送带的模型序号与 itemId 不匹配，碰撞盒解析可能未验证`,
+        indexes: result.unverifiedBelts.map((entry) => entry.index),
     }];
 }
 

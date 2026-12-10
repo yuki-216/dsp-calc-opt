@@ -20,6 +20,11 @@ const MAX_BELT_INPUTS = 3;
 const STATION_SLOT_COUNT = 12;
 const STATION_ROLE_SUPPLY = 1;
 const STATION_ROLE_DEMAND = 2;
+/**
+ * 塔「输出堆叠」硬编码层数在 parameters 中的下标：192（物品槽）+ 128（槽位）+ 8，
+ * 对应官方 BuildingParameters 导出的 pilerCount（0 = 跟随集装科技上限，>0 = 本塔写死层数）。
+ */
+const STATION_PILER_COUNT_INDEX = 328;
 
 /**
  * @typedef {{kind: string, index: number}} Endpoint
@@ -140,6 +145,7 @@ export function buildAnalysisGraph(doc, ctx) {
                 record: b,
                 itemId: b.itemId,
                 slots: parseStationSlots(b.parameters || []),
+                pilerCount: parseStationPilerCount(b.parameters || []),
             });
             continue;
         }
@@ -161,6 +167,7 @@ export function buildAnalysisGraph(doc, ctx) {
                 warnings.push({
                     code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
                     message: `建筑 ${b.index}（itemId ${b.itemId}）不参与物流，但存在连接引用，已忽略`,
+                    indexes: [b.index],
                 });
             }
             continue;
@@ -182,11 +189,13 @@ export function buildAnalysisGraph(doc, ctx) {
                 warnings.push({
                     code: ANALYSIS_WARNING.FACTORY_MISMATCH,
                     message: `建筑 ${b.index}（itemId ${b.itemId}）缺少 Speed，按 1 计算`,
+                    indexes: [b.index],
                 });
             } else if (Array.isArray(recipe.Factories) && !recipe.Factories.includes(b.itemId)) {
                 warnings.push({
                     code: ANALYSIS_WARNING.FACTORY_MISMATCH,
                     message: `建筑 ${b.index} 的机器 ${b.itemId} 不在配方 ${b.recipeId} 的设施列表中`,
+                    indexes: [b.index],
                 });
             }
             const full = recipeFullRates(recipe, machineSpeed);
@@ -338,6 +347,7 @@ export function buildAnalysisGraph(doc, ctx) {
             warnings.push({
                 code: ANALYSIS_WARNING.INVALID_INSERTER_DISTANCE,
                 message: `分拣器 ${ins.index} 的跨度参数非法，按 1 计算`,
+                indexes: [ins.index],
             });
         }
         const endpointKinds = [from.kind, to.kind];
@@ -354,6 +364,7 @@ export function buildAnalysisGraph(doc, ctx) {
             warnings.push({
                 code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
                 message: `分拣器 ${ins.index} 的端点组合 ${from.kind}→${to.kind} 不参与物流，已忽略`,
+                indexes: [ins.index],
             });
             continue;
         }
@@ -472,6 +483,65 @@ function aggregateLabStacks(graph) {
  * @param {number[]} parameters
  * @returns {Array<{itemId: number, role: number}>}
  */
+/**
+ * 塔参数 → 硬编码输出堆叠层数（官方 pilerCount）：0 = 跟随集装科技上限，
+ * >0 = 本塔写死的层数（蓝图粘贴时游戏会把超过当前科技等级的写死值重置为跟随，
+ * 本项目按蓝图原值分析，不做该重置）。缺失/非法按 0（跟随科技）。
+ * @param {number[]} parameters
+ * @returns {number} 0..4
+ */
+export function parseStationPilerCount(parameters) {
+    const value = parameters?.[STATION_PILER_COUNT_INDEX];
+    if (!Number.isInteger(value) || value <= 0) return 0;
+    return Math.min(4, value);
+}
+
+/**
+ * 物流塔蓝图参数全量解析（信息面板展示用，官方 BuildingParameters 布局）：
+ * 0..191 物品槽（每槽 6 个：itemId, 本地逻辑, 远程逻辑, 上限, 保持模式, 保持增产比例×1e5），
+ * 320 起塔级设置（工作耗电/无人机航程/运输船航程/含轨道采集器/翘曲距离/必须翘曲/
+ * 运输机船起送量百分比/输出堆叠/采集器速度/自动补充×2）。逻辑枚举：0 无 / 1 供应 / 2 需求。
+ * @param {number[]} parameters
+ * @param {number} itemId 2103 行星内物流运输站（4 栏）/ 2104 星际物流运输站（5 栏），
+ *        栏数取官方预制体 StationDesc.maxItemKinds 实测（4 / 5）
+ * @returns {{slots: Array, pilerCount: number, droneAutoReplenish: boolean,
+ *            shipAutoReplenish: boolean, deliveryDrones: number, deliveryShips: number,
+ *            tripRangeDrones: number, tripRangeShips: number,
+ *            includeOrbitCollector: boolean|null, warpEnableDist: number,
+ *            warperNecessary: boolean|null, workEnergyPerTick: number}}
+ */
+export function parseStationInfo(parameters, itemId) {
+    const params = Array.isArray(parameters) ? parameters : [];
+    const at = (index) => (Number.isInteger(params[index]) ? params[index] : 0);
+    const slotCount = itemId === 2104 ? 5 : 4;
+    const slots = [];
+    for (let i = 0; i < slotCount; i += 1) {
+        const base = i * 6;
+        slots.push({
+            itemId: at(base),
+            localLogic: at(base + 1),
+            remoteLogic: at(base + 2),
+            max: at(base + 3),
+            keepMode: at(base + 4),
+            keepIncRatio: at(base + 5) / 100000,
+        });
+    }
+    return {
+        slots,
+        pilerCount: parseStationPilerCount(params),
+        droneAutoReplenish: at(330) > 0,
+        shipAutoReplenish: at(331) > 0,
+        deliveryDrones: at(326),
+        deliveryShips: at(327),
+        tripRangeDrones: at(321) / 100000000,
+        tripRangeShips: at(322) * 100,
+        includeOrbitCollector: at(323) === 1 ? true : (at(323) === -1 ? false : null),
+        warpEnableDist: at(324),
+        warperNecessary: at(325) === 1 ? true : (at(325) === -1 ? false : null),
+        workEnergyPerTick: at(320),
+    };
+}
+
 export function parseStationSlots(parameters) {
     const slots = [];
     for (let i = 0; i < STATION_SLOT_COUNT; i += 1) {

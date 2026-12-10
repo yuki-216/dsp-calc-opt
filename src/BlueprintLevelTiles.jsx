@@ -29,8 +29,7 @@ export default function LevelTiles({items, selected, onToggle}) {
                 return (
                     <div
                         key={level}
-                        className={`py-1 px-1 d-flex align-items-center cursor-pointer small border rounded
-                            ${isSelected ? 'bg-selected' : 'bg-unselected'}`}
+                        className={`tile ${isSelected ? 'is-active' : ''}`}
                         onClick={() => onToggle(level)}
                         title={title}
                     >

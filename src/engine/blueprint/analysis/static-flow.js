@@ -30,11 +30,11 @@ const BOTTLENECK_LIMIT = 100;
 const UTILIZATION_REPORT_THRESHOLD = 0.9;
 
 /**
- * 归一化「塔出带堆叠层数」选项（1..4，默认 4）。
+ * 归一化集装科技上限（1..4，默认 4）。
  *
- * 游戏里塔出带的实际层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是
- * 玩家侧状态、蓝图不保存。分析/渲染接受一个全图统一参数；生成器写蓝图时仍按
- * 4 层硬编码，两条口径互不影响。
+ * 游戏里塔出带层数：塔设「跟随科技」（蓝图 pilerCount=0）时取集装科技上限；
+ * 塔自身写死层数（pilerCount>0，存于蓝图参数）时按写死值、优先于本参数。
+ * 生成器写蓝图时仍按 4 层硬编码，两条口径互不影响。
  *
  * @param {Object} options solveStaticFlow 的选项
  * @returns {number}
@@ -372,11 +372,33 @@ function computeCellStates(order, runs, devices, graph = null, stationLayers = M
                     upstreamSprayLevels.push(0);
                 }
             }
+        } else if (run.head.kind === 'transfer') {
+            // 带↔带分拣器转入：游戏里分拣器按「整摞」搬运货物（放货时按
+            // 平均 stack 与等比例 inc 把 stack/inc 写回目标带），堆叠层数与
+            // 喷涂等级都随货传下去。曾漏传：下游被当无头带按 1 层算容量，
+            // 等级交接处预览画成单层（与上游堆叠闪变）。
+            for (const edge of run.head.edges || run.transferHeadEdges || []) {
+                const state = runs[edge.sourceRunId]?.tailState;
+                if (state) {
+                    upstreamLayers.push(state.layers);
+                    upstreamSprayLevels.push(state.sprayLevel);
+                }
+            }
+            // 多个不同喷涂来源汇入同一头带时按未喷涂保守处理（与并带混合流同口径）
+            if (upstreamSprayLevels.length > 1
+                && Math.max(...upstreamSprayLevels) > Math.min(...upstreamSprayLevels)) {
+                upstreamSprayLevels.length = 0;
+                upstreamSprayLevels.push(0);
+            }
         }
         let state = headState(first, {
             upstreamLayers,
             upstreamSprayLevels,
             stationLayers,
+            // 塔自身在蓝图里写死的输出堆叠层数（pilerCount>0 时优先于科技上限参数）
+            stationPilerCount: first.headSource?.kind === 'station'
+                ? (graph?.stations.get(first.headSource.index)?.pilerCount || 0)
+                : 0,
         });
         run.cellStates = [];
         // 每格进入前的状态：喷涂机只喷尚未喷涂的货物，判断消耗要看入口喷涂等级
@@ -472,6 +494,7 @@ function collectMachinePorts(graph, beltItems, runOfBelt) {
                 graph.warnings.push({
                     code: ANALYSIS_WARNING.UNSORTED_FLOW,
                     message: `分拣器 ${ins.index} 连接机器 ${machine.index} 但物品未知，已忽略`,
+                    indexes: [ins.index, machine.index],
                 });
                 continue;
             }
@@ -507,6 +530,7 @@ function collectMachinePorts(graph, beltItems, runOfBelt) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.UNSORTED_FLOW,
                 message: `分拣器 ${ins.index} 连接机器 ${machine.index} 与 ${other.kind}，缺少过滤物品，已忽略`,
+                indexes: [ins.index, machine.index],
             });
             continue;
         }
@@ -577,6 +601,7 @@ function collectMachineLinks(graph, specs, items) {
             graph.warnings.push({
                 code: ANALYSIS_WARNING.UNSORTED_FLOW,
                 message: `${pair}，但目标配方不需要源机器的任何产物，已忽略`,
+                indexes: [ins.index, source.index, target.index],
             });
             continue;
         }
@@ -586,6 +611,7 @@ function collectMachineLinks(graph, specs, items) {
                 severity: 'hint',
                 message: `${pair} 有多个候选物品（${candidates.map(label).join('、')}），` +
                     '运力按目标满负荷需求比例分摊',
+                indexes: [ins.index, source.index, target.index],
             });
         }
 
@@ -1273,6 +1299,8 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
                 itemId: run.itemId,
                 flow: cell.load,
                 capacity: cell.capacity,
+                // 该格出口的喷涂等级（0=未喷涂）：预览据此在货物板侧面画喷涂箭头
+                sprayLevel: run.cellStates[cellIndex]?.sprayLevel || 0,
                 utilization: cell.capacity > 0 ? cell.load / cell.capacity : 0,
                 // 本格实际被取走的量（诊断用：分拣器/喷涂机在这一格搬走多少）
                 removed: removal?.removed || 0,
@@ -1635,6 +1663,7 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
             graph.warnings.push({
                 code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
                 message: `带 ${tail.index} 的末端建筑 ${downstream.kind}:${downstream.index} 未建模，剩余流量按地面出口处理`,
+                indexes: [tail.index, downstream.index],
             });
             addTo(pass.groundExit, run.itemId, flow);
         }
