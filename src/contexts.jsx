@@ -202,13 +202,8 @@ export function ContextProvider({children}) {
     // 主引擎计算函数（Task 4 后 calculate 为 async，此处改为异步等待）
     const engineCalculate = useMemo(() => {
         return async function(needs_dict) {
-            // needs_dict 格式: {物品名: 数量}；发射速率目标（scheme_data.launch_rates）并入对应弹射物需求
+            // needs_dict 格式: {物品名: 数量}；发射伪项并入对应弹射物需求（expandLaunchNeeds）
             const mergedNeeds = expandLaunchNeeds(needs_dict, new Set(Object.keys(settings?.mineralize_list || {})));
-            // 需求为空时清除错误
-            if (Object.keys(mergedNeeds).length === 0) {
-                setTimeout(() => setCalculationError(null), 0);
-                return null;
-            }
             const needsArray = Object.entries(mergedNeeds)
                 .filter(([, count]) => Number(count) > 0)
                 .map(([id, count]) => ({
@@ -216,6 +211,11 @@ export function ContextProvider({children}) {
                     name: id,
                     count
                 }));
+            // 有效需求为空（删空数字到 0 等奇点状态）时不进 LP：清错误并返回空结果
+            if (needsArray.length === 0) {
+                setTimeout(() => setCalculationError(null), 0);
+                return null;
+            }
             try {
                 const result = await engine.calculate(
                     needsArray,
@@ -265,9 +265,11 @@ export function ContextProvider({children}) {
                 return result;
             } catch (e) {
                 setTimeout(() => setCalculationError(e.message), 0);
-                // LP 求解失败:弹窗提示 + 回退到上次成功的配方选择,避免卡在计算失败
+                // LP 求解失败:弹窗提示 + 回退到上次成功的配方选择,避免卡在计算失败。
+                // 仅当方案与快照确有差异时回写：同值回写会制造新引用→重算→再失败的死循环。
                 setCalcFailure(e.message);
-                if (lastGoodSchemeRef.current) {
+                if (lastGoodSchemeRef.current
+                    && JSON.stringify(lastGoodSchemeRef.current) !== JSON.stringify(scheme_data)) {
                     set_scheme_data(structuredClone(lastGoodSchemeRef.current));
                 }
                 return null;

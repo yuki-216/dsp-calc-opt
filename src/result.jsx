@@ -836,6 +836,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                 value={rate.toFixed(fixed_num)}
                                 onChange={(e) => {
                                     const raw = e?.target ? e.target.value : e;
+                                    if (raw === '' || raw === null || raw === undefined) return;
                                     const value = Number(raw);
                                     if (!Number.isFinite(value) || value < 0) return;
                                     set_needs_list(prev => ({...prev, [launchName]: value}));

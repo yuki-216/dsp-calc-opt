@@ -10,6 +10,9 @@ function NeedItem({item, count, set_needs_list}) {
     function edit_count(e) {
         let str = e.target.value;
         setEditing(str);
+        // 删空数字是编辑中间态：不提交（Number('')===0 会把需求清零并触发无需求计算奇点）；
+        // 失焦时 editing 置空回退显示原 count，本次编辑作废
+        if (str.trim() === '') return;
         let val = Number(str);
         if (!isNaN(val)) {
             set_needs_list(prev => ({...prev, [item]: val}));
