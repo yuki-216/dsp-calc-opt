@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {expandLaunchNeeds, launchAveragePowerMW, launchDeviceCount, launchPeakPowerMW, launchPowerSummary, launchSprayMultiplier} from '../src/launch-rate.js';
+import {expandLaunchNeeds, launchAveragePowerMW, launchDeviceCount, launchDeviceCountExact, launchPeakPowerMW, launchPowerSummary, launchSprayMultiplier} from '../src/launch-rate.js';
 
 test('喷涂加速乘区与反编译 accTableMilli 一致', () => {
     assert.equal(launchSprayMultiplier(0), 1);
@@ -19,6 +19,12 @@ test('发射台数按基础速率与喷涂乘区进1计算', () => {
     assert.equal(launchDeviceCount(15, '火箭发射', 1), 2);
     assert.equal(launchDeviceCount(0, '太阳帆发射', 3), 0);
     assert.equal(launchDeviceCount(30, '未知发射', 0), 0);
+});
+
+test('发射台数精确分数与正常行工厂数同口径', () => {
+    assert.ok(Math.abs(launchDeviceCountExact(60, '太阳帆发射', 3) - 60 / 52.5) < 1e-9);
+    assert.equal(launchDeviceCountExact(30, '太阳帆发射', 0), 1);
+    assert.equal(launchDeviceCountExact(0, '太阳帆发射', 0), 0);
 });
 
 test('发射功率：工作1.8MW/待机0.06MW，喷涂增幅走千分比功率表', () => {

@@ -2,7 +2,7 @@ import {useCallback, useContext, useMemo, useState, useEffect, useLayoutEffect, 
 import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
-import {LAUNCH_ITEMS, launchDeviceCount, launchSprayMultiplier} from './launch-rate';
+import {LAUNCH_ITEMS, launchDeviceCount, launchDeviceCountExact, launchSprayMultiplier} from './launch-rate';
 import {DEBUG} from './engine/debug.js';
 import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
@@ -742,6 +742,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             const schemeRecipe = recipeId !== undefined ? scheme_data.scheme_for_recipe?.[recipeId] : null;
             const sprayLevel = schemeRecipe?.['增产剂等级'] || 0;
             const deviceCount = launchDeviceCount(rate, launchName, sprayLevel);
+            const deviceCountExact = launchDeviceCountExact(rate, launchName, sprayLevel);
             const perDeviceRate = spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel);
             const utilization = deviceCount > 0 ? Math.min(1, rate / (deviceCount * perDeviceRate)) : 0;
             // 发射配方（静态定义，与其它行配方格同口径：1 发弹射物 → 发射 1，基础间隔不随计算结果变化）
@@ -799,7 +800,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         <div className="d-inline-flex align-items-center gap-1"
                              title={`单台 ${formatValue(perDeviceRate, fixed_num)}/min（喷涂等级 ${sprayLevel}） · 利用率 ${Math.round(utilization * 100)}%`}>
                             <ItemIcon item={spec.deviceName} size={30}/>
-                            <RatioAdjustInput value={deviceCount} ceil={true} item={launchName}/>
+                            <RatioAdjustInput value={deviceCountExact} trimZeros={true} ceil={true} item={launchName}/>
                         </div>
                     </td>
                     <td className="text-nowrap">

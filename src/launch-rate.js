@@ -17,7 +17,15 @@ export function launchSprayMultiplier(level) {
     return 1 + LAUNCH_ACC_TABLE_MILLI[index];
 }
 
-/** 发射速率目标（件/min）所需发射设备台数（进1法） */
+/** 发射设备理论台数（精确分数，与正常行工厂数显示同口径；进1只用于建筑统计与功率） */
+export function launchDeviceCountExact(rate, launchName, sprayLevel = 0) {
+    const spec = LAUNCH_ITEMS[launchName];
+    const value = Number(rate) || 0;
+    if (!spec || value <= 0) return 0;
+    return value / (spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel));
+}
+
+/** 发射速率目标（件/min）所需发射设备台数（进1法，物理部署口径） */
 export function launchDeviceCount(rate, launchName, sprayLevel = 0) {
     const spec = LAUNCH_ITEMS[launchName];
     const value = Number(rate) || 0;
