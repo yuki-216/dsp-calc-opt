@@ -2,7 +2,7 @@ import {useCallback, useContext, useMemo, useState, useEffect, useLayoutEffect, 
 import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
-import {LAUNCH_ITEMS, launchDeviceCount, launchSprayMultiplier} from './launch-rate';
+import {LAUNCH_ITEMS, launchDeviceCount} from './launch-rate';
 import {DEBUG} from './engine/debug.js';
 import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
@@ -714,7 +714,12 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             const schemeRecipe = recipeId !== undefined ? scheme_data.scheme_for_recipe?.[recipeId] : null;
             const sprayLevel = schemeRecipe?.['增产剂等级'] || 0;
             const deviceCount = launchDeviceCount(rate, launchName, sprayLevel);
-            const intervalSec = (3600 / spec.baseRatePerMinute) / launchSprayMultiplier(sprayLevel);
+            // 发射配方（静态定义，与其它行配方格同口径：1 发弹射物 → 发射 1，基础间隔不随计算结果变化）
+            const launchRecipe = {
+                '原料': {[spec.bulletName]: 1},
+                '产物': {[launchName]: 1},
+                '时间': 3600 / spec.baseRatePerMinute,
+            };
             return (
                 <tr key={rowKey} className="table-info">
                     <td></td>
@@ -739,27 +744,19 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     <td className="text-nowrap">
                         <div className="d-inline-flex align-items-center gap-1">
                             <ItemIcon item={spec.deviceName} size={30}/>
-                            <span>{deviceCount}</span>
+                            <RatioAdjustInput value={deviceCount} ceil={true} item={launchName}/>
                         </div>
                     </td>
                     <td className="text-nowrap">
                         <div className="recipe-col-cell d-flex justify-content-between">
                             <div className="d-inline-flex align-items-center" style={{flexShrink: 0}}></div>
                             <div style={{flexShrink: 0}}>
-                                <div className="my-1 px-2 py-1 d-inline-flex align-items-center gap-1">
-                                    <ItemIcon item={spec.bulletName} size={26}/>
-                                    <span>×1 → {formatValue(intervalSec, fixed_num)}秒发射1</span>
-                                </div>
+                                <div className="my-1 px-2 py-1"><Recipe recipe={launchRecipe} compact={compact_mode}/></div>
                             </div>
                         </div>
                     </td>
-                    <td>
-                        {recipeId !== undefined && (
-                            <ProModeSelect recipe_id={recipeId}
-                                           onChange={makeSchemeUpdater(set_scheme_data, 'recipe_field', recipeId, "增产模式")}
-                                           choice={schemeRecipe?.['增产模式'] || 0}/>
-                        )}
-                    </td>
+                    {/* 发射只能加速（游戏内弹射物增产只加速充放电），不设增产模式切换 */}
+                    <td></td>
                     <td>
                         {recipeId !== undefined && (
                             <ProNumSelect recipe_id={recipeId}
