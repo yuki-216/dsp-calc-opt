@@ -131,6 +131,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
             return {
                 index: machine.index,
                 recipeId: machine.recipeId,
+                inferredRecipe: machine.inferredRecipe || 0,
                 itemId: machine.itemId,
                 rate: machine.rate,
                 stackSize: machine.stackSize || 1,

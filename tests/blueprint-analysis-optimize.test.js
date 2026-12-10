@@ -240,3 +240,22 @@ test('无最终产物时拒绝优化', () => {
     assert.equal(result.ok, false);
     assert.equal(result.code, 'AN_E_NO_FINAL_PRODUCTS');
 });
+
+test('优化器回写：无配方分馏塔在优化产物中带上推断配方', () => {
+    const HYDROGEN = itemId('氢');
+    const DEUTERIUM = itemId('重氢');
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [HYDROGEN, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2314},
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        belt(5, {x: 4, y: 0, parameters: [DEUTERIUM, 0]}),
+    ]);
+    const result = optimizeBlueprint(doc, ctx);
+    assert.equal(result.ok, true, result.message || result.code);
+    const outDoc = decodeBlueprint(result.blueprint, true);
+    const frac = outDoc.buildings.find((b) => b.index === 3);
+    assert.equal(frac.recipeId > 0, true);
+    const original = doc.buildings.find((b) => b.index === 3);
+    assert.equal(original.recipeId, 0);
+});

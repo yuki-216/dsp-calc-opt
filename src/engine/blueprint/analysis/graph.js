@@ -32,9 +32,84 @@ const STATION_PILER_COUNT_INDEX = 328;
  * @typedef {{buildings: Array, byIndex: Map<number, Object>, belts: Map<number, Object>,
  *            inserters: Map<number, Object>, machines: Map<number, Object>,
  *            stations: Map<number, Object>, storages: Map<number, Object>,
- *            sprayers: Map<number, Object>, pilers: Map<number, Object>,
+ *            sprayers: Map<number, Object>, pilers: Map<number, Object>, splitters: Map<number, Object>,
+ *            inferredRecipes: Array,
  *            ignored: Array, warnings: Array, stats: Object}} AnalysisGraph
  */
+
+/** 可反推配方的兜底分类（recipeId=0 时按邻接证据唯一命中才建模；轨道采集器按定稿保持拒绝） */
+const INFERABLE_CATEGORIES = new Set(['fractionator', 'extractor', 'lab']);
+
+function beltMarkerItemId(record) {
+    const itemId = record?.parameters?.[0];
+    return Number.isInteger(itemId) && itemId > 0 ? itemId : 0;
+}
+
+/**
+ * 无配方建筑的邻接证据（原始记录层：分拣器过滤物品 + 带物品标记）。
+ * 研究站整栈汇集（上层经 inputObjIdx 挂靠、分拣器只连栈顶，证据须整栈看）。
+ * @returns {{inputs: Set<number>, outputs: Set<number>}}
+ */
+function neighborEvidence(building, byIndex) {
+    const inputs = new Set();
+    const outputs = new Set();
+    const targets = new Set([building.index]);
+    if (LAB_ITEM_IDS.includes(building.itemId)) {
+        const queue = [building.index];
+        while (queue.length) {
+            const cur = byIndex.get(queue.pop());
+            const parentIndex = cur?.inputObjIdx;
+            if (parentIndex >= 0 && LAB_ITEM_IDS.includes(byIndex.get(parentIndex)?.itemId || 0) && !targets.has(parentIndex)) {
+                targets.add(parentIndex);
+                queue.push(parentIndex);
+            }
+            for (const other of byIndex.values()) {
+                if (LAB_ITEM_IDS.includes(other.itemId) && other.inputObjIdx === cur?.index && !targets.has(other.index)) {
+                    targets.add(other.index);
+                    queue.push(other.index);
+                }
+            }
+        }
+    }
+    const addBeltMarker = (beltIndex, into) => {
+        const belt = byIndex.get(beltIndex);
+        if (!belt || buildingCategory(belt.itemId) !== 'belt') return;
+        const itemId = beltMarkerItemId(belt);
+        if (itemId > 0) into.add(itemId);
+    };
+    for (const rec of byIndex.values()) {
+        const category = buildingCategory(rec.itemId);
+        if (category === 'inserter') {
+            if (targets.has(rec.outputObjIdx)) {
+                if (rec.filterId > 0) inputs.add(rec.filterId);
+                addBeltMarker(rec.inputObjIdx, inputs);
+            }
+            if (targets.has(rec.inputObjIdx)) {
+                if (rec.filterId > 0) outputs.add(rec.filterId);
+                addBeltMarker(rec.outputObjIdx, outputs);
+            }
+        } else if (category === 'belt') {
+            if (targets.has(rec.outputObjIdx)) addBeltMarker(rec.index, inputs);
+            if (targets.has(rec.inputObjIdx)) addBeltMarker(rec.index, outputs);
+        }
+    }
+    return {inputs, outputs};
+}
+
+/** 按工厂与证据子集匹配候选配方（全部证据物品须在配方端口内） */
+function inferRecipeCandidates(ctx, building, inputs, outputs) {
+    const candidates = [];
+    for (const recipe of ctx.recipes.values()) {
+        if (!Array.isArray(recipe.Factories) || !recipe.Factories.includes(building.itemId)) continue;
+        const recipeInputs = new Set(recipe.Items || []);
+        const recipeOutputs = new Set(recipe.Results || []);
+        let ok = true;
+        for (const itemId of inputs) if (!recipeInputs.has(itemId)) { ok = false; break; }
+        if (ok) for (const itemId of outputs) if (!recipeOutputs.has(itemId)) { ok = false; break; }
+        if (ok) candidates.push(recipe);
+    }
+    return candidates;
+}
 
 /**
  * 建立分析图；结构性致命错误抛 AnalysisError。
@@ -71,6 +146,7 @@ export function buildAnalysisGraph(doc, ctx) {
         sprayers: new Map(),
         pilers: new Map(),
         splitters: new Map(),
+        inferredRecipes: [],
         ignored,
         warnings,
         stats: {
@@ -95,6 +171,7 @@ export function buildAnalysisGraph(doc, ctx) {
     const unsupportedConnected = [];
     for (const b of doc.buildings) {
         const category = buildingCategory(b.itemId);
+        let inferredRecipe = null;
         if (category === 'belt') {
             graph.belts.set(b.index, {
                 index: b.index,
@@ -197,9 +274,24 @@ export function buildAnalysisGraph(doc, ctx) {
             continue;
         }
 
+        if (b.recipeId === 0 && INFERABLE_CATEGORIES.has(category) && isConnected(b)) {
+            const {inputs, outputs} = neighborEvidence(b, byIndex);
+            const candidates = inferRecipeCandidates(ctx, b, inputs, outputs);
+            if (candidates.length === 1) {
+                inferredRecipe = candidates[0];
+                graph.inferredRecipes.push({index: b.index, recipeId: inferredRecipe.ID});
+            } else {
+                throw new AnalysisError(
+                    ANALYSIS_ERROR.UNKNOWN_RECIPE,
+                    `建筑 ${b.index}（${ctx.items.get(b.itemId)?.Name || b.itemId}）无配方且无法唯一推断配方（候选 ${candidates.length} 个），整图拒绝`,
+                    {buildingIndex: b.index, itemId: b.itemId, candidates: candidates.length},
+                );
+            }
+        }
+
         // 配方机器：recipeId > 0 且分类不是特殊建筑
-        if (b.recipeId > 0) {
-            const recipe = ctx.recipes.get(b.recipeId);
+        if (b.recipeId > 0 || inferredRecipe) {
+            const recipe = inferredRecipe || ctx.recipes.get(b.recipeId);
             if (!recipe) {
                 throw new AnalysisError(
                     ANALYSIS_ERROR.UNKNOWN_RECIPE,
@@ -237,6 +329,7 @@ export function buildAnalysisGraph(doc, ctx) {
                 itemId: b.itemId,
                 recipeId: b.recipeId,
                 recipe,
+                inferredRecipe: inferredRecipe ? inferredRecipe.ID : 0,
                 machineSpeed,
                 productionMode: mode,
                 craftsPerMinute: full.craftsPerMinute,
@@ -267,6 +360,14 @@ export function buildAnalysisGraph(doc, ctx) {
         } else {
             ignored.push({index: b.index, itemId: b.itemId, category});
         }
+    }
+
+    if (graph.inferredRecipes.length > 0) {
+        warnings.push({
+            code: ANALYSIS_WARNING.RECIPE_INFERRED,
+            message: `${graph.inferredRecipes.length} 台无配方建筑已按推断配方计算（建筑 ${graph.inferredRecipes.map((e) => e.index).join(',')}）`,
+            indexes: graph.inferredRecipes.map((e) => e.index),
+        });
     }
 
     if (unsupportedConnected.length > 0) {
@@ -475,7 +576,7 @@ export function buildAnalysisGraph(doc, ctx) {
  */
 function aggregateLabStacks(graph) {
     const labMachines = [...graph.machines.values()].filter((machine) =>
-        LAB_ITEM_IDS.includes(machine.itemId) && machine.recipeId > 0);
+        LAB_ITEM_IDS.includes(machine.itemId) && (machine.recipeId > 0 || machine.inferredRecipe > 0));
     if (labMachines.length < 2) return;
 
     const byIndex = graph.byIndex;

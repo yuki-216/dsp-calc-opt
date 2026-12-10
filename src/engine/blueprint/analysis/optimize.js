@@ -205,8 +205,15 @@ export function optimizeBlueprint(doc, ctx, options = {}) {
 
     const diff = buildDiff(doc, currentDoc, ctx);
     // 优化产物署名：蓝图名加 -opt 后缀；作者在原文本之后追加本项目地址（原作者保留）
+    // 猜测回写：无配方建筑的推断配方只写入优化产物，原蓝图不动
+    const inferredMap = new Map(
+        (finalReport.diagnostics?.inferredRecipes || []).map((e) => [e.index, e.recipeId]),
+    );
     const finalDoc = {
         ...currentDoc,
+        buildings: inferredMap.size > 0
+            ? currentDoc.buildings.map((b) => (inferredMap.has(b.index) ? {...b, recipeId: inferredMap.get(b.index)} : b))
+            : currentDoc.buildings,
         name: `${currentDoc.name || ''}-opt`,
         author: `${currentDoc.author || ''}yuki-216.github.io/dsp-calc-opt/`,
     };

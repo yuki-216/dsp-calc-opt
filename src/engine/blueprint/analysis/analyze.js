@@ -106,6 +106,7 @@ function analyzeBlueprint(doc, ctx) {
         // 带↔带转送的**推力**边（分拣器运力驱动）：堵塞模式按它逐件搬运，
         // 分带的注入速率就是分拣器运力，不是按需求分配到的流量。
         diagnostics.beltTransfers = flow.beltTransfers || [];
+        diagnostics.inferredRecipes = graph.inferredRecipes || [];
         diagnostics.runGraph = flow.runGraph || null;
         diagnostics.machineRates = flow.machineRates;
         // 每台有效喷涂机的增产剂消耗（被喷涂货物流量 ÷ 喷涂次数）

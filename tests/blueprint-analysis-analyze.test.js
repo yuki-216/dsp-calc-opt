@@ -225,3 +225,64 @@ test('分流器优先出口过滤与入带一致 → 按需供熔炉', () => {
     const furnace = report.diagnostics.machineRates.find((m) => m.index === 5);
     assert.equal(furnace.inputs.get(IRON_ORE), 60);
 });
+
+test('无配方分馏塔 → 反推出重氢分馏并警告', () => {
+    const HYDROGEN = itemId('氢');
+    const DEUTERIUM = itemId('重氢');
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [HYDROGEN, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2314},
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        belt(5, {x: 4, y: 0, parameters: [DEUTERIUM, 0]}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.ok(report.warnings.some((w) => w.code === 'AN_W_RECIPE_INFERRED'));
+    const frac = report.diagnostics.machineRates.find((m) => m.index === 3);
+    assert.equal(frac.inferredRecipe > 0, true);
+    assert.equal(frac.inputs.get(HYDROGEN), 0.6);
+});
+
+test('无配方研究站无法唯一推断 → 整图拒绝', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_PLATE, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2901},
+    ]);
+    assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.UNKNOWN_RECIPE);
+});
+
+test('无配方研究站按输入证据唯一命中电磁矩阵', () => {
+    const COIL = itemId('磁线圈');
+    const CIRCUIT = itemId('电路板');
+    const MATRIX = itemId('电磁矩阵');
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [COIL, 0]}),
+        belt(6, {x: 0, y: 1, parameters: [CIRCUIT, 0]}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        inserter(7, {from: 6, to: 3, x: 1, y: 1, x2: 2, y2: 0}),
+        {...machine(3, {x: 2, y: 0}), itemId: 2901},
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        belt(5, {x: 4, y: 0, parameters: [MATRIX, 0]}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const lab = report.diagnostics.machineRates.find((m) => m.index === 3);
+    assert.equal(lab.inferredRecipe > 0, true);
+    assert.equal(lab.inputs.get(COIL), 20);
+    assert.equal(lab.inputs.get(CIRCUIT), 20);
+});
+
+test('无配方采矿机按输出证据命中铁矿', () => {
+    const doc = makeDoc([
+        {...machine(1, {x: 0, y: 0}), itemId: 2301},
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        belt(3, {x: 2, y: 0, parameters: [IRON_ORE, 0]}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const miner = report.diagnostics.machineRates.find((m) => m.index === 1);
+    assert.equal(miner.inferredRecipe > 0, true);
+    assert.equal(miner.outputs.get(IRON_ORE), 30);
+});
