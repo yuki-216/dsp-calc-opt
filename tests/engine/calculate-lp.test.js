@@ -250,3 +250,13 @@ test('需求电力:totalPowerDemand = 总发电量(净需求 + 设备自耗)', a
     assert.ok(Math.abs(result.recipeExecutions['电力'] - 6.3) < 1e-6,
         `燃料配方应执行6.3次,实际 ${result.recipeExecutions['电力']}`);
 });
+
+test('待机耗电：分数台数的闲置部分按待机功率计入总耗电', async () => {
+    const gd = makeGameData();
+    gd.factory_data['0'][0]['待机耗能'] = 2;
+    const scheme = makeScheme();
+    const engine = new CoreEngine(gd, scheme, {is_time_unit_minute: true}, null);
+    // 铁块 10/min：制造台单台 30/min → 工作 1/3 台；工作耗电 10×0.2=2，待机 2×(1−1/3)=4/3
+    const result = await engine.calculate([{id: '铁块', name: '铁块', count: 10}], gd.recipe_data);
+    assert.ok(Math.abs(result.totalEnergyCost - (2 + 4 / 3)) < 1e-6, String(result.totalEnergyCost));
+});

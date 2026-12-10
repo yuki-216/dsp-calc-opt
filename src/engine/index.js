@@ -193,14 +193,17 @@ export class CoreEngine {
       totalEnergyCost += (r.inputs['电力'] || 0) * xVal;
       grossPowerGeneration += (r.outputs['电力'] || 0) * xVal;
     }
-    const energyCost = totalEnergyCost;
+    let energyCost = totalEnergyCost;
     const minerEnergyCost = 0; // 双轨取消;字段保留兼容,UI 只读 totalEnergyCost
     // 需求电力修复:选了燃料时 = 总发电量(LP 守恒 gross ≥ 设备自耗 + 净需求,min Σx 下恰平衡);
     // 未选燃料时 = 设备自耗 + 净需求缺口(本次不展示,仅兜底字段)。
     const netPowerDemand = this.graph.demandByItem['电力'] || 0;
-    const totalPowerDemand = grossPowerGeneration > 0
+    let totalPowerDemand = grossPowerGeneration > 0
       ? grossPowerGeneration
       : (totalEnergyCost + netPowerDemand);
+
+    // 待机耗电：部署台数（进1）中未被分数台数占用的部分按工厂待机功率计；矿机类按单位采集耗电口径，不计待机
+    let standbyPower = 0;
 
     // 4. 设备数量(沿用 buildingPower 公式)
     const buildingDetails = {};
@@ -221,7 +224,16 @@ export class CoreEngine {
       };
       const ceilBuildNumber = Math.ceil(buildNumber);
       if (ceilBuildNumber > 0) buildingList[bp.factoryName] = (buildingList[bp.factoryName] || 0) + ceilBuildNumber;
+      if (!bp.isMiner && bp.idlePower > 0) {
+        standbyPower += bp.idlePower * Math.max(0, ceilBuildNumber - buildNumber);
+      }
     }
+
+    totalEnergyCost += standbyPower;
+    energyCost = totalEnergyCost;
+    totalPowerDemand = grossPowerGeneration > 0
+      ? grossPowerGeneration + standbyPower
+      : (totalEnergyCost + netPowerDemand);
 
     // 发电设备数(getPowerDeviceCount 衔接,数值与置顶电力行一致)
     const selectedFuel = this.schemeData?.selected_fuel;

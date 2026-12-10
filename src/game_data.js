@@ -78,6 +78,12 @@ export const getFuelData = (data) => {
 /**
  * 设备消耗速度（MW）
  */
+/** 工厂待机能耗 IdleEnergyPerTick（游戏资源文件 PowerDesc 组件实测；数据源 JSON 已剥离该字段） */
+export const IDLE_ENERGY_PER_TICK = {
+    2301: 400, 2302: 200, 2303: 200, 2304: 300, 2305: 400, 2306: 200, 2307: 400,
+    2308: 400, 2309: 400, 2310: 2000, 2314: 300, 2315: 800, 2316: 2800, 2901: 200, 2902: 800,
+};
+
 export const DEVICE_POWER_CONSUMPTION = {
   "火力发电厂": 2.16,
   "微型聚变发电站": 15,
@@ -237,6 +243,7 @@ export function get_game_data(dataSourceName = "Vanilla") {
             factory["名称"] = item["Name"];
             // 轨道采集器为轨道设施，不接入电网，耗电恒为 0
             factory["耗能"] = item["Name"] === "轨道采集器" ? 0 : item["WorkEnergyPerTick"] * 0.00006;
+            factory["待机耗能"] = item["Name"] === "轨道采集器" ? 0 : (IDLE_ENERGY_PER_TICK[item.ID] || 0) * 0.00006;
             factory["倍率"] = item["Speed"];
             factory["占地"] = item["Space"];
             factories.push(factory);
