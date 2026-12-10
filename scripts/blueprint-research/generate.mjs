@@ -72,7 +72,11 @@ function isPureSingleBuilding(r){
 const COMBAT_RE = /炮塔|激光塔|导弹塔|机枪塔|高斯机枪|加农炮|电浆炮|护卫舰|驱逐舰|攻击无人机|精准无人机|原型机|战场分析基站|炮弹组|弹箱|导弹组|行星护盾|防御塔|黑奴牧场|引怪模块|黑雾养殖/;
 function skipReason(r){
   const name=r.name||'', file=r.fileName||'';
-  if (r.category==='【0】战斗部分' || COMBAT_RE.test(name) || COMBAT_RE.test(file)) return '战斗蓝图（按要求避开）';
+  // 战斗口径（用户定稿 Q1-b，子类整类定性）：仅放置战斗建筑的子类跳过（防御建筑/飞机/黑雾养殖/X防中继站降落专用）；
+  // 弹药与组件生产子类（单元/弹箱/导弹组/胶囊/炮弹组）是普通产线，照常分析（仍受下方混带等口径约束）。
+  if (r.category==='【0】战斗部分') {
+    if (['防御建筑','飞机','黑雾养殖','X防中继站降落专用'].includes(r.subcategory)) return '战斗蓝图（按要求避开）';
+  } else if (COMBAT_RE.test(name) || COMBAT_RE.test(file)) return '战斗蓝图（按要求避开）';
   if (MODE==='collection') {
     if (file.includes('仙术')) return '无带仙术（按要求避开）';
     const isSuper = r.category==='【6】建筑超市' || (r.subcategory && r.subcategory.includes('建筑超市'));
@@ -336,7 +340,7 @@ if (MODE==='collection') {
   S.push('');
   S.push('## 1. 范围与排除口径（用户定稿）');
   S.push('');
-  S.push(`- 全集 392 条：完成逐条分析 **${analyzed.length} 条**；登记跳过 **${skippedList.length} 条**（建筑超市、仙术、混带三类；超市文件夹内纯单建筑物品条目除外，如「15地基（可拓展）」已补文）。跳过条目仅建登记页、不作分析。`);
+  S.push(`- 全集 392 条：完成逐条分析 **${analyzed.length} 条**；登记跳过 **${skippedList.length} 条**（建筑超市、仙术、混带，及战斗子类中的防御建筑/飞机/黑雾养殖/X防中继站降落专用；弹药与组件生产子类按普通产线分析。超市文件夹内纯单建筑物品条目除外，如「15地基（可拓展）」已补文）。跳过条目仅建登记页、不作分析。`);
   S.push('- 第二来源「整个论坛他的高复制蓝图集」已按「全站复制榜 Top 300」另行成文，见 [01-全站Top300](01-全站Top300.md)。');
   S.push('');
   S.push('### 跳过登记清单');
