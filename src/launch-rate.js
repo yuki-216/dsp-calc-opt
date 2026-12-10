@@ -25,6 +25,41 @@ export function launchDeviceCount(rate, launchName, sprayLevel = 0) {
     return Math.ceil(value / (spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel)));
 }
 
+/** Cargo.powerTable（喷涂增产使发射器工作功率增加的功率表，增产等级 0..10） */
+export const LAUNCH_POWER_TABLE = [0, 300, 700, 1100, 1500, 1900, 2300, 2700, 3100, 3500, 3900];
+
+/** 发射器峰值功率（MW）：反编译 SetRequiredEnergy 工作档 = 1000 + powerTable[等级]（WorkEnergyPerTick 口径），×0.00006 换算 MW（与 game_data 耗能口径一致） */
+export function launchPeakPowerMW(sprayLevel = 0) {
+    const index = Math.max(0, Math.min(10, Math.floor(Number(sprayLevel)) || 0));
+    return (1000 + LAUNCH_POWER_TABLE[index]) * 0.00006;
+}
+
+/** 发射器平均功率（MW）：峰值 × 利用率（实际发射速率 / 台数×单台容量），按发射速率利用率折算 */
+export function launchAveragePowerMW(rate, launchName, sprayLevel = 0) {
+    const spec = LAUNCH_ITEMS[launchName];
+    const value = Number(rate) || 0;
+    if (!spec || value <= 0) return 0;
+    const count = launchDeviceCount(value, launchName, sprayLevel);
+    if (count <= 0) return 0;
+    const capacity = spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel);
+    const utilization = Math.min(1, value / (count * capacity));
+    return count * launchPeakPowerMW(sprayLevel) * utilization;
+}
+
+/** 汇总各发射项的耗电与台数（rates/sprayLevels 按发射伪项名键入） */
+export function launchPowerSummary(rates, sprayLevels) {
+    let totalMW = 0;
+    const counts = {};
+    for (const [launchName, spec] of Object.entries(LAUNCH_ITEMS)) {
+        const rate = Number(rates?.[launchName]) || 0;
+        if (!(rate > 0)) continue;
+        const level = sprayLevels?.[launchName] || 0;
+        counts[spec.deviceName] = launchDeviceCount(rate, launchName, level);
+        totalMW += launchAveragePowerMW(rate, launchName, level);
+    }
+    return {totalMW, counts};
+}
+
 /** 把需求字典中的发射伪项并入对应弹射物需求（伪项本身不入引擎），返回新字典。
  * 已矿化（视为原矿）的发射项不展开：视为外部发射供给（与正常行矿化后隐藏、走外部输入同口径）。 */
 export function expandLaunchNeeds(needsDict, mineralizedLaunchNames = null) {

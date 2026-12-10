@@ -670,8 +670,10 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             ) : (
                                 <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                         onClick={() => mineralize("电力")}>
+                                    <span style={{display: 'block'}}>
                                     <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
                                     <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                                    </span>
                                 </button>
                             )}
                             <button className="btn btn-sm btn-outline-secondary ssmall"
@@ -760,8 +762,10 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             ) : (
                                 <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                         onClick={() => mineralize(launchName)}>
+                                    <span style={{display: 'block'}}>
                                     <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
                                     <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                                    </span>
                                 </button>
                             )}
                             <button className="btn btn-sm btn-outline-secondary ssmall"
@@ -904,8 +908,10 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                 onClick={() => unmineralize(i)}>恢复</button> :
                         <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                 onClick={() => mineralize(i)}>
-                            <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
-                            <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                            <span style={{display: 'block'}}>
+                                <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
+                                <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                            </span>
                         </button>
                     )}
                     <button className="btn btn-sm btn-outline-secondary ssmall"

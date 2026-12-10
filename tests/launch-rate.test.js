@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {expandLaunchNeeds, launchDeviceCount, launchSprayMultiplier} from '../src/launch-rate.js';
+import {expandLaunchNeeds, launchAveragePowerMW, launchDeviceCount, launchPeakPowerMW, launchPowerSummary, launchSprayMultiplier} from '../src/launch-rate.js';
 
 test('喷涂加速乘区与反编译 accTableMilli 一致', () => {
     assert.equal(launchSprayMultiplier(0), 1);
@@ -19,6 +19,17 @@ test('发射台数按基础速率与喷涂乘区进1计算', () => {
     assert.equal(launchDeviceCount(15, '火箭发射', 1), 2);
     assert.equal(launchDeviceCount(0, '太阳帆发射', 3), 0);
     assert.equal(launchDeviceCount(30, '未知发射', 0), 0);
+});
+
+test('发射功率：峰值随喷涂增幅、平均按利用率缩放', () => {
+    assert.ok(Math.abs(launchPeakPowerMW(0) - 0.06) < 1e-9);
+    assert.ok(Math.abs(launchPeakPowerMW(3) - 0.126) < 1e-9);
+    assert.ok(Math.abs(launchAveragePowerMW(30, '太阳帆发射', 0) - 0.06) < 1e-9);
+    assert.ok(Math.abs(launchAveragePowerMW(15, '太阳帆发射', 0) - 0.03) < 1e-9);
+    assert.ok(Math.abs(launchAveragePowerMW(52.5, '太阳帆发射', 3) - 0.126) < 1e-9);
+    const summary = launchPowerSummary({'太阳帆发射': 30, '火箭发射': 7.5}, {'太阳帆发射': 0, '火箭发射': 0});
+    assert.deepEqual(summary.counts, {'电磁轨道弹射器': 1, '垂直发射井': 1});
+    assert.ok(Math.abs(summary.totalMW - 0.12) < 1e-9);
 });
 
 test('expandLaunchNeeds 把伪项并入弹射物需求并移除伪项', () => {

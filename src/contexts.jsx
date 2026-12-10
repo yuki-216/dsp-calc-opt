@@ -6,7 +6,7 @@ import {CoreEngine} from './engine/index.js';
 import './engine/debug.js'; // 仅副作用:初始化 __DEBUG 全局开关
 import {persistGet, persistSet} from './sandbox.js';
 import {migrate_scheme_layout, default_pro_level, normalize_pro_layout} from './pro-layout.js';
-import {expandLaunchNeeds} from './launch-rate';
+import {LAUNCH_ITEMS, expandLaunchNeeds, launchPowerSummary} from './launch-rate';
 
 /** set_game_name_and_data(game_name, game_data) */
 export const GameInfoSetterContext = createContext(null);
@@ -223,6 +223,32 @@ export function ContextProvider({children}) {
                     new Set(),
                     false
                 );
+                // 发射耗电：LP 图不含发射设备，按利用率事后叠加到总耗电/需求电力与建筑统计
+                {
+                    const mineralized = new Set(Object.keys(settings?.mineralize_list || {}));
+                    const rates = {};
+                    const sprayLevels = {};
+                    for (const launchName of Object.keys(LAUNCH_ITEMS)) {
+                        const rate = Number(needs_dict?.[launchName]) || 0;
+                        if (!(rate > 0) || mineralized.has(launchName)) continue;
+                        rates[launchName] = rate;
+                        const bulletName = LAUNCH_ITEMS[launchName].bulletName;
+                        const recipeId = game_info?.item_data?.[bulletName]?.[scheme_data?.item_recipe_choices?.[bulletName]];
+                        sprayLevels[launchName] = recipeId !== undefined
+                            ? (scheme_data?.scheme_for_recipe?.[recipeId]?.['增产剂等级'] || 0)
+                            : 0;
+                    }
+                    const launchPower = launchPowerSummary(rates, sprayLevels);
+                    if (launchPower.totalMW > 0) {
+                        result.totalEnergyCost = (result.totalEnergyCost || 0) + launchPower.totalMW;
+                        result.energyCost = result.totalEnergyCost;
+                        result.totalPowerDemand = (result.totalPowerDemand || 0) + launchPower.totalMW;
+                        result.buildingList = result.buildingList || {};
+                        for (const [deviceName, count] of Object.entries(launchPower.counts)) {
+                            result.buildingList[deviceName] = (result.buildingList[deviceName] || 0) + count;
+                        }
+                    }
+                }
                 // 记录本次成功的方案快照(下次求解失败时回退用)
                 lastGoodSchemeRef.current = structuredClone(scheme_data);
                 // 使用 setTimeout 延迟更新状态，避免在渲染过程中触发状态更新
