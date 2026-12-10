@@ -2,7 +2,7 @@ import {useCallback, useContext, useMemo, useState, useEffect, useLayoutEffect, 
 import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
-import {LAUNCH_ITEMS, launchDeviceCount} from './launch-rate';
+import {LAUNCH_ITEMS, launchDeviceCount, launchSprayMultiplier} from './launch-rate';
 import {DEBUG} from './engine/debug.js';
 import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
@@ -660,7 +660,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <tr key="__power__" className="table-info">
                     {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
                     <td>
-                        <div className="d-flex gap-1 align-items-stretch">
+                        <div className="d-flex gap-1 align-items-stretch justify-content-center">
                             {is_compact ? (
                                 <button className="btn btn-sm ssmall mineralize-btn btn-primary"
                                         onClick={() => mineralize("电力")}
@@ -742,6 +742,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             const schemeRecipe = recipeId !== undefined ? scheme_data.scheme_for_recipe?.[recipeId] : null;
             const sprayLevel = schemeRecipe?.['增产剂等级'] || 0;
             const deviceCount = launchDeviceCount(rate, launchName, sprayLevel);
+            const perDeviceRate = spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel);
+            const utilization = deviceCount > 0 ? Math.min(1, rate / (deviceCount * perDeviceRate)) : 0;
             // 发射配方（静态定义，与其它行配方格同口径：1 发弹射物 → 发射 1，基础间隔不随计算结果变化）
             const launchRecipe = {
                 '原料': {[spec.bulletName]: 1},
@@ -752,7 +754,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <tr key={rowKey} className="table-info">
                     {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
                     <td>
-                        <div className="d-flex gap-1 align-items-stretch">
+                        <div className="d-flex gap-1 align-items-stretch justify-content-center">
                             {is_compact ? (
                                 <button className="btn btn-sm ssmall mineralize-btn btn-primary"
                                         onClick={() => mineralize(launchName)}
@@ -794,7 +796,8 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         </span>
                     </td>
                     <td className="text-nowrap">
-                        <div className="d-inline-flex align-items-center gap-1">
+                        <div className="d-inline-flex align-items-center gap-1"
+                             title={`单台 ${formatValue(perDeviceRate, fixed_num)}/min（喷涂等级 ${sprayLevel}） · 利用率 ${Math.round(utilization * 100)}%`}>
                             <ItemIcon item={spec.deviceName} size={30}/>
                             <RatioAdjustInput value={deviceCount} ceil={true} item={launchName}/>
                         </div>
@@ -895,7 +898,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         result_table_rows.push(<tr className={row_class} key={i}>
             {/* 操作 */}
             <td>
-                <div className="d-flex gap-1 align-items-stretch">
+                <div className="d-flex gap-1 align-items-stretch justify-content-center">
                     {/* 精简模式(is_compact):视为原矿精简为 × 按钮(未矿化蓝/已矿化红) */}
                     {is_compact ? (
                         <button className={`btn btn-sm ssmall mineralize-btn ${is_mineralized ? 'btn-outline-danger' : 'btn-primary'}`}

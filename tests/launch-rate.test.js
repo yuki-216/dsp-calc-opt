@@ -21,15 +21,16 @@ test('发射台数按基础速率与喷涂乘区进1计算', () => {
     assert.equal(launchDeviceCount(30, '未知发射', 0), 0);
 });
 
-test('发射功率：峰值随喷涂增幅、平均按利用率缩放', () => {
-    assert.ok(Math.abs(launchPeakPowerMW(0) - 0.06) < 1e-9);
-    assert.ok(Math.abs(launchPeakPowerMW(3) - 0.126) < 1e-9);
-    assert.ok(Math.abs(launchAveragePowerMW(30, '太阳帆发射', 0) - 0.06) < 1e-9);
-    assert.ok(Math.abs(launchAveragePowerMW(15, '太阳帆发射', 0) - 0.03) < 1e-9);
-    assert.ok(Math.abs(launchAveragePowerMW(52.5, '太阳帆发射', 3) - 0.126) < 1e-9);
+test('发射功率：工作1.8MW/待机0.06MW，喷涂增幅走千分比功率表', () => {
+    assert.ok(Math.abs(launchPeakPowerMW(0) - 1.8) < 1e-9);
+    assert.ok(Math.abs(launchPeakPowerMW(3) - 3.78) < 1e-9);
+    assert.ok(Math.abs(launchAveragePowerMW(30, '太阳帆发射', 0) - 1.8) < 1e-9);
+    // 半载：待机与工作各半 → (0.06+1.8)/2 = 0.93MW
+    assert.ok(Math.abs(launchAveragePowerMW(15, '太阳帆发射', 0) - 0.93) < 1e-9);
+    assert.ok(Math.abs(launchAveragePowerMW(52.5, '太阳帆发射', 3) - 3.78) < 1e-9);
     const summary = launchPowerSummary({'太阳帆发射': 30, '火箭发射': 7.5}, {'太阳帆发射': 0, '火箭发射': 0});
     assert.deepEqual(summary.counts, {'电磁轨道弹射器': 1, '垂直发射井': 1});
-    assert.ok(Math.abs(summary.totalMW - 0.12) < 1e-9);
+    assert.ok(Math.abs(summary.totalMW - 3.6) < 1e-9);
 });
 
 test('expandLaunchNeeds 把伪项并入弹射物需求并移除伪项', () => {

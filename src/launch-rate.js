@@ -25,16 +25,24 @@ export function launchDeviceCount(rate, launchName, sprayLevel = 0) {
     return Math.ceil(value / (spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel)));
 }
 
-/** Cargo.powerTable（喷涂增产使发射器工作功率增加的功率表，增产等级 0..10） */
+/** Cargo.powerTable（喷涂增产使发射器工作功率增加的千分比增量，增产等级 0..10） */
 export const LAUNCH_POWER_TABLE = [0, 300, 700, 1100, 1500, 1900, 2300, 2700, 3100, 3500, 3900];
 
-/** 发射器峰值功率（MW）：反编译 SetRequiredEnergy 工作档 = 1000 + powerTable[等级]（WorkEnergyPerTick 口径），×0.00006 换算 MW（与 game_data 耗能口径一致） */
+/** 发射器工作功率（MW）：WorkEnergyPerTick=30000（×0.00006 换算），游戏内面板 1.8MW */
+export const LAUNCH_WORK_POWER_MW = 1.8;
+/** 发射器待机功率（MW）：IdleEnergyPerTick=1000（×0.00006 换算），游戏内面板 60kW */
+export const LAUNCH_IDLE_POWER_MW = 0.06;
+
+/**
+ * 发射器工作峰值功率（MW）：反编译 SetRequiredEnergy(工作, 1000+powerTable[等级]) 为千分比档位，
+ * 实际工作功率 = 工作功率 × 千分比/1000（未喷涂 1.8MW，Mk.III 喷涂 ×2.1 = 3.78MW）。
+ */
 export function launchPeakPowerMW(sprayLevel = 0) {
     const index = Math.max(0, Math.min(10, Math.floor(Number(sprayLevel)) || 0));
-    return (1000 + LAUNCH_POWER_TABLE[index]) * 0.00006;
+    return LAUNCH_WORK_POWER_MW * (1000 + LAUNCH_POWER_TABLE[index]) / 1000;
 }
 
-/** 发射器平均功率（MW）：峰值 × 利用率（实际发射速率 / 台数×单台容量），按发射速率利用率折算 */
+/** 发射器平均功率（MW）：待机与工作按利用率插值（利用率 = 实际发射速率 / 台数×单台容量） */
 export function launchAveragePowerMW(rate, launchName, sprayLevel = 0) {
     const spec = LAUNCH_ITEMS[launchName];
     const value = Number(rate) || 0;
@@ -43,7 +51,7 @@ export function launchAveragePowerMW(rate, launchName, sprayLevel = 0) {
     if (count <= 0) return 0;
     const capacity = spec.baseRatePerMinute * launchSprayMultiplier(sprayLevel);
     const utilization = Math.min(1, value / (count * capacity));
-    return count * launchPeakPowerMW(sprayLevel) * utilization;
+    return count * (LAUNCH_IDLE_POWER_MW * (1 - utilization) + launchPeakPowerMW(sprayLevel) * utilization);
 }
 
 /** 汇总各发射项的耗电与台数（rates/sprayLevels 按发射伪项名键入） */
