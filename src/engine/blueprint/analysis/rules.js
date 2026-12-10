@@ -38,9 +38,12 @@ export function launcherBaseRate(itemId) {
     return LAUNCHER_BASE_RATE[itemId] || 0;
 }
 
+/** 增产剂等级 → Ability（Mk.I/II/III 为 1/2/4；喷涂机窗口加速% = accTable[Ability]×0.1） */
+export const LAUNCH_INC_ABILITY = [0, 1, 2, 4];
+
 export function launchAccMilli(level) {
-    const index = Math.max(0, Math.min(10, Math.floor(level) || 0));
-    return LAUNCH_ACC_TABLE_MILLI[index];
+    const sprayLevel = Math.max(0, Math.min(3, Math.floor(level) || 0));
+    return LAUNCH_ACC_TABLE_MILLI[LAUNCH_INC_ABILITY[sprayLevel]];
 }
 export const STATION_ITEM_IDS = [2103, 2104];
 export const ORBITAL_COLLECTOR_ITEM_ID = 2105;

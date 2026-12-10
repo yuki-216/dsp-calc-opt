@@ -12,9 +12,16 @@ export const LAUNCH_ITEMS = {
 /** Cargo.accTableMilli（喷涂使发射充放电加速的加成表，增产等级 0..10） */
 export const LAUNCH_ACC_TABLE_MILLI = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5];
 
+/** 增产剂等级 → Ability（喷涂机窗口口径：Mk.I/II/III 的 Ability 为 1/2/4，非等级本身） */
+export const LAUNCH_INC_ABILITY = [0, 1, 2, 4];
+
+export function launchIncAbility(level) {
+    const index = Math.max(0, Math.min(3, Math.floor(Number(level)) || 0));
+    return LAUNCH_INC_ABILITY[index];
+}
+
 export function launchSprayMultiplier(level) {
-    const index = Math.max(0, Math.min(10, Math.floor(Number(level)) || 0));
-    return 1 + LAUNCH_ACC_TABLE_MILLI[index];
+    return 1 + LAUNCH_ACC_TABLE_MILLI[launchIncAbility(level)];
 }
 
 /** 发射设备理论台数（精确分数，与正常行工厂数显示同口径；进1只用于建筑统计与功率） */
@@ -46,8 +53,7 @@ export const LAUNCH_IDLE_POWER_MW = 0.06;
  * 实际工作功率 = 工作功率 × 千分比/1000（未喷涂 1.8MW，Mk.III 喷涂 ×2.1 = 3.78MW）。
  */
 export function launchPeakPowerMW(sprayLevel = 0) {
-    const index = Math.max(0, Math.min(10, Math.floor(Number(sprayLevel)) || 0));
-    return LAUNCH_WORK_POWER_MW * (1000 + LAUNCH_POWER_TABLE[index]) / 1000;
+    return LAUNCH_WORK_POWER_MW * (1000 + LAUNCH_POWER_TABLE[launchIncAbility(sprayLevel)]) / 1000;
 }
 
 /** 发射器平均功率（MW）：待机与工作按利用率插值（利用率 = 实际发射速率 / 台数×单台容量） */

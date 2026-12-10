@@ -173,7 +173,7 @@ test('垂直发射井 2312：火箭外部供给 → 发射 7.5/min', () => {
     assert.deepEqual(report.launched, [{itemId: 1503, itemName: '小型运载火箭', perMinute: 7.5}]);
 });
 
-test('喷涂太阳帆喂弹射器：Mk.III 发射速率 ×1.75 = 52.5/min', () => {
+test('喷涂太阳帆喂弹射器：Mk.III 发射速率 ×2 = 60/min', () => {
     const doc = makeDoc([
         belt(1, {x: 0, y: 0, parameters: [1501, 0], output: 2}),
         belt(2, {x: 1, y: 0}),
@@ -185,7 +185,7 @@ test('喷涂太阳帆喂弹射器：Mk.III 发射速率 ×1.75 = 52.5/min', () =
     const report = analyzeBlueprint(doc, ctx);
     assert.equal(report.ok, true, report.message);
     assert.equal(report.launched.length, 1);
-    assert.equal(report.launched[0].perMinute, 52.5);
+    assert.equal(report.launched[0].perMinute, 60);
 });
 
 test('分流器一入两出：入带外部铁矿按需供熔炉', () => {
