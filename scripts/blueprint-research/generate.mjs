@@ -69,7 +69,8 @@ function isPureSingleBuilding(r){
   const finals=(r.products||[]).filter(p=>p.kind==='final' && p.rate>0.001);
   return finals.length===1 && BUILDING_ITEM_NAMES.has(finals[0].name);
 }
-const COMBAT_RE = /炮塔|激光塔|导弹塔|机枪塔|高斯机枪|加农炮|电浆炮|护卫舰|驱逐舰|攻击无人机|精准无人机|原型机|战场分析基站|炮弹组|弹箱|导弹组|行星护盾|防御塔|黑奴牧场|引怪模块|黑雾养殖/;
+// 战斗建筑关键词（仅非【0】分类的兜底；弹药/组件生产名（炮弹组/弹箱/导弹组）按普通产线纳入）
+const COMBAT_RE = /炮塔|激光塔|导弹塔|机枪塔|高斯机枪|加农炮|电浆炮|护卫舰|驱逐舰|攻击无人机|精准无人机|原型机|战场分析基站|行星护盾|防御塔|黑奴牧场|引怪模块|黑雾养殖/;
 function skipReason(r){
   const name=r.name||'', file=r.fileName||'';
   // 战斗口径（用户定稿 Q1-b，子类整类定性）：仅放置战斗建筑的子类跳过（防御建筑/飞机/黑雾养殖/X防中继站降落专用）；
