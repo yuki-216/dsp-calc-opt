@@ -168,6 +168,9 @@ export function get_game_data(dataSourceName = "Vanilla") {
     // 手动添加"电力"图标映射和网格位置（电力不在items数据中，但精灵图中有）
     data.item_icon_name["电力"] = "电力";
     data.item_grid["电力"] = 2601; // 放在空闲位置
+    // 发射伪项（图标由 ItemIcon 合成：源图标+设备角标）：网格位紧随电力（2602/2603）
+    data.item_grid["太阳帆发射"] = 2602;
+    data.item_grid["火箭发射"] = 2603;
     // 挖矿简化:统一"挖矿机"复用采矿机图标(采矿机/大型采矿机合并显示)
     data.item_icon_name["挖矿机"] = data.item_icon_name["采矿机"];
 
@@ -493,6 +496,13 @@ export class GameInfo {
         this.game_data = game_data;
         this.init_item_data();
         this.all_target_items = uniq(this.game_data.recipe_data.flatMap(recipe => Object.keys(recipe["产物"])));
+        // 发射伪项纳入可选取目标（数据源含对应弹射物时）
+        for (const [launchName, bulletName] of [['太阳帆发射', '太阳帆'], ['火箭发射', '小型运载火箭']]) {
+            if (this.item_data[bulletName] && !this.all_target_items.includes(launchName)) {
+                this.all_target_items.push(launchName);
+                this.item_data[launchName] = [...this.item_data[bulletName]];
+            }
+        }
         this.init_icon_layout();
     }
 

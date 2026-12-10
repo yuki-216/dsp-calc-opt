@@ -2,7 +2,7 @@ import {useCallback, useContext, useMemo, useState, useEffect, useLayoutEffect, 
 import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
-import {launchDeviceCount} from './launch-rate';
+import {LAUNCH_ITEMS, launchDeviceCount, launchSprayMultiplier} from './launch-rate';
 import {DEBUG} from './engine/debug.js';
 import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
@@ -355,19 +355,6 @@ const isEqual = (obj1, obj2) => {
     return true;
 };
 
-/** 发射图标：源物品图标 + 右下角设备图标贴图标记（弹射器/发射井） */
-function LaunchItemIcon({item, deviceItem, size = 40}) {
-    const fontSize = Math.min(size / 2, 16);
-    return (
-        <span data-tooltip={`${item}发射`} className="fast-tooltip position-relative d-inline-block" style={{fontSize: fontSize}}>
-            <ItemIcon item={item} size={size} tooltip={false}/>
-            <span style={{position: 'absolute', right: -5, bottom: -5, lineHeight: 0, background: 'rgba(0,0,0,0.45)', borderRadius: 4, padding: 1}}>
-                <ItemIcon item={deviceItem} size={16} tooltip={false}/>
-            </span>
-        </span>
-    );
-}
-
 export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore_popup, show_building_popup, set_show_building_popup, onCollectorDetected, onNavigate}) {
     const global_state = useContext(GlobalStateContext);
     const engineCalculate = useContext(EngineCalculateContext);
@@ -717,27 +704,27 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         }
     }
 
-    // 发射目标行（置于电力行之后）：速率存 scheme_data.launch_rates，经引擎入口并入弹射物需求
+    // 发射目标行（置于电力行之后；仅当添加列表中选入对应发射项时显示，速率即发射项需求量）
     {
-        const launchRates = scheme_data.launch_rates || {};
-        const launchRow = (bulletName, deviceName, rowKey) => {
-            const rate = Number(launchRates[bulletName]) || 0;
-            const recipeId = item_data[bulletName]?.[scheme_data.item_recipe_choices?.[bulletName]];
-            const recipe = recipeId !== undefined ? game_data.recipe_data[recipeId] : null;
-            const sprayLevel = recipeId !== undefined
-                ? (scheme_data.scheme_for_recipe?.[recipeId]?.['增产剂等级'] || 0)
-                : 0;
-            const deviceCount = launchDeviceCount(rate, bulletName, sprayLevel);
+        const launchRow = (launchName, rowKey) => {
+            const spec = LAUNCH_ITEMS[launchName];
+            const rate = Number(needs_list?.[launchName]) || 0;
+            if (!(rate > 0)) return null;
+            const recipeId = item_data[spec.bulletName]?.[scheme_data.item_recipe_choices?.[spec.bulletName]];
+            const schemeRecipe = recipeId !== undefined ? scheme_data.scheme_for_recipe?.[recipeId] : null;
+            const sprayLevel = schemeRecipe?.['增产剂等级'] || 0;
+            const deviceCount = launchDeviceCount(rate, launchName, sprayLevel);
+            const intervalSec = (3600 / spec.baseRatePerMinute) / launchSprayMultiplier(sprayLevel);
             return (
                 <tr key={rowKey} className="table-info">
                     <td></td>
                     <td>
                         <div className="d-flex align-items-center text-nowrap">
-                            <LaunchItemIcon item={bulletName} deviceItem={deviceName} size={40}/>
+                            <ItemIcon item={launchName} tooltip={is_compact}/>
                         </div>
                     </td>
                     <td className="text-center">
-                        <span className="fast-tooltip" data-tooltip="发射速率目标（件/min，以对应物品需求并入总需求）">
+                        <span className="fast-tooltip" data-tooltip="发射速率目标（件/min，以对应弹射物需求并入总需求）">
                             <AutoSizedInput
                                 delayed={true}
                                 value={rate.toFixed(fixed_num)}
@@ -745,16 +732,13 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                     const raw = e?.target ? e.target.value : e;
                                     const value = Number(raw);
                                     if (!Number.isFinite(value) || value < 0) return;
-                                    set_scheme_data(prev => ({
-                                        ...prev,
-                                        launch_rates: {...(prev.launch_rates || {}), [bulletName]: value},
-                                    }));
+                                    set_needs_list(prev => ({...prev, [launchName]: value}));
                                 }}/>
                         </span>
                     </td>
                     <td className="text-nowrap">
                         <div className="d-inline-flex align-items-center gap-1">
-                            <ItemIcon item={deviceName} size={30}/>
+                            <ItemIcon item={spec.deviceName} size={30}/>
                             <span>{deviceCount}</span>
                         </div>
                     </td>
@@ -762,26 +746,41 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                         <div className="recipe-col-cell d-flex justify-content-between">
                             <div className="d-inline-flex align-items-center" style={{flexShrink: 0}}></div>
                             <div style={{flexShrink: 0}}>
-                                {recipe && <div className="my-1 px-2 py-1"><Recipe recipe={recipe} compact={compact_mode}/></div>}
+                                <div className="my-1 px-2 py-1 d-inline-flex align-items-center gap-1">
+                                    <ItemIcon item={spec.bulletName} size={26}/>
+                                    <span>×1 → {formatValue(intervalSec, fixed_num)}秒发射1</span>
+                                </div>
                             </div>
                         </div>
                     </td>
-                    <td></td>
-                    <td></td>
+                    <td>
+                        {recipeId !== undefined && (
+                            <ProModeSelect recipe_id={recipeId}
+                                           onChange={makeSchemeUpdater(set_scheme_data, 'recipe_field', recipeId, "增产模式")}
+                                           choice={schemeRecipe?.['增产模式'] || 0}/>
+                        )}
+                    </td>
+                    <td>
+                        {recipeId !== undefined && (
+                            <ProNumSelect recipe_id={recipeId}
+                                          onChange={makeSchemeUpdater(set_scheme_data, 'recipe_field', recipeId, "增产剂等级")}
+                                          choice={sprayLevel}/>
+                        )}
+                    </td>
                     <td></td>
                 </tr>
             );
         };
         const launchRows = [
-            launchRow('太阳帆', '电磁轨道弹射器', '__launch_sail__'),
-            launchRow('小型运载火箭', '垂直发射井', '__launch_rocket__'),
-        ];
+            launchRow('太阳帆发射', '__launch_sail__'),
+            launchRow('火箭发射', '__launch_rocket__'),
+        ].filter(Boolean);
         result_table_rows.splice(result_table_rows[0]?.key === '__power__' ? 1 : 0, 0, ...launchRows);
     }
 
     for (const {item: i} of buildResultRowOrder(Object.keys(result_dict), side_products, demandedItems)) {
-        // 跳过"电力"——已由置顶电力行处理
-        if (i === "电力") continue;
+        // 跳过"电力"与发射伪项——分别由置顶电力行、发射行处理
+        if (i === "电力" || i === "太阳帆发射" || i === "火箭发射") continue;
 
         side_products[i] = side_products[i] || {};
         // 纯联产物无自产净量,产能主数字显示 0,联产量走下方来源括号

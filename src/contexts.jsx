@@ -6,6 +6,7 @@ import {CoreEngine} from './engine/index.js';
 import './engine/debug.js'; // 仅副作用:初始化 __DEBUG 全局开关
 import {persistGet, persistSet} from './sandbox.js';
 import {migrate_scheme_layout, default_pro_level, normalize_pro_layout} from './pro-layout.js';
+import {expandLaunchNeeds} from './launch-rate';
 
 /** set_game_name_and_data(game_name, game_data) */
 export const GameInfoSetterContext = createContext(null);
@@ -202,11 +203,7 @@ export function ContextProvider({children}) {
     const engineCalculate = useMemo(() => {
         return async function(needs_dict) {
             // needs_dict 格式: {物品名: 数量}；发射速率目标（scheme_data.launch_rates）并入对应弹射物需求
-            const mergedNeeds = {...needs_dict};
-            for (const [itemName, rate] of Object.entries(scheme_data?.launch_rates || {})) {
-                const value = Number(rate) || 0;
-                if (value > 0) mergedNeeds[itemName] = (Number(mergedNeeds[itemName]) || 0) + value;
-            }
+            const mergedNeeds = expandLaunchNeeds(needs_dict);
             // 需求为空时清除错误
             if (Object.keys(mergedNeeds).length === 0) {
                 setTimeout(() => setCalculationError(null), 0);
