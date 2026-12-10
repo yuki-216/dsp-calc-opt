@@ -205,7 +205,7 @@ export function ContextProvider({children}) {
             // needs_dict 格式: {物品名: 数量}；发射伪项并入对应弹射物需求（expandLaunchNeeds）
             const mergedNeeds = expandLaunchNeeds(needs_dict, new Set(Object.keys(settings?.mineralize_list || {})));
             const needsArray = Object.entries(mergedNeeds)
-                .filter(([, count]) => Number(count) > 0)
+                .filter(([, count]) => Number(count) !== 0)
                 .map(([id, count]) => ({
                     id,
                     name: id,
