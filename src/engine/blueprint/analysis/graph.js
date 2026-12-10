@@ -33,6 +33,7 @@ const STATION_PILER_COUNT_INDEX = 328;
  *            inserters: Map<number, Object>, machines: Map<number, Object>,
  *            stations: Map<number, Object>, storages: Map<number, Object>,
  *            sprayers: Map<number, Object>, pilers: Map<number, Object>, splitters: Map<number, Object>,
+ *            dispensers: Map<number, Object>,
  *            inferredRecipes: Array,
  *            ignored: Array, warnings: Array, stats: Object}} AnalysisGraph
  */
@@ -146,6 +147,7 @@ export function buildAnalysisGraph(doc, ctx) {
         sprayers: new Map(),
         pilers: new Map(),
         splitters: new Map(),
+        dispensers: new Map(),
         inferredRecipes: [],
         ignored,
         warnings,
@@ -233,12 +235,16 @@ export function buildAnalysisGraph(doc, ctx) {
             continue;
         }
         if (category === 'dispenser') {
-            // 物流配送器：出现即整图回退（docs/蓝图分析器.md §3）
-            throw new AnalysisError(
-                ANALYSIS_ERROR.DISPENSER_UNSUPPORTED,
-                `建筑 ${b.index} 为物流配送器（2107），蓝图分析不支持`,
-                {buildingIndex: b.index},
-            );
+            // 物流配送器（2107）：挂在储物仓顶的虚拟端点；箱体挂接在分类完成后统一解析（见下方）。
+            // 方向取 parameters[1]：1=输出侧（箱内货物发出）、2=输入侧（向箱内供货）；过滤取 filterId。
+            graph.dispensers.set(b.index, {
+                index: b.index,
+                record: b,
+                boxIndex: null,
+                side: b.parameters?.[1] === 2 ? 'in' : b.parameters?.[1] === 1 ? 'out' : 'unknown',
+                filterItemId: b.filterId > 0 ? b.filterId : 0,
+            });
+            continue;
         }
         if (category === 'power' || category === 'monitor' || category === 'defense' || category === 'foundation') {
             ignored.push({index: b.index, itemId: b.itemId, category});
@@ -370,6 +376,31 @@ export function buildAnalysisGraph(doc, ctx) {
         });
     }
 
+    // 配送器挂箱解析：inputObjIdx 应指向仓储建筑（2101/2102）；无有效挂箱则忽略并警告
+    {
+        const unverifiedIndexes = [];
+        for (const sp of graph.dispensers.values()) {
+            const box = byIndex.get(sp.record.inputObjIdx);
+            if (box && buildingCategory(box.itemId) === 'storage') {
+                sp.boxIndex = box.index;
+                unverifiedIndexes.push(sp.index);
+            } else {
+                warnings.push({
+                    code: ANALYSIS_WARNING.UNSUPPORTED_BUILDING,
+                    message: `建筑 ${sp.index}（itemId 2107）物流配送器未挂接储物仓，已忽略`,
+                    indexes: [sp.index],
+                });
+            }
+        }
+        if (unverifiedIndexes.length > 0) {
+            warnings.push({
+                code: ANALYSIS_WARNING.DISPENSER_UNVERIFIED,
+                message: `${unverifiedIndexes.length} 台物流配送器的远程配送吞吐未建模（仅本地箱臂/带运力封顶，记录为未验证）`,
+                indexes: unverifiedIndexes,
+            });
+        }
+    }
+
     if (unsupportedConnected.length > 0) {
         const first = unsupportedConnected[0];
         throw new AnalysisError(
@@ -393,6 +424,7 @@ export function buildAnalysisGraph(doc, ctx) {
         if (category === 'sprayer') return {kind: 'sprayer', index};
         if (category === 'piler') return {kind: 'piler', index};
         if (category === 'splitter') return {kind: 'splitter', index};
+        if (category === 'dispenser') return {kind: 'dispenser', index};
         if (graph.machines.has(index)) return {kind: 'machine', index};
         return {kind: 'other', index};
     };

@@ -33,13 +33,15 @@ function assertFailure(report, code) {
     assert.deepEqual(report.products, []);
 }
 
-test('物流配送器 2107 → 整图回退', () => {
+test('物流配送器未挂箱 → 忽略并警告，不阻塞分析', () => {
     const doc = makeDoc([{
         ...belt(1, {}),
         itemId: 2107,
         modelIndex: 371,
     }]);
-    assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.DISPENSER_UNSUPPORTED);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.ok(report.warnings.some((w) => w.code === 'AN_W_UNSUPPORTED_BUILDING'));
 });
 
 test('分流器单入带无出带 → 不阻塞分析（入带流量回压，不计产物）', () => {
@@ -285,4 +287,54 @@ test('无配方采矿机按输出证据命中铁矿', () => {
     const miner = report.diagnostics.machineRates.find((m) => m.index === 1);
     assert.equal(miner.inferredRecipe > 0, true);
     assert.equal(miner.outputs.get(IRON_ORE), 30);
+});
+
+test('输出侧配送器：箱体盈余计配送运量，不作最终产物', () => {
+    const doc = makeDoc([
+        belt(10, {x: -2, y: 0, parameters: [IRON_ORE, 0]}),
+        inserter(11, {from: 10, to: 1, x: -1, y: 0, x2: 0, y2: 0}),
+        machine(1, {x: 0, y: 0, recipeId: IRON_RECIPE}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        belt(3, {x: 2, y: 0, parameters: [IRON_PLATE, 0], output: 7}),
+        belt(7, {x: 3, y: 0}),
+        inserter(4, {from: 7, to: 5, x: 4, y: 0, x2: 5, y2: 0}),
+        {...machine(5, {x: 5, y: 0}), itemId: 2101},
+        {...machine(6, {x: 5, y: 0, z: 1}), itemId: 2107, filterId: IRON_PLATE, parameters: [2, 1, 30000, 1], inputObjIdx: 5},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.deepEqual(report.dispenserOut, [{itemId: IRON_PLATE, itemName: '铁块', perMinute: 60}]);
+    assert.ok(report.warnings.some((w) => w.code === 'AN_W_DISPENSER_UNVERIFIED'));
+    const plate = report.products.find((p) => p.itemId === IRON_PLATE);
+    assert.ok(!plate || plate.kind !== 'final');
+});
+
+test('输入侧配送器：箱体作外部供料源供熔炉', () => {
+    const doc = makeDoc([
+        {...machine(1, {x: 0, y: 0}), itemId: 2101},
+        {...machine(2, {x: 0, y: 0, z: 1}), itemId: 2107, filterId: IRON_ORE, parameters: [2, 2, 30000, 1], inputObjIdx: 1},
+        inserter(3, {from: 1, to: 4, x: 1, y: 0, x2: 2, y2: 0}),
+        belt(4, {x: 2, y: 0, parameters: [IRON_ORE, 0]}),
+        inserter(5, {from: 4, to: 6, x: 3, y: 0, x2: 4, y2: 0}),
+        machine(6, {x: 4, y: 0, recipeId: IRON_RECIPE}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const furnace = report.diagnostics.machineRates.find((m) => m.index === 6);
+    assert.equal(furnace.inputs.get(IRON_ORE), 60);
+});
+
+test('配送器过滤与箱体带流不一致 → 警告不拒绝', () => {
+    const COPPER_PLATE = itemId('铜块');
+    const doc = makeDoc([
+        machine(1, {x: 0, y: 0, recipeId: IRON_RECIPE}),
+        inserter(2, {from: 1, to: 3, x: 1, y: 0, x2: 2, y2: 0}),
+        belt(3, {x: 2, y: 0, parameters: [IRON_PLATE, 0]}),
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        {...machine(5, {x: 4, y: 0}), itemId: 2101},
+        {...machine(6, {x: 4, y: 0, z: 1}), itemId: 2107, filterId: COPPER_PLATE, parameters: [2, 1, 30000, 1], inputObjIdx: 5},
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    assert.ok(report.warnings.some((w) => w.code === 'AN_W_DISPENSER_FILTER_MISMATCH'));
 });

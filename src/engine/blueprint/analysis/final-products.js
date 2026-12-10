@@ -39,7 +39,9 @@ export function buildProducts(flow, ctx, warnings) {
         const groundExit = flow.groundExit.get(itemId) || 0;
         const received = (flow.stationIn.get(itemId) || 0) + (flow.storageIn.get(itemId) || 0);
         const withdrawn = (flow.stationOut.get(itemId) || 0) + (flow.storageOut.get(itemId) || 0);
-        const surplus = Math.max(0, received - withdrawn);
+        // 输出侧配送器发出的量已运出图外，不作仓储剩余产物
+        const shipped = flow.dispenserOut?.get(itemId) || 0;
+        const surplus = Math.max(0, received - withdrawn - shipped);
         const surplusRatio = received > 0 ? surplus / received : 0;
         const independentSurplus = surplusRatio > SURPLUS_RATIO ? surplus : 0;
 
@@ -79,6 +81,7 @@ export function buildProducts(flow, ctx, warnings) {
                 storageReceived: flow.storageIn.get(itemId) || 0,
                 storageWithdrawn: flow.storageOut.get(itemId) || 0,
                 surplus: effectiveSurplus,
+                dispenserShipped: shipped,
             },
         });
     }

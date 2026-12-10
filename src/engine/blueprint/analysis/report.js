@@ -42,12 +42,13 @@ export function buildStats(doc, graph) {
  *          diagnostics: Object}} parts
  * @returns {Object}
  */
-export function buildSuccessReport({graph, products, launched, bottlenecks, spray, power, collision, diagnostics}) {
+export function buildSuccessReport({graph, products, launched, dispenserOut, bottlenecks, spray, power, collision, diagnostics}) {
     return {
         ok: true,
         stats: buildStats(graph.doc, graph),
         products,
         launched: launched || [],
+        dispenserOut: dispenserOut || [],
         bottlenecks,
         spray,
         power: power || null,
@@ -72,6 +73,7 @@ export function buildFailureReport({doc, graph, code, message, warnings, unsuppo
         stats: buildStats(doc, graph),
         products: [],
         launched: [],
+        dispenserOut: [],
         bottlenecks: [],
         spray: {level: 0, sources: [], usage: []},
         power: null,

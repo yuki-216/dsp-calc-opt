@@ -154,6 +154,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         produced: flow.produced,
         consumed: flow.consumed,
         launched: flow.launched,
+        dispenserOut: flow.dispenserOut,
         externalSupply: flow.externalSupply,
         groundExit: flow.groundExit,
         stationIn: flow.stationIn,
@@ -324,6 +325,7 @@ function describeHead(belt, graph) {
     if (source.kind === 'storage') return {kind: 'storage', storageIndex: source.index};
     if (source.kind === 'machine') return {kind: 'machine', machineIndex: source.index};
     if (source.kind === 'splitter') return {kind: 'splitter', splitterIndex: source.index};
+    if (source.kind === 'dispenser') return {kind: 'dispenser', dispenserIndex: source.index};
     return {kind: 'external', beltIndex: belt.index};
 }
 
@@ -1328,11 +1330,21 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
             }
         }
     }
+    // 输出侧配送器：箱体对应物品的盈余（入箱−出箱）视为已发出，不再作仓储剩余产物
+    const dispenserOut = new Map(pass.dispenserTail || []);
+    for (const sp of graph.dispensers?.values() || []) {
+        if (sp.side !== 'out' || sp.boxIndex === null || !sp.filterItemId) continue;
+        const shipped = Math.max(0,
+            (pass.storageInByBox.get(sp.boxIndex)?.get(sp.filterItemId) || 0)
+            - (pass.storageOutByBox.get(sp.boxIndex)?.get(sp.filterItemId) || 0));
+        if (shipped > 0) dispenserOut.set(sp.filterItemId, (dispenserOut.get(sp.filterItemId) || 0) + shipped);
+    }
 
     return {
         produced,
         consumed,
         launched,
+        dispenserOut,
         externalSupply: pass.externalSupply,
         groundExit: pass.groundExit,
         stationIn: pass.stationIn,
@@ -1455,6 +1467,9 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         stationOut: new Map(),
         storageIn: new Map(),
         storageOut: new Map(),
+        storageInByBox: new Map(),
+        storageOutByBox: new Map(),
+        dispenserTail: new Map(),
         sprayerFeed: new Map(),
         externalSupply: new Map(),
         cellLoads: runs.map((run) => run.cells.map(() => ({load: 0, capacity: 0, itemId: 0}))),
@@ -1470,6 +1485,12 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
     const addTo = (map, itemId, amount) => {
         if (!(amount > 0)) return;
         map.set(itemId, (map.get(itemId) || 0) + amount);
+    };
+    const addToBox = (map, boxIndex, itemId, amount) => {
+        if (!(amount > 0) || boxIndex === null || boxIndex === undefined) return;
+        let byItem = map.get(boxIndex);
+        if (!byItem) { byItem = new Map(); map.set(boxIndex, byItem); }
+        byItem.set(itemId, (byItem.get(itemId) || 0) + amount);
     };
 
     // 机器↔机器直连：搬运量 = min(源产出, 目标需求, 运力)，先于带事件和塔/仓直连结算
@@ -1538,7 +1559,10 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                     remainingOutput.get(machine.index).set(itemId, remaining - add);
                     for (const link of entry.links) {
                         if (link.kind === 'station') addTo(pass.stationIn, itemId, add * (link.capacity / entry.capacity));
-                        else if (link.kind === 'storage') addTo(pass.storageIn, itemId, add * (link.capacity / entry.capacity));
+                        else if (link.kind === 'storage') {
+                            addTo(pass.storageIn, itemId, add * (link.capacity / entry.capacity));
+                            addToBox(pass.storageInByBox, link.index, itemId, add * (link.capacity / entry.capacity));
+                        }
                         else if (link.kind === 'sprayer') addTo(pass.sprayerFeed, itemId, add * (link.capacity / entry.capacity));
                     }
                 }
@@ -1625,7 +1649,7 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                         flow -= take;
                         noteRemoval(pass, run.id, cellIndex, event, take);
                         if (event.kind === 'sink-station') addTo(pass.stationIn, event.itemId, take);
-                        else if (event.kind === 'sink-storage') addTo(pass.storageIn, event.itemId, take);
+                        else if (event.kind === 'sink-storage') { addTo(pass.storageIn, event.itemId, take); addToBox(pass.storageInByBox, event.index, event.itemId, take); }
                         else if (event.kind === 'sink-sprayer') addTo(pass.sprayerFeed, event.itemId, take);
                         noteInserterUsage(pass, event, take);
                         consumeExternal(run, pass, take, flowBefore, event.itemId);
@@ -1658,7 +1682,7 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                         remainingOutput.get(event.machineIndex).set(event.itemId, want - add);
                     } else if (event.kind === 'external-source') {
                         if (event.sourceKind === 'station') addTo(pass.stationOut, event.itemId, add);
-                        else if (event.sourceKind === 'storage') addTo(pass.storageOut, event.itemId, add);
+                        else if (event.sourceKind === 'storage') { addTo(pass.storageOut, event.itemId, add); addToBox(pass.storageOutByBox, event.index, event.itemId, add); }
                     }
                     noteInserterUsage(pass, event, add);
                     noteInsertion(pass, run.id, cellIndex, event, add);
@@ -1710,7 +1734,11 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
             attributeExternalOutflow(run, pass, run.externalRemaining);
         } else if (downstream.kind === 'storage') {
             addTo(pass.storageIn, run.itemId, flow);
+            addToBox(pass.storageInByBox, downstream.index, run.itemId, flow);
             attributeExternalOutflow(run, pass, run.externalRemaining);
+        } else if (downstream.kind === 'dispenser') {
+            // 带直连配送器（非常规拓扑）：流量计为配送发出
+            addTo(pass.dispenserTail, run.itemId, flow);
         } else if (downstream.kind === 'splitter') {
             // 分流器入带：流量由 sink-splitter 事件取走，剩余回压（不算地面出口）
         } else if (downstream.kind === 'machine' || downstream.kind === 'belt'
@@ -1927,6 +1955,12 @@ function consumeExternal(run, pass, take, flowBefore, itemId) {
         pass.stationOut.set(itemId, (pass.stationOut.get(itemId) || 0) + externalShare);
     } else if (run.externalKind === 'storage') {
         pass.storageOut.set(itemId, (pass.storageOut.get(itemId) || 0) + externalShare);
+        if (run.head?.kind === 'storage') {
+            const boxIndex = run.head.storageIndex;
+            let byItem = pass.storageOutByBox.get(boxIndex);
+            if (!byItem) { byItem = new Map(); pass.storageOutByBox.set(boxIndex, byItem); }
+            byItem.set(itemId, (byItem.get(itemId) || 0) + externalShare);
+        }
     }
 }
 
@@ -1936,6 +1970,12 @@ function attributeExternalOutflow(run, pass, amount) {
         pass.stationOut.set(run.itemId, (pass.stationOut.get(run.itemId) || 0) + amount);
     } else if (run.externalKind === 'storage') {
         pass.storageOut.set(run.itemId, (pass.storageOut.get(run.itemId) || 0) + amount);
+        if (run.head?.kind === 'storage') {
+            const boxIndex = run.head.storageIndex;
+            let byItem = pass.storageOutByBox.get(boxIndex);
+            if (!byItem) { byItem = new Map(); pass.storageOutByBox.set(boxIndex, byItem); }
+            byItem.set(run.itemId, (byItem.get(run.itemId) || 0) + amount);
+        }
     }
     run.externalRemaining = 0;
 }

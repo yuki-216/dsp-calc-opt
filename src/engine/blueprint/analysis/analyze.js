@@ -107,6 +107,35 @@ function analyzeBlueprint(doc, ctx) {
         // 分带的注入速率就是分拣器运力，不是按需求分配到的流量。
         diagnostics.beltTransfers = flow.beltTransfers || [];
         diagnostics.inferredRecipes = graph.inferredRecipes || [];
+        // 配送器过滤与箱体相连带流物品不一致 → 警告（定稿 Q18-a：不整图拒绝）
+        {
+            const mismatches = [];
+            for (const sp of graph.dispensers?.values() || []) {
+                if (!sp.filterItemId || sp.boxIndex === null) continue;
+                const resolvedItems = new Set();
+                for (const ins of graph.inserters.values()) {
+                    if (ins.invalid) continue;
+                    const beltIndex = ins.from.kind === 'belt' && ins.to.index === sp.boxIndex ? ins.from.index
+                        : ins.to.kind === 'belt' && ins.from.index === sp.boxIndex ? ins.to.index : null;
+                    if (beltIndex !== null && itemInfo.beltItems.get(beltIndex)) resolvedItems.add(itemInfo.beltItems.get(beltIndex));
+                }
+                for (const belt of graph.belts.values()) {
+                    const touchesBox = (belt.headSource?.kind === 'storage' && belt.headSource.index === sp.boxIndex)
+                        || (belt.downstream?.kind === 'storage' && belt.downstream.index === sp.boxIndex);
+                    if (touchesBox && itemInfo.beltItems.get(belt.index)) resolvedItems.add(itemInfo.beltItems.get(belt.index));
+                }
+                if (resolvedItems.size > 0 && !resolvedItems.has(sp.filterItemId)) {
+                    mismatches.push({index: sp.index, filterItemId: sp.filterItemId, resolvedItems: [...resolvedItems]});
+                }
+            }
+            if (mismatches.length > 0) {
+                graph.warnings.push({
+                    code: ANALYSIS_WARNING.DISPENSER_FILTER_MISMATCH,
+                    message: `配送器过滤物品与箱体带流不一致：${mismatches.map((m) => `#${m.index} 过滤 ${ctx.items.get(m.filterItemId)?.Name || m.filterItemId}，实际 [${m.resolvedItems.map((id) => ctx.items.get(id)?.Name || id).join(',')}]`).join('；')}`,
+                    indexes: mismatches.map((m) => m.index),
+                });
+            }
+        }
         diagnostics.runGraph = flow.runGraph || null;
         diagnostics.machineRates = flow.machineRates;
         // 每台有效喷涂机的增产剂消耗（被喷涂货物流量 ÷ 喷涂次数）
@@ -157,6 +186,15 @@ function analyzeBlueprint(doc, ctx) {
             : analyzeCollision(graph, {catalog: ctx.colliderCatalog});
         if (collision) graph.warnings.push(...collision.warnings);
 
+        const dispenserOut = [...(flow.dispenserOut?.entries() || [])]
+            .filter(([, rate]) => rate > 1e-9)
+            .map(([itemId, rate]) => ({
+                itemId,
+                itemName: ctx.items.get(itemId)?.Name || String(itemId),
+                perMinute: rate,
+            }));
+        diagnostics.dispenserOut = dispenserOut;
+
         const launched = [...(flow.launched?.entries() || [])]
             .filter(([, rate]) => rate > 1e-9)
             .map(([itemId, rate]) => ({
@@ -174,12 +212,14 @@ function analyzeBlueprint(doc, ctx) {
             stationOut: flow.stationOut,
             storageIn: flow.storageIn,
             storageOut: flow.storageOut,
+            dispenserOut: flow.dispenserOut,
         }, ctx, graph.warnings);
 
         return buildSuccessReport({
             graph,
             products,
             launched,
+            dispenserOut,
             bottlenecks: flow.bottlenecks,
             spray: {level: spray.level, sources: spray.sources, usage: diagnostics.sprayerUsage},
             power,
