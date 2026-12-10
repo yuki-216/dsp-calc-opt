@@ -157,7 +157,7 @@ export default function BlueprintGeneratorPanel({
     }
 
     return (
-        <div className="border rounded mb-2" style={{background: 'var(--bs-tertiary-bg)'}}>
+        <div className="panel-raised-flush mb-2">
             <button
                 type="button"
                 className="btn btn-sm w-100 d-flex align-items-center gap-2 text-start px-2 py-1"

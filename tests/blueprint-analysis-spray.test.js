@@ -40,6 +40,7 @@ test('有效喷涂机：供料带 [1143,0] → 三级', () => {
     assert.equal(graph.sprayers.get(3).level, 3);
     assert.equal(spray.level, 3);
     assert.equal(spray.sources[0].kind, 'sprayer');
+    assert.equal(spray.sources[0].feedBeltIndex, 2, '供料带 index 应带出（预览补增产剂货喷涂标记用）');
 });
 
 test('供料带无物品标记 → 按全局 Mk.III 默认', () => {

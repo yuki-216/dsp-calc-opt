@@ -195,6 +195,39 @@ test('白抓设备端 flow 超过600按满载144kW', () => {
     assert.equal(inserters.totalKw, 144);
 });
 
+test('卫星配电站按官方半径供电（覆盖 26.5m / 连接 53.5m），且计入节点数', () => {
+    const substation = (index, options = {}) => {
+        const pole = powerPole(index, options);
+        pole.itemId = 2212;
+        pole.modelIndex = 68;
+        return pole;
+    };
+    // 机器在 x=20（≈25.1m）：超出电塔 10.5m，但落在配电站 26.5m 覆盖内
+    const covered = analyzePower(graphOf([
+        substation(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 20, y: 0}),
+    ]));
+    assert.equal(covered.poles, 1);
+    assert.equal(covered.substations, 1);
+    assert.equal(covered.uncovered.length, 0);
+    assert.equal(covered.ok, true);
+    // x=25（≈31.4m）超出配电站覆盖 → 仍警告
+    const far = analyzePower(graphOf([
+        substation(1, {x: 0, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 25, y: 0}),
+    ]));
+    assert.equal(far.uncoveredWarning.length, 1);
+    // 配电站与 30 格（≈37.7m）外的电塔：按较大连接距离 53.5m 连边，单电网
+    const linked = analyzePower(graphOf([
+        substation(1, {x: 0, y: 0}),
+        powerPole(2, {x: 30, y: 0}),
+        machine(10, {itemId: 2302, recipeId: IRON_RECIPE, x: 20, y: 0}),
+    ]));
+    assert.equal(linked.substations, 1);
+    assert.equal(linked.networks, 1);
+    assert.equal(linked.ok, true);
+});
+
 test('分拣器无流量时按待机功率计算', () => {
     const graph = {inserters: new Map([[1, {index: 1, itemId: 2013, invalid: false}]])};
     const {inserters} = estimateInserterPower(graph, []);

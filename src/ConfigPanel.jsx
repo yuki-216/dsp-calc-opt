@@ -98,13 +98,13 @@ export function ConfigPanel() {
                onChange={e => set_file_name(e.target.value)}
                placeholder="留空则用 dsp_config-.json"
                title="导出文件名（文件名非法字符会被替换成下划线，自动补 .json 后缀）"/>
-        <button className="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
+        <button className="btn btn-outline-primary btn-sm"
                 onClick={export_config}
                 title="导出需求表 / 方案 / 设置 / 矿物可用量 / 原矿化 / 数据源 / 优化策略为 JSON 文件">
             <FaFileExport/>
             <span>导出配置</span>
         </button>
-        <button className="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
+        <button className="btn btn-outline-primary btn-sm"
                 onClick={() => file_ref.current && file_ref.current.click()}
                 title="从 JSON 文件导入配置（按配置项合并，导入后自动刷新；子窗口内仅本窗口生效）">
             <FaFileImport/>

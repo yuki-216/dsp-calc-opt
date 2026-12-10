@@ -1,117 +1,65 @@
-/* 种子查看器页面样式 */
+/* ============================================================
+   种子查看页
+   面板、控件与间距全部走 css/tokens.css；控件样式不再在此重复定义，
+   统一由 components.css 的 .btn / .form-control / .form-select / .alert 承担。
+   ============================================================ */
 
-/* 页面布局 */
+/* ---------- 页面布局 ---------- */
 .seed-viewer-page {
     display: flex;
-    gap: 20px;
-    padding: 20px;
-    height: calc(100vh - 60px); /* 回退:不支持 dvh 的旧浏览器 */
-    height: calc(100dvh - 60px);
-    background: var(--bs-body-bg);
+    flex: 1 1 auto;
+    min-height: 0; /* 顶栏已占 44px，剩余高度给两栏，不溢出视口 */
+    gap: var(--sp-5);
+    padding: var(--sp-5);
+    background-color: var(--bg-app);
     overflow: hidden;
 }
 
-/* 输入面板 */
+/* ---------- 输入面板 ---------- */
 .input-panel {
     width: 300px;
     min-width: 300px;
-    background: var(--bs-card-bg);
-    border-radius: 8px;
-    padding: 20px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--sp-4);
+    padding: var(--sp-5);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
     overflow-y: auto;
 }
 
 .input-panel h2 {
     margin: 0;
-    color: var(--bs-body-color);
-    font-size: 1.5rem;
+    font-size: var(--fs-xl);
     font-weight: 600;
+    color: var(--text-primary);
 }
 
 .input-panel .description {
     margin: 0;
-    color: var(--bs-secondary-color);
-    font-size: 0.9rem;
-    line-height: 1.4;
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    color: var(--text-secondary);
 }
 
-/* 表单样式 */
 .form-group {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--sp-1);
 }
 
 .form-group label {
-    font-size: 0.9rem;
-    color: var(--bs-secondary-color);
+    font-size: var(--fs-xs);
     font-weight: 500;
+    color: var(--text-secondary);
 }
 
-.form-group input,
-.form-group select {
-    padding: 10px 12px;
-    border: 1px solid var(--bs-border-color);
-    border-radius: 6px;
-    background: var(--bs-body-bg);
-    color: var(--bs-body-color);
-    font-size: 1rem;
-    transition: border-color 0.2s, box-shadow 0.2s;
-}
-
-.form-group input:focus,
-.form-group select:focus {
-    outline: none;
-    border-color: var(--bs-primary);
-    box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb), 0.25);
-}
-
-.form-group input:disabled,
-.form-group select:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-}
-
-/* 查询按钮 */
-.query-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 8px;
-    background: var(--bs-primary);
-    color: white;
-    border: none;
-    border-radius: 6px;
-    font-size: 1rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.2s, transform 0.1s;
-}
-
-.query-button:hover:not(:disabled) {
-    background: var(--bs-primary-hover, var(--bs-primary));
-    transform: translateY(-1px);
-}
-
-.query-button:active:not(:disabled) {
-    transform: translateY(0);
-}
-
-.query-button:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-}
-
-/* 加载动画
+/* ---------- 加载动画 ----------
    减弱动效下不停转：持续旋转属于前庭敏感触发项，改为 3s 慢转（保留「任务在跑」的语义） */
 .spinner {
     animation: spin 1s linear infinite;
 }
+
 @media (prefers-reduced-motion: reduce) {
     .spinner {
         animation-duration: 3s;
@@ -127,202 +75,176 @@
     }
 }
 
-/* 错误消息 */
-.error-message {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px;
-    background: var(--bs-danger-bg-subtle);
-    color: var(--bs-danger-text-emphasis);
-    border-radius: 6px;
-    font-size: 0.9rem;
-    border: 1px solid var(--bs-danger-border-subtle);
-}
-
-/* 操作按钮 */
-.action-buttons {
-    display: flex;
-    gap: 8px;
-    margin-top: auto;
-}
-
+/* ---------- 矿物选择状态与操作行 ---------- */
 .ore-selection-status {
-    margin-top: 4px;
+    margin-top: var(--sp-1);
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
 }
 
 .ore-action-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-2);
 }
 
 .ore-action-row .pro-mode-toggle {
     flex: 0 0 auto;
 }
 
-.ore-action-row .action-button {
+.ore-action-row .btn {
     flex: 1 1 0;
 }
 
-.action-button {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 7px;
-    background: var(--bs-secondary-bg);
-    color: var(--bs-body-color);
-    border: 1px solid var(--bs-border-color);
-    border-radius: 6px;
-    font-size: 0.9rem;
-    cursor: pointer;
-    transition: background 0.2s, border-color 0.2s;
-}
-
-.action-button:hover {
-    background: var(--bs-tertiary-bg);
-    border-color: var(--bs-primary);
-}
-
-/* 结果占位符 */
+/* ---------- 结果占位 ---------- */
 .result-placeholder {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--bs-card-bg);
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
 }
 
 .placeholder-content {
     text-align: center;
-    color: var(--bs-secondary-color);
+    color: var(--text-secondary);
 }
 
 .placeholder-icon {
-    font-size: 3rem;
-    margin-bottom: 16px;
-    opacity: 0.5;
+    font-size: 40px;
+    margin-bottom: var(--sp-4);
+    color: var(--text-tertiary);
+    opacity: .6;
 }
 
 .placeholder-content h3 {
-    margin: 0 0 8px 0;
-    font-size: 1.2rem;
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-lg);
     font-weight: 500;
+    color: var(--text-primary);
 }
 
 .placeholder-content p {
     margin: 0;
-    font-size: 0.9rem;
+    font-size: var(--fs-sm);
 }
 
-/* 加载状态 */
+/* ---------- 加载状态 ---------- */
 .loading-container {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100%;
+    gap: var(--sp-4);
     width: 100%;
-    gap: 16px;
-    color: var(--bs-secondary-color);
+    height: 100%;
+    color: var(--text-secondary);
 }
 
 .loading-container .spinner {
-    font-size: 2rem;
-    color: var(--bs-primary);
+    font-size: 28px;
+    color: var(--accent);
 }
 
 .loading-hint {
-    font-size: 0.85rem;
-    opacity: 0.7;
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
 }
 
-/* 结果面板 */
+/* ---------- 结果面板 ---------- */
 .result-panel {
     flex: 1;
-    min-height: 0;            /* 让内部 flex 子项能正常滚动 */
+    min-height: 0; /* 让内部 flex 子项能正常滚动 */
     display: flex;
-    gap: 20px;
+    gap: var(--sp-5);
     overflow: hidden;
 }
 
-/* 左侧树面板 */
 .tree-panel {
     flex: 1 1 0;
     min-height: 0;
+    padding: var(--sp-4);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
     overflow-y: auto;
-    background: var(--bs-card-bg);
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    padding: 12px;
 }
 
-/* 右侧:上半星球详情、下半轨道采集器(两块独立) */
+/* 右侧：上半星球详情、下半轨道采集器（两块独立） */
 .result-right {
     width: 400px;
     min-width: 400px;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    min-height: 0;
+    gap: var(--sp-3);
 }
+
 .detail-panel {
     flex: 1 1 50%;
     min-height: 0;
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
     overflow-y: auto;
-    background: var(--bs-card-bg);
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
+
 .orbital-panel {
     flex: 1 1 50%;
     min-height: 0;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    background: var(--bs-card-bg);
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-.orbital-panel-header {
-    font-weight: 600;
-    font-size: 1rem;
-    color: var(--bs-body-color);
-}
-.orbital-panel .orbital-result {
-    background: var(--bs-tertiary-bg);
-    border-radius: 4px;
-    padding: 6px 8px;
-    line-height: 1.6;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    overflow-y: auto;
 }
 
-/* 树节点样式 */
+.orbital-panel-header {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.orbital-panel .orbital-result {
+    padding: var(--sp-2) var(--sp-3);
+    line-height: 1.6;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+.orbital-panel .orbital-interface {
+    padding-top: var(--sp-2);
+    line-height: 1.8;
+    border-top: 1px solid var(--border-hairline);
+}
+
+/* ---------- 树节点 ---------- */
+.tree-container {
+    font-size: var(--fs-sm);
+}
+
 .tree-item {
-    cursor: pointer;
-    border-radius: 4px;
     margin-bottom: 2px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
 }
 
 .tree-item:hover {
-    background: var(--bs-tertiary-bg);
+    background-color: var(--bg-hover);
 }
 
 .tree-item.selected {
-    background: var(--bs-primary-bg-subtle);
+    background-color: var(--accent-soft);
 }
 
 .tree-item-header {
     display: flex;
     align-items: center;
-    padding: 4px 8px;
-    gap: 6px;
-    font-size: 12px;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    font-size: var(--fs-xs);
 }
 
 .tree-toggle {
@@ -332,8 +254,12 @@
     align-items: center;
     justify-content: center;
     font-size: 10px;
-    color: var(--bs-secondary-color);
-    transition: transform 0.2s;
+    color: var(--text-tertiary);
+    transition: transform var(--dur) var(--ease);
+}
+
+.tree-toggle.expanded {
+    transform: rotate(90deg);
 }
 
 .tree-selection-checkbox {
@@ -342,426 +268,254 @@
     cursor: pointer;
 }
 
-.tree-toggle.expanded {
-    transform: rotate(90deg);
-}
-
 .tree-icon {
     width: 16px;
     height: 16px;
-    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: white;
     flex-shrink: 0;
+    font-size: 9px;
+    color: #fff;
+    border-radius: 50%;
 }
 
 .tree-icon.galaxy {
-    background: var(--bs-primary);
+    background-color: var(--accent);
 }
 
 .tree-icon.star {
-    background: var(--bs-warning);
+    background-color: var(--warn);
 }
 
 .tree-icon.planet {
-    background: var(--bs-success);
-}
-
-.tree-icon.planet.gas {
-    background: var(--bs-secondary);
+    background-color: var(--ok);
 }
 
 .tree-label {
     flex: 1;
-    font-size: 13px;
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
 }
 
 .star-type-tag {
-    font-size: 11px;
-    color: var(--bs-secondary-color);
-    margin-left: 4px;
+    margin-left: var(--sp-1);
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
 }
 
 /* 气态行星类型标签（气态巨星/高产气巨/冰巨星） */
-.star-type-tag.gas-tag {
-    color: #7a5cff;
+.star-type-tag.gas-tag,
+.tree-info .tag.gas-tag {
+    padding: 0 var(--sp-1);
     font-weight: 600;
-    background: rgba(122, 92, 255, 0.14);
-    border-radius: 3px;
-    padding: 0 3px;
+    color: #a98bff;
+    background-color: rgba(122, 92, 255, .16);
+    border-radius: var(--r-xs);
 }
 
 .tree-info {
-    font-size: 12px;
-    color: var(--bs-secondary-color);
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
 }
 
 .tree-info .tag {
     display: inline-block;
-    padding: 1px 6px;
-    background: var(--bs-secondary-bg);
-    border-radius: 3px;
-    margin-left: 4px;
+    margin-left: var(--sp-1);
+    padding: 1px var(--sp-2);
+    font-size: var(--fs-2xs);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-xs);
 }
 
-.tree-info .tag.rare {
-    background: var(--bs-warning-bg-subtle);
-    color: var(--bs-warning-text-emphasis);
+.tree-info .tag.rare,
+.detail-subtitle .tag.rare {
+    color: #e3a83c;
+    background-color: var(--warn-soft);
 }
 
-.tree-info .tag.special {
-    background: var(--bs-primary-bg-subtle);
-    color: var(--bs-primary-text-emphasis);
-}
-
-.tree-info .tag.gas-tag {
-    background: rgba(122, 92, 255, 0.16);
-    color: #7a5cff;
-    font-weight: 600;
+.tree-info .tag.special,
+.detail-subtitle .tag.special {
+    color: var(--accent);
+    background-color: var(--accent-soft);
 }
 
 .tree-children {
-    padding-left: 24px;
+    padding-left: var(--sp-6);
 }
 
-/* 矿脉网格 */
-.vein-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-}
-
-.vein-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 6px 8px;
-    background: var(--bs-body-bg);
-    border-radius: 4px;
-    font-size: 13px;
-}
-
-.vein-name {
-    color: var(--bs-secondary-color);
-}
-
-.vein-value {
-    font-weight: 500;
-    color: var(--bs-body-color);
-}
-
-.vein-value.rare {
-    color: var(--bs-warning);
-}
-
-/* 恒星类型统计 */
-.star-types {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--bs-border-color);
-}
-
-.star-types h4 {
-    margin-bottom: 8px;
-    color: var(--bs-secondary-color);
-    font-size: 13px;
-}
-
-.star-type-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 4px;
-}
-
-.star-type-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 4px 8px;
-    font-size: 12px;
-}
-
-.star-type-name {
-    color: var(--bs-secondary-color);
-}
-
-.star-type-count {
-    color: var(--bs-body-color);
-}
-
-/* 详情面板样式 */
-.detail-veins {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-}
-
-.detail-vein-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 6px 8px;
-    background: var(--bs-body-bg);
-    border-radius: 4px;
-    font-size: 13px;
-}
-
-.detail-vein-item.rare {
-    background: var(--bs-warning-bg-subtle);
-}
-
-.detail-vein-name {
-    color: var(--bs-secondary-color);
-}
-
-.detail-vein-value {
-    font-weight: 500;
-}
-
-/* 详情面板 */
+/* ---------- 详情面板 ---------- */
 .detail-placeholder {
     display: flex;
     align-items: center;
     justify-content: center;
     height: 100%;
-    color: var(--bs-secondary-color);
-    font-size: 14px;
+    font-size: var(--fs-sm);
+    color: var(--text-tertiary);
 }
 
 .detail-content {
-    padding: 16px;
+    padding: var(--sp-5);
 }
 
 .detail-title {
-    font-size: 18px;
+    margin-bottom: var(--sp-1);
+    font-size: var(--fs-lg);
     font-weight: 600;
-    margin-bottom: 4px;
+    color: var(--text-primary);
 }
 
 .detail-subtitle {
-    font-size: 14px;
-    color: var(--bs-secondary-color);
-    margin-bottom: 16px;
+    margin-bottom: var(--sp-4);
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
 }
 
 .detail-subtitle .tag {
     display: inline-block;
-    padding: 2px 8px;
-    background: var(--bs-secondary-bg);
-    border-radius: 4px;
-    margin-right: 4px;
-    font-size: 12px;
-}
-
-.detail-subtitle .tag.special {
-    background: var(--bs-primary-bg-subtle);
-    color: var(--bs-primary-text-emphasis);
-}
-
-.detail-subtitle .tag.rare {
-    background: var(--bs-warning-bg-subtle);
-    color: var(--bs-warning-text-emphasis);
+    margin-right: var(--sp-1);
+    padding: 2px var(--sp-2);
+    font-size: var(--fs-xs);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
 }
 
 .detail-section {
-    margin-bottom: 16px;
+    margin-bottom: var(--sp-4);
 }
 
 .detail-section h4 {
-    font-size: 13px;
-    color: var(--bs-secondary-color);
-    margin-bottom: 8px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--bs-border-color);
+    margin-bottom: var(--sp-2);
+    padding-bottom: var(--sp-1);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-hairline);
 }
 
 .detail-info {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 0 16px;
-    font-size: 13px;
-    color: var(--bs-secondary-color);
+    gap: 0 var(--sp-4);
+    font-size: var(--fs-sm);
     line-height: 1.8;
+    color: var(--text-secondary);
 }
 
-
-
-/* 滚动条样式
-   标准属性优先（Firefox/Chromium 121+/Safari 26.2+），::-webkit-* 只作为旧 WebKit 回退。
-   两者同时生效时浏览器会禁用 ::-webkit-scrollbar，故用 @supports not 隔开。 */
-.result-panel {
-    scrollbar-width: thin;
-    scrollbar-color: var(--bs-border-color) var(--bs-body-bg);
+.detail-veins {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--sp-2);
 }
 
-@supports not (scrollbar-color: auto) {
-    .result-panel {
-        /* 复位 thin：否则支持 scrollbar-width 但不支持 scrollbar-color 的浏览器会禁用 ::-webkit-scrollbar */
-        scrollbar-width: auto;
-    }
-
-    .result-panel::-webkit-scrollbar {
-        width: 8px;
-    }
-
-    .result-panel::-webkit-scrollbar-track {
-        background: var(--bs-body-bg);
-        border-radius: 4px;
-    }
-
-    .result-panel::-webkit-scrollbar-thumb {
-        background: var(--bs-border-color);
-        border-radius: 4px;
-    }
-
-    .result-panel::-webkit-scrollbar-thumb:hover {
-        background: var(--bs-secondary-color);
-    }
+.detail-vein-item {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-sm);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
 }
 
-/* 统计分析面板 */
+.detail-vein-item.rare {
+    background-color: var(--warn-soft);
+}
+
+.detail-vein-name {
+    color: var(--text-secondary);
+}
+
+.detail-vein-value {
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+/* ---------- 统计分析面板 ---------- */
 .stats-panel {
-    border-top: 1px solid var(--bs-border-color);
-    padding-top: 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--sp-3);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--border-hairline);
 }
 
 .stats-panel-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 1rem;
+    gap: var(--sp-2);
+    font-size: var(--fs-md);
     font-weight: 600;
-    color: var(--bs-body-color);
-}
-
-/* 轨道采集器面板 */
-.orbital-panel .orbital-result {
-    background: var(--bs-tertiary-bg);
-    border-radius: 4px;
-    padding: 6px 8px;
-    line-height: 1.6;
-}
-.orbital-panel .orbital-interface {
-    border-top: 1px dashed var(--bs-border-color);
-    padding-top: 6px;
-    line-height: 1.8;
+    color: var(--text-primary);
 }
 
 .stats-panel-icon {
-    color: var(--bs-primary);
+    color: var(--accent);
 }
 
 .stats-panel-desc {
     margin: 0;
-    font-size: 0.8rem;
-    color: var(--bs-secondary-color);
-    line-height: 1.4;
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    color: var(--text-secondary);
 }
 
 .stats-buttons {
     display: flex;
-    gap: 6px;
+    gap: var(--sp-2);
 }
 
-.stats-btn {
+.stats-buttons .btn {
     flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    padding: 6px;
-    border: 1px solid var(--bs-border-color);
-    border-radius: 6px;
-    background: var(--bs-secondary-bg);
-    color: var(--bs-body-color);
-    font-size: 0.85rem;
-    cursor: pointer;
-    transition: background 0.2s, border-color 0.2s, transform 0.1s;
-}
-
-.stats-btn:hover:not(:disabled) {
-    background: var(--bs-tertiary-bg);
-    border-color: var(--bs-primary);
-}
-
-.stats-btn:active:not(:disabled) {
-    transform: translateY(0);
-}
-
-.stats-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.stats-btn.primary {
-    background: var(--bs-primary);
-    border-color: var(--bs-primary);
-    color: #fff;
-}
-
-.stats-btn.primary:hover:not(:disabled) {
-    background: var(--bs-primary-hover, var(--bs-primary));
-}
-
-.stats-btn.danger {
-    background: var(--bs-danger);
-    border-color: var(--bs-danger);
-    color: #fff;
-}
-
-.stats-btn.danger:hover:not(:disabled) {
-    background: var(--bs-danger-text-emphasis);
 }
 
 .stats-progress {
-    height: 8px;
-    background: var(--bs-secondary-bg);
-    border-radius: 4px;
+    height: 6px;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-pill);
     overflow: hidden;
 }
 
 .stats-progress-bar {
     height: 100%;
-    background: var(--bs-primary);
-    border-radius: 4px;
-    transition: width 0.3s;
+    background-color: var(--accent);
+    border-radius: var(--r-pill);
+    transition: width 300ms var(--ease);
 }
 
 .stats-progress-label {
-    font-size: 0.75rem;
-    color: var(--bs-secondary-color);
+    margin-top: calc(var(--sp-1) * -1);
+    font-size: var(--fs-2xs);
     text-align: right;
-    margin-top: -6px;
+    color: var(--text-tertiary);
 }
 
 .stats-status {
-    font-size: 0.8rem;
+    font-size: var(--fs-xs);
 }
 
 .stats-status-main {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-weight: 500;
-    color: var(--bs-body-color);
+    gap: var(--sp-2);
     min-height: 18px;
+    font-weight: 500;
+    color: var(--text-primary);
 }
 
 .stats-status-main .dot {
     width: 8px;
     height: 8px;
-    border-radius: 50%;
-    background: var(--bs-secondary-color);
     flex-shrink: 0;
+    background-color: var(--text-tertiary);
+    border-radius: 50%;
 }
 
 .stats-status-main .dot.running {
-    background: var(--bs-success);
+    background-color: var(--ok);
     animation: stats-pulse 1s infinite;
 }
+
 @media (prefers-reduced-motion: reduce) {
     /* 呼吸脉冲属于闪烁类效果，减弱动效下直接常亮 */
     .stats-status-main .dot.running {
@@ -771,123 +525,107 @@
 
 @keyframes stats-pulse {
     0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
+    50% { opacity: .35; }
 }
 
 .stats-status-detail {
-    color: var(--bs-secondary-color);
-    font-size: 0.75rem;
     margin-top: 2px;
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
 }
 
 .stats-refresh {
     margin-left: auto;
+    color: var(--text-tertiary);
     cursor: pointer;
-    color: var(--bs-secondary-color);
+}
+
+.stats-refresh:hover {
+    color: var(--text-primary);
 }
 
 .stats-refresh.spin {
     animation: spin 1s linear infinite;
 }
 
-.stats-view-row {
-    display: flex;
-    gap: 6px;
+.stats-rel-err {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
 }
 
-.stats-view-row select {
-    flex: 1;
-    min-width: 0;
-    padding: 8px;
-    border: 1px solid var(--bs-border-color);
-    border-radius: 6px;
-    background: var(--bs-body-bg);
-    color: var(--bs-body-color);
-    font-size: 0.85rem;
+/* 收敛状态：只靠底色与文字区分，不加图标 */
+.badge-ok,
+.badge-warn,
+.badge-bad {
+    display: inline-block;
+    margin-left: var(--sp-1);
+    padding: 0 var(--sp-2);
+    font-size: var(--fs-2xs);
+    border-radius: var(--r-xs);
 }
 
-.stats-view-row select:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
+.badge-ok {
+    color: #7fd08c;
+    background-color: var(--ok-soft);
 }
 
-.stats-view-row .stats-btn {
-    flex: 1;
+.badge-warn {
+    color: #e3a83c;
+    background-color: var(--warn-soft);
 }
 
-.stats-error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px;
-    background: var(--bs-danger-bg-subtle);
-    color: var(--bs-danger-text-emphasis);
-    border-radius: 6px;
-    font-size: 0.8rem;
-    border: 1px solid var(--bs-danger-border-subtle);
+.badge-bad {
+    color: var(--danger);
+    background-color: var(--danger-soft);
 }
 
-/* 源项目信息 */
+/* ---------- 源项目信息 ---------- */
 .source-info {
     margin-top: auto;
-    padding-top: 16px;
-    border-top: 1px solid var(--bs-border-color);
-    font-size: 0.85rem;
-    color: var(--bs-secondary-color);
+    padding-top: var(--sp-4);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-hairline);
 }
 
 .source-info h4 {
-    margin: 0 0 8px 0;
-    font-size: 0.95rem;
-    color: var(--bs-body-color);
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
 }
 
 .source-info p {
-    margin: 0 0 8px 0;
+    margin: 0 0 var(--sp-2);
     line-height: 1.5;
 }
 
-.source-info a {
-    color: var(--bs-primary);
-    text-decoration: none;
-}
-
-.source-info a:hover {
-    text-decoration: underline;
-}
-
-.source-features {
-    font-size: 0.8rem;
-    color: var(--bs-tertiary-color);
-}
-
-.source-recommend {
-    font-weight: 500;
-    color: var(--bs-warning-text-emphasis);
-}
-
 .source-license {
-    font-size: 0.75rem;
-    color: var(--bs-tertiary-color);
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
 }
 
-/* 响应式设计 */
-/* 种子查看页:<1450px 星球树隐藏标签(气态类型/稀有矿等,距离保留) */
-@media (max-width: 1449px) {
+/* ============================================================
+   响应式：断点与主计算器（contexts.jsx get_compact_mode）保持一致
+   ============================================================ */
+
+/* <1440：星球树隐藏标签（气态类型/稀有矿等，距离保留） */
+@media (max-width: 1439px) {
     .tree-panel .tag {
         display: none;
     }
 }
 
-/* 种子查看页:<1125px 星球树移到星球详情上方,上下平分高度 */
-@media (max-width: 1124px) {
+/* <1150：星球树移到星球详情上方，上下平分高度 */
+@media (max-width: 1149px) {
     .result-panel {
         flex-direction: column;
-        gap: 10px;
+        gap: var(--sp-3);
     }
+
     .tree-panel {
         flex: 1 1 50%;
     }
+
     .result-right {
         width: 100%;
         min-width: 0;
@@ -895,77 +633,30 @@
     }
 }
 
-@media (max-width: 1200px) {
-    .vein-grid {
-        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    }
-
-    .overview-stats {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media (max-width: 768px) {
+/* <820：输入面板与结果上下排布，整页可滚动 */
+@media (max-width: 819px) {
     .seed-viewer-page {
         flex-direction: column;
-        height: auto;
-        min-height: calc(100vh - 60px);
-        min-height: calc(100dvh - 60px);
+        overflow-y: auto;
     }
 
     .input-panel {
         width: 100%;
-        min-width: auto;
+        min-width: 0;
+        overflow-y: visible;
     }
 
-    .vein-grid {
-        grid-template-columns: repeat(2, 1fr);
+    .result-panel {
+        flex: none;
     }
 
-    .overview-stats {
-        grid-template-columns: repeat(2, 1fr);
+    .tree-panel,
+    .detail-panel,
+    .orbital-panel {
+        overflow-y: visible;
     }
 
-    .star-list-header {
-        flex-direction: column;
-        gap: 12px;
-        align-items: flex-start;
-    }
-
-    .star-list-actions {
-        width: 100%;
-    }
-
-    .star-list-actions button {
-        flex: 1;
-    }
-}
-
-@media (max-width: 480px) {
-    .seed-viewer-page {
-        padding: 12px;
-        gap: 12px;
-    }
-
-    .input-panel {
-        padding: 16px;
-    }
-
-    .vein-grid {
+    .detail-veins {
         grid-template-columns: 1fr;
-    }
-
-    .overview-stats {
-        grid-template-columns: 1fr;
-    }
-
-    .star-header {
-        flex-wrap: wrap;
-    }
-
-    .star-planets {
-        margin-left: 0;
-        width: 100%;
-        text-align: right;
     }
 }

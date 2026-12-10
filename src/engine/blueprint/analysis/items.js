@@ -172,6 +172,7 @@ export function resolveBeltItems(graph, ctx) {
                 graph.warnings.push({
                     code: ANALYSIS_WARNING.EXTERNAL_SUPPLY,
                     message: `塔 ${station.index} 槽位 ${slot} 的角色 ${entry.role} 未识别`,
+                    indexes: [station.index],
                 });
             }
         };
@@ -304,6 +305,7 @@ export function resolveBeltItems(graph, ctx) {
                 graph.warnings.push({
                     code: ANALYSIS_WARNING.SPRAYER_FEED_DEFAULT,
                     message: `喷涂机供料带 ${component.feedBelts[0]} 无物品标记，按全局 Mk.III（1143）处理`,
+                    indexes: [component.feedBelts[0]],
                 });
             } else {
                 throw new AnalysisError(

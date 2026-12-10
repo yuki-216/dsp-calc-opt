@@ -35,10 +35,9 @@ export {createAnalysisContext, analyzeBlueprint};
  *
  * @param {{recipes: Array, items: Array}} rawData data/<源>.json
  * @param {{stationStackLayers?: number}} [options]
- *        `stationStackLayers`：物流塔出带的堆叠层数（1..4，默认 4）。
- *        游戏里实际层数 = min(集装科技上限, 塔自身「输出堆叠」选项)，两者都是
- *        玩家侧状态、蓝图不保存，因此作为全图统一参数由 UI 注入；只影响分析与
- *        渲染口径，生成器写蓝图时仍按 4 层硬编码。
+ *        `stationStackLayers`：集装科技上限（1..4，默认 4），仅对塔设为
+ *        「跟随科技」的出带生效；塔自身写死的输出堆叠层数在蓝图参数里逐塔读取、
+ *        优先于本参数。只影响分析与渲染口径，生成器写蓝图时仍按 4 层硬编码。
  * @returns {{recipes: Map<number, Object>, items: Map<number, Object>, stationStackLayers?: number}}
  */
 function createAnalysisContext(rawData, options = {}) {

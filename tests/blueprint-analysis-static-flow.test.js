@@ -751,3 +751,43 @@ test('并带上游喷涂状态不一致：报警告并按未喷涂计算', () =>
     assert.ok(codes.includes(ANALYSIS_WARNING.MERGE_SPRAY_MISMATCH),
         `应报 MERGE_SPRAY_MISMATCH，实际 ${JSON.stringify(codes)}`);
 });
+
+test('分拣器转送头继承上游堆叠层数：下游带容量按满层算（等级交接不掉层）', () => {
+    // 塔出带（Mk.I，四层）→ 分拣器 → 下游 Mk.III 带：
+    // 游戏里分拣器整摞搬运，下游层数应继承上游的 4，而不是按无头带默认 1 层。
+    const buildings = [
+        station(300, {slots: [{itemId: IRON_ORE, role: 1}]}),
+        belt(1, {x: 0, y: 0, output: 2, input: 300, parameters: [IRON_ORE, 0]}),
+        belt(2, {x: 1, y: 0}),
+        inserter(200, {from: 2, to: 3}),
+        belt(3, {x: 3, y: 0, itemId: 2003, output: 4, parameters: [IRON_ORE, 0]}),
+        belt(4, {x: 4, y: 0, itemId: 2003}),
+    ];
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const usage = new Map(report.diagnostics.beltUtilization.map((cell) => [cell.index, cell]));
+    assert.equal(usage.get(1).capacity, 360 * 4, '塔出带首格四层');
+    assert.equal(usage.get(3).capacity, 1800 * 4, '转送下游 Mk.III 应继承四层');
+    assert.equal(usage.get(4).capacity, 1800 * 4);
+});
+
+test('塔硬编码输出堆叠优先于科技上限参数；跟随科技的塔按参数', () => {
+    const towerBelt = (pilerCount) => {
+        const tower = station(300, {slots: [{itemId: IRON_ORE, role: 1}]});
+        tower.parameters[328] = pilerCount;
+        return [
+            tower,
+            belt(1, {x: 0, y: 0, output: 2, input: 300, parameters: [IRON_ORE, 0]}),
+            belt(2, {x: 1, y: 0}),
+        ];
+    };
+    // 写死 2 层 + 参数 4 → 按写死 2（720）
+    const hardcoded = analyzeBlueprint(makeDoc(towerBelt(2)), ctx);
+    assert.equal(hardcoded.ok, true, hardcoded.message);
+    assert.equal(hardcoded.diagnostics.beltUtilization.find((c) => c.index === 1).capacity, 360 * 2);
+    // 跟随科技（写死 0）+ 参数 2 → 按参数 2；参数 4 → 按 4
+    const follow2 = analyzeBlueprint(makeDoc(towerBelt(0)), {...ctx, stationStackLayers: 2});
+    assert.equal(follow2.diagnostics.beltUtilization.find((c) => c.index === 1).capacity, 360 * 2);
+    const follow4 = analyzeBlueprint(makeDoc(towerBelt(0)), ctx);
+    assert.equal(follow4.diagnostics.beltUtilization.find((c) => c.index === 1).capacity, 360 * 4);
+});

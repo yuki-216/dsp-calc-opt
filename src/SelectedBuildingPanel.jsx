@@ -1,5 +1,7 @@
 import {useMemo} from 'react';
 import {FaTimes} from 'react-icons/fa';
+import {ItemIcon} from './ui_components.jsx';
+import {parseStationInfo} from './engine/blueprint/analysis/graph.js';
 
 /**
  * 选中建筑详情侧栏（3D 点击联动）。
@@ -44,8 +46,13 @@ function describeSpray(rate, sprayLevel) {
     return {label, detail: `未生效：${reason}`, active: false};
 }
 
+/** 物流塔槽位逻辑枚举（官方 ELogisticStorage） */
+const LOGIC_LABELS = {1: '供应', 2: '需求'};
+/** 槽位保持模式（官方 keepMode：0 未启用 / 1 保持满仓 / 2 保持半仓 / 3 保持清空） */
+const KEEP_MODE_LABELS = {1: '保持满仓', 2: '保持半仓', 3: '保持清空'};
+
 export default function SelectedBuildingPanel({
-    selection, machineRates, lookup, recipeRates, sprayLevel = 0, onClose,
+    selection, machineRates, lookup, recipeRates, sprayLevel = 0, stationStackLayers = 4, onClose,
 }) {
     const building = selection?.building ?? null;
     const rate = useMemo(() => {
@@ -66,6 +73,14 @@ export default function SelectedBuildingPanel({
     // 只在分析成功时才有 productionMode/sprayEffected（recipeRates 兜底数据不含增产信息）
     const spray = useMemo(() => describeSpray(rate, sprayLevel), [rate, sprayLevel]);
 
+    // 物流塔（2103/2104）：蓝图参数里的槽位设置与塔级设置全量解析展示
+    const stationInfo = useMemo(
+        () => (building && (building.itemId === 2103 || building.itemId === 2104)
+            ? parseStationInfo(building.parameters, building.itemId)
+            : null),
+        [building],
+    );
+
     if (!building) return null;
     const itemName = lookup?.itemName?.(building.itemId) || `#${building.itemId}`;
     const recipeName = rate?.recipeId
@@ -77,8 +92,7 @@ export default function SelectedBuildingPanel({
 
     return (
         <div
-            className="border rounded p-2 mb-2 ssmall"
-            style={{background: 'var(--bs-tertiary-bg)'}}
+            className="panel-raised ssmall mb-2"
         >
             <div className="d-flex align-items-center gap-2 mb-1">
                 {tier && (
@@ -113,6 +127,67 @@ export default function SelectedBuildingPanel({
                 {building.areaIndex >= 0 && <span>区域 {building.areaIndex}</span>}
                 {selection.indexes.length > 1 && <span>已选 {selection.indexes.length} 个</span>}
             </div>
+            {stationInfo && (
+                <div className="mt-1" style={{display: 'flex', flexDirection: 'column', gap: 2}}>
+                    <div className="d-flex flex-wrap gap-2">
+                        <span>
+                            <span className="text-muted">输出堆叠</span>{' '}
+                            {stationInfo.pilerCount > 0
+                                ? <b>写死 {stationInfo.pilerCount} 层</b>
+                                : <b>跟随科技上限（当前参数 {stationStackLayers} 层）</b>}
+                        </span>
+                        <span>
+                            <span className="text-muted">自动补充运输机/船</span>{' '}
+                            {stationInfo.droneAutoReplenish && stationInfo.shipAutoReplenish ? '开 / 开'
+                                : stationInfo.droneAutoReplenish ? '开 / 关'
+                                : stationInfo.shipAutoReplenish ? '关 / 开' : '关 / 关'}
+                        </span>
+                    </div>
+                    <div className="d-flex flex-wrap gap-2">
+                        {stationInfo.deliveryDrones > 0 && <span><span className="text-muted">运输机保有量</span> {stationInfo.deliveryDrones}</span>}
+                        {stationInfo.deliveryShips > 0 && <span><span className="text-muted">运输船保有量</span> {stationInfo.deliveryShips}</span>}
+                        {stationInfo.tripRangeDrones > 0 && <span><span className="text-muted">无人机航程</span> {Math.round(stationInfo.tripRangeDrones)} m</span>}
+                        {stationInfo.tripRangeShips > 0 && <span><span className="text-muted">运输船航程</span> {stationInfo.tripRangeShips} m</span>}
+                        {stationInfo.includeOrbitCollector !== null && (
+                            <span><span className="text-muted">含轨道采集器</span> {stationInfo.includeOrbitCollector ? '是' : '否'}</span>
+                        )}
+                        {stationInfo.warpEnableDist > 0 && <span><span className="text-muted">翘曲距离</span> {stationInfo.warpEnableDist} AU</span>}
+                        {stationInfo.warperNecessary !== null && (
+                            <span><span className="text-muted">必须翘曲</span> {stationInfo.warperNecessary ? '是' : '否'}</span>
+                        )}
+                    </div>
+                    <div className="text-muted mt-1">
+                        插槽设置（{stationInfo.slots.filter((slot) => slot.itemId > 0).length}/{stationInfo.slots.length} 栏有物品）
+                    </div>
+                    {stationInfo.slots.map((slot, slotIndex) => (
+                        <div key={slotIndex} className="d-flex align-items-center gap-1 flex-wrap" style={{fontSize: 11}}>
+                            <span className="text-muted" style={{minWidth: 14}}>{slotIndex + 1}</span>
+                            {slot.itemId > 0 ? (
+                                <>
+                                    <ItemIcon item={lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`} size={18} tooltip={false}/>
+                                    <span>{lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`}</span>
+                                </>
+                            ) : (
+                                <span className="text-muted">○ 空栏位</span>
+                            )}
+                            {slot.itemId > 0 && (
+                                <>
+                                    <span className="text-muted">
+                                        本地{LOGIC_LABELS[slot.localLogic] || '无'} / 远程{LOGIC_LABELS[slot.remoteLogic] || '无'}
+                                    </span>
+                                    <span className="text-muted">上限 {slot.max}</span>
+                                    {slot.keepMode > 0 && (
+                                        <span className="text-muted">
+                                            {KEEP_MODE_LABELS[slot.keepMode] || `保持模式 ${slot.keepMode}`}
+                                            {slot.keepIncRatio > 0 && ` · 增产 ${Math.round(slot.keepIncRatio * 100)}%`}
+                                        </span>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
             {rate ? (
                 <div className="d-flex flex-wrap gap-4 mt-1">
                     {outputs.length > 0 && (

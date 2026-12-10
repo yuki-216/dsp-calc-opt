@@ -15,7 +15,6 @@ import {
     transform_path_d,
 } from './dependency-graph-orientation.js';
 import {persistGet, persistSet, persistRemove} from './sandbox.js';
-import './DependencyGraph.css';
 
 const STORAGE_KEY_DELETED = 'dependency_graph_deleted_items';
 const STORAGE_KEY_POSITIONS = 'dependency_graph_custom_positions';
@@ -741,7 +740,7 @@ export function DependencyGraphPage({onBack, needs_list, isActive}) {
     if (!global_state) {
         return <div className="dependency-graph-page">
             <div className="dependency-graph-header">
-                <button className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1" onClick={onBack}>
+                <button className="btn btn-sm btn-outline-primary" onClick={onBack}>
                     <FaArrowLeft/>
                     <span>返回计算器</span>
                 </button>
@@ -1028,27 +1027,25 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
         return result;
     }, [filtered_graph, active_custom_positions, container_width, container_height, horizontal, direction, layer_gap]);
 
-    // 合并自定义位置，只对首层物品生效，并做重叠处理
+    // 合并自定义位置（任意层物品的拖动结果，只取层内 cross 坐标），并做重叠处理
     const positions = useMemo(() => {
         const merged = new Map(base_positions);
         // 纵向布局拖动 x（层内横向），横向布局拖动 y
         const cross_key = horizontal ? 'y' : 'x';
         active_custom_positions.forEach((pos, item) => {
             const base = merged.get(item);
-            if (base && base.is_first_layer) {
+            if (base) {
                 merged.set(item, {...base, [cross_key]: pos[cross_key]});
             }
         });
 
-        // 首层重叠处理：按层分组，每层内按 cross 排序后迭代推开重叠
-        const first_layer_items = [];
+        // 各层重叠处理：按层分组，每层内按 cross 排序后迭代推开重叠（任意层拖动后的落位）
+        const all_layer_items = [];
         merged.forEach((pos, item) => {
-            if (pos.is_first_layer) {
-                first_layer_items.push({item, cross: pos[cross_key], layer: pos.layer});
-            }
+            all_layer_items.push({item, cross: pos[cross_key], layer: pos.layer});
         });
         const by_layer = new Map();
-        first_layer_items.forEach(it => {
+        all_layer_items.forEach(it => {
             if (!by_layer.has(it.layer)) by_layer.set(it.layer, []);
             by_layer.get(it.layer).push(it);
         });
@@ -1174,10 +1171,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
         setIsPanning(false);
 
         if (dragging_node && base_positions.has(dragging_node)) {
-            const pos = base_positions.get(dragging_node);
-            if (pos && pos.is_first_layer) {
-                setFirstLayerMoved(prev => prev + 1);
-            }
+            setFirstLayerMoved(prev => prev + 1);
         }
 
         setDraggingNode(null);
@@ -1187,7 +1181,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
         e.stopPropagation();
         e.preventDefault();
         const pos = base_positions.get(item);
-        if (!pos || !pos.is_first_layer) return;
+        if (!pos) return;
 
         const canvas_pos = screen_to_canvas(e.clientX, e.clientY);
         setDraggingNode(item);
@@ -1391,7 +1385,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
             const is_highlighted = effective_highlighted_items.has(item);
             const opacity = is_highlighting ? (is_highlighted ? 1 : 0.3) : 1;
             const scale = is_highlighted && item !== tooltip ? 1.1 : 1;
-            const shadow = is_highlighted ? '0 0 12px rgba(0, 0, 0, 0.3)' : 'none';
+            const shadow = is_highlighted ? '0 0 0 4px rgba(76, 158, 255, .35)' : 'none';
 
             node_doms.push(
                 <div
@@ -1403,7 +1397,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                         borderColor: border_color,
                         backgroundColor: is_proliferated ? 'rgba(230, 73, 128, 0.35)' : undefined,
                         borderWidth: is_highlighted ? '4px' : '2px',
-                        cursor: pos.is_first_layer ? (dragging_node === item ? 'grabbing' : 'grab') : 'default',
+                        cursor: dragging_node === item ? 'grabbing' : 'grab',
                         opacity,
                         transform: `translate(-50%, -50%) scale(${scale})`,
                         boxShadow: shadow,
@@ -1425,7 +1419,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     return (
         <div className="dependency-graph-page">
             <div className="dependency-graph-header">
-                <button className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                <button className="btn btn-sm btn-outline-primary"
                         onClick={onBack}>
                     <FaArrowLeft/>
                     <span>返回计算器</span>
@@ -1494,7 +1488,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                     <span style={{minWidth: '3.2em', textAlign: 'right'}}>{layer_gap}px</span>
                 </label>
                 <button
-                    className="btn btn-sm btn-outline-info d-inline-flex align-items-center gap-1"
+                    className={`btn btn-sm ${show_debug_panel ? 'btn-outline-primary' : 'btn-secondary'}`}
                     onClick={() => setShowDebugPanel(!show_debug_panel)}
                 >
                     <FaList/>
@@ -1502,7 +1496,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 </button>
                 {needs_list && Object.keys(needs_list).length > 0 && (
                     <button
-                        className={`btn btn-sm d-inline-flex align-items-center gap-1 ${show_needs_only ? 'btn-success' : 'btn-outline-success'}`}
+                        className={`btn btn-sm ${show_needs_only ? 'btn-success' : 'btn-outline-success'}`}
                         onClick={handle_toggle_needs_only}
                         title={show_needs_only ? '点击显示全部物品' : '点击只显示需求表相关物品'}
                     >
@@ -1512,7 +1506,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 )}
                 {deleted_items_list.length > 0 && (
                     <button
-                        className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1"
+                        className="btn btn-sm btn-outline-warning"
                         onClick={() => setShowDeletedList(!show_deleted_list)}
                     >
                         <FaUndo/>

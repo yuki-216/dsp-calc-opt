@@ -23,12 +23,12 @@ import {
 import {atlasUvRect} from './icon-atlas.js';
 import {
     cargoPlateGeometry, cargoStackScale,
-    CARGO_TOP_COLOR, CARGO_SIDE_COLOR, CARGO_ICON_ZOOM, PLATE_HALF_HEIGHT,
+    CARGO_TOP_COLOR, CARGO_SIDE_COLOR, CARGO_INC_COLOR, CARGO_ICON_ZOOM, PLATE_HALF_HEIGHT,
 } from './cargo-plate.js';
 import {highlightMask} from './selection-model.js';
 import {
     CARGO_SPACING_FULL, FALLBACK_UTILIZATION, cargoSpeed, createCargoTape, devicesForChain,
-    headRateForRun, platesPerCapacity, singleLayerCapacity, slotCountOf, steadyPhase,
+    chainPlatesFor, headRateForRun, singleLayerCapacity, slotCountOf, steadyPhase,
     tailDrainRateOf, utilizationCells,
 } from './cargo-model.js';
 import {createJamSim} from './cargo-jam.js';
@@ -187,6 +187,9 @@ function clampBuildAnimSpeed(value) {
  */
 const CARGO_LIFT = 0.16;
 
+/** 增产剂物品（Mk.I/II/III）：其供料带上的货在用量计算里按自喷涂等级记，渲染侧面同样补喷涂标记 */
+const PROLIFERATOR_ITEM_IDS = new Set([1141, 1142, 1143]);
+
 /** 传送带物品标记的悬浮高度（米，带节点正上方） */
 const BELT_MARKER_LIFT = 0.9;
 /** 分拣器过滤物品标记的悬浮高度（米，相对臂中点） */
@@ -291,13 +294,17 @@ const bUp = new THREE.Vector3();
 export class BlueprintPreview {
     /**
      * @param {HTMLElement} container - 预览挂载容器（内部追加 canvas）
-     * @param {{onError?: (err: Error) => void,
+     * @param {{onError?: (err: Error) => void, onAtlasError?: (url: string) => void,
      *          projection?: 'sphere' | 'flat'}} [options]
-     *          projection：球面（默认，贴地跟随相机）/ 平面（等距 2.5D 正交，无曲面信息）
+     *          projection：球面（默认，贴地跟随相机）/ 平面（等距 2.5D 正交，无曲面信息）；
+     *          onAtlasError：图标图集加载失败回调（配方/货物图标共用图集，按 URL 去重后通知一次）
      */
     constructor(container, options = {}) {
         this.container = container;
         this.onError = options.onError || (() => {});
+        this._onAtlasError = options.onAtlasError || null;
+        /** 图集加载失败过的 URL：去重提示用，retryIconAtlas 成功后清空 */
+        this._atlasFailures = new Set();
         this.projection = options.projection === 'flat' ? 'flat' : 'sphere';
         this.buildingGroup = null;
         this.meshes = [];
@@ -475,30 +482,65 @@ export class BlueprintPreview {
         );
         this.scene.add(planet);
 
-        // 四档纬带界线（赤道加亮）：行 ±80.5 / ±130.5 / ±155.5 / ±180.5
+        // 四档纬带界线：行 ±80.5 / ±130.5 / ±155.5 / ±180.5
+        // （赤道 0° 线由 _buildSphereGrid 的纬线加亮绘制，这里不重复画，
+        //  否则两条 0° 线半径/高度不一致，会在赤道附近看到两条平行线。）
         const latStep = (2 * Math.PI) / 1000;
         const rings = [
-            {rows: 0, color: 0x4f6b8f, opacity: 0.9},
             {rows: 80.5, color: 0x3d516e, opacity: 0.55},
             {rows: 130.5, color: 0x3d516e, opacity: 0.45},
             {rows: 155.5, color: 0x3d516e, opacity: 0.4},
             {rows: 180.5, color: 0x3d516e, opacity: 0.35},
         ];
         for (const ring of rings) {
-            for (const sign of ring.rows === 0 ? [0] : [1, -1]) {
+            for (const sign of [1, -1]) {
                 const lat = ring.rows * sign * latStep;
-                const r = PLANET_RADIUS * Math.cos(lat) + 0.3;
-                const y = PLANET_RADIUS * Math.sin(lat) + 0.3;
-                const points = [];
+                // 按径向偏移到球面外 0.3m：整圆在以行星中心为球心的球面上，
+                // 不能只把 y 分量 +0.3（那会把圆平面平移出纬度圈）。
+                // 分界线画成有宽度的软边色带（约 0.28m 宽）：WebGL 线宽恒 1px 无法加粗，
+                // 色带在任何缩放下都有稳定可见的粗细；横跨 4 个顶点、外侧两列 alpha
+                // 渐隐到 0，避免硬边色带压住网格线看起来像断开的深色条。
+                // 色带挂进网格组以组内最低 renderOrder 先画，经纬线后画盖在上面。
+                const rr = PLANET_RADIUS + 0.3;
+                const halfAngle = 0.14 / rr;
+                const bandColor = new THREE.Color(ring.color);
+                const fractions = [-1, -0.4, 0.4, 1];
+                const alphas = [0, 1, 1, 0];
+                const positions = [];
+                const colors = [];
+                let prevRow = null;
                 for (let i = 0; i <= 128; i++) {
                     const angle = (i / 128) * Math.PI * 2;
-                    points.push(new THREE.Vector3(Math.sin(angle) * r, y, Math.cos(angle) * r));
+                    const ringPoint = (la) => new THREE.Vector3(
+                        Math.sin(angle) * rr * Math.cos(la), rr * Math.sin(la), Math.cos(angle) * rr * Math.cos(la));
+                    const row = fractions.map((frac) => ringPoint(lat + frac * halfAngle));
+                    if (prevRow) {
+                        for (let k = 0; k < 3; k += 1) {
+                            const quad = [prevRow[k], prevRow[k + 1], row[k], prevRow[k + 1], row[k + 1], row[k]];
+                            const quadAlpha = [alphas[k], alphas[k + 1], alphas[k], alphas[k + 1], alphas[k + 1], alphas[k]];
+                            quad.forEach((p, j) => {
+                                positions.push(p.x, p.y, p.z);
+                                colors.push(bandColor.r, bandColor.g, bandColor.b, quadAlpha[j] * ring.opacity);
+                            });
+                        }
+                    }
+                    prevRow = row;
                 }
-                const line = new THREE.Line(
-                    new THREE.BufferGeometry().setFromPoints(points),
-                    new THREE.LineBasicMaterial({color: ring.color, transparent: true, opacity: ring.opacity}),
+                const geometry = new THREE.BufferGeometry();
+                geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+                const band = new THREE.Mesh(
+                    geometry,
+                    new THREE.MeshBasicMaterial({
+                        vertexColors: true, transparent: true,
+                        depthWrite: false, side: THREE.DoubleSide,
+                    }),
                 );
-                this.scene.add(line);
+                // 分界色带不直接进场景：先收起来，_buildSphereGrid 建组后挂进网格组
+                // 并以组内最低 renderOrder 先画——经纬线必然盖在色带上面（跨组
+                // renderOrder 不一定按预期压住，实测色带会盖断经线）。
+                band.renderOrder = -1;
+                (this._bandRingMeshes ??= []).push(band);
             }
         }
         this._buildSphereGrid();
@@ -520,22 +562,56 @@ export class BlueprintPreview {
         const push = (a, b, isMajor) => {
             (isMajor ? major : minor).push(...a, ...b);
         };
-        // 纬线：每 1 格一条；每 5 格加亮。
+        // 关键纬线画成软边色带加粗（WebGL 线宽恒 1px）：主纬线每 5 格一条宽约 0.18m，
+        // 赤道再宽一档（约 0.36m）。横跨 4 列顶点、外侧 alpha 渐隐到 0，避免硬边色带
+        // 压住经线看起来像断开的深色条；色带 renderOrder -1 先画，细线后画盖在上面。
+        const majorRibbon = {positions: [], colors: []};
+        const equatorRibbon = {positions: [], colors: []};
+        const pushLatRibbon = (lat, halfWidthMeters, target, colorHex, opacity) => {
+            const halfAngle = halfWidthMeters / radius;
+            const color = new THREE.Color(colorHex);
+            const fractions = [-1, -0.4, 0.4, 1];
+            const alphas = [0, 1, 1, 0];
+            let prevRow = null;
+            for (let i = 0; i <= 96; i += 1) {
+                const lon = (i / 96) * Math.PI * 2;
+                const row = fractions.map((frac) => point(lat + frac * halfAngle, lon));
+                if (prevRow) {
+                    for (let k = 0; k < 3; k += 1) {
+                        const quad = [prevRow[k], prevRow[k + 1], row[k], prevRow[k + 1], row[k + 1], row[k]];
+                        const quadAlpha = [alphas[k], alphas[k + 1], alphas[k], alphas[k + 1], alphas[k + 1], alphas[k]];
+                        quad.forEach((p, j) => {
+                            target.positions.push(...p);
+                            target.colors.push(color.r, color.g, color.b, quadAlpha[j] * opacity);
+                        });
+                    }
+                }
+                prevRow = row;
+            }
+        };
+        // 纬线：每 1 格一条；每 5 格加粗为色带；赤道单独一条加宽色带（全图只此一条 0° 线）。
         for (let row = -250; row <= 250; row += 1) {
             const lat = row * LATITUDE_STEP;
-            const isMajor = Math.abs(row) % 5 === 0;
-            let previous = point(lat, 0);
-            for (let i = 1; i <= 96; i += 1) {
-                const current = point(lat, (i / 96) * Math.PI * 2);
-                push(previous, current, isMajor);
-                previous = current;
+            if (row === 0) {
+                pushLatRibbon(lat, 0.18, equatorRibbon, 0x4f6b8f, 0.9);
+            } else if (Math.abs(row) % 5 === 0) {
+                pushLatRibbon(lat, 0.09, majorRibbon, 0x5b82aa, 0.32);
+            } else {
+                let previous = point(lat, 0);
+                for (let i = 1; i <= 96; i += 1) {
+                    const current = point(lat, (i / 96) * Math.PI * 2);
+                    minor.push(...previous, ...current);
+                    previous = current;
+                }
             }
         }
         // 经线：每个原生纬带按该带经度分段数画，跨纬带不连成假经线。
+        // 纬度范围延伸到带边界（行 ±0.5，极区钳到极点）：带是整行区间，
+        // 只画到首尾行中心会在每条分界处留一整行间隙、看起来完全断开。
         for (const band of nativeBands()) {
             const columns = band.seg * 5;
-            const lowLat = band.low * LATITUDE_STEP;
-            const highLat = band.high * LATITUDE_STEP;
+            const lowLat = Math.max(-Math.PI / 2, (band.low - 0.5) * LATITUDE_STEP);
+            const highLat = Math.min(Math.PI / 2, (band.high + 0.5) * LATITUDE_STEP);
             const steps = Math.max(2, Math.ceil(band.height / 8));
             for (let col = 0; col < columns; col += 1) {
                 const lon = (col / columns) * Math.PI * 2;
@@ -550,16 +626,34 @@ export class BlueprintPreview {
         }
         this._gridGroup = new THREE.Group();
         this._gridGroup.renderOrder = 1;
+        // 纬带分界色带挂进同一组（组内 renderOrder -1）：保证排在细线之前绘制
+        for (const band of this._bandRingMeshes ?? []) this._gridGroup.add(band);
         const addLines = (positions, color, opacity) => {
             if (!positions.length) return;
             const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-            this._gridGroup.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+            const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
                 color, transparent: true, opacity, depthWrite: false,
-            })));
+            }));
+            lines.renderOrder = 1;
+            this._gridGroup.add(lines);
         };
         addLines(minor, 0x314a66, 0.13);
         addLines(major, 0x5b82aa, 0.32);
+        // 加粗纬线色带：颜色/透明度已烘进顶点色，renderOrder -1 先画（细线后画盖在上面）
+        const addRibbons = (ribbon) => {
+            if (!ribbon.positions.length) return;
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(ribbon.positions, 3));
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(ribbon.colors, 4));
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+                vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+            }));
+            mesh.renderOrder = 0;
+            this._gridGroup.add(mesh);
+        };
+        addRibbons(majorRibbon);
+        addRibbons(equatorRibbon);
         this._gridGroup.visible = this._gridVisible;
         this.scene.add(this._gridGroup);
     }
@@ -834,11 +928,18 @@ export class BlueprintPreview {
     _updateLights() {
         if (!this._hemiLight || !this._sunLight) return;
         if (this.projection === 'flat') {
-            // 平面模式没有球面法线：固定从屏幕左上方打光
+            // 平面模式与球面同口径：太阳相对当前视角摆位（上方 + 右侧 + 后方），
+            // 随方位角转动一起转。早先写死世界方向、且相机更新从不调用本函数，
+            // 平面视角下光源等同固定在世界里（从水平方向打光、顶面发暗）。
             const center = this._flatView?.center ?? {x: 0, y: 0};
+            const {right, screenUp} = this._flatScreenBasis();
             this._hemiLight.position.set(center.x, center.y, 1);
             this._sunTarget.position.set(center.x, center.y, 0);
-            this._sunLight.position.set(center.x - 60, center.y + 80, 100);
+            this._sunLight.position.set(
+                center.x + right.x * 45 - screenUp.x * 60,
+                center.y + right.y * 45 - screenUp.y * 60,
+                100 - screenUp.z * 60,
+            );
             return;
         }
         const pose = this._rig?.pose;
@@ -888,6 +989,7 @@ export class BlueprintPreview {
         cam.top = halfH;
         cam.bottom = -halfH;
         cam.updateProjectionMatrix();
+        this._updateLights();
         this._needsRender = true;
     }
 
@@ -1152,6 +1254,7 @@ export class BlueprintPreview {
                     worldSize: ICON_WORLD_SIZE,
                     depthTest: group.noDepth ? false : true,
                     sphereRadius: this.projection === 'flat' ? 0 : PLANET_RADIUS,
+                    onError: (_err, url) => this._reportAtlasFailure(url),
                 });
                 await layer.build(group.items);
                 layer.setVisible(this._iconsVisible);
@@ -1716,6 +1819,9 @@ export class BlueprintPreview {
             // 因为倍率是非线性的 1/1.6/2.2/2.8，不能反推层数）。
             const layerCounts = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
             geometry.setAttribute('cargoLayers', layerCounts);
+            // 喷涂等级（0=未喷涂，1..3）：逐板按所在带格的 sprayLevel 写，侧面画 inc 箭头
+            const sprays = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+            geometry.setAttribute('cargoSpray', sprays);
             const material = this._cargoMaterial(url);
             const mesh = new THREE.InstancedMesh(geometry, material, capacity);
             mesh.frustumCulled = false;
@@ -1723,7 +1829,7 @@ export class BlueprintPreview {
             // 层级：货物在设备之上（不透明设备先画），但要低于图标(10)/选中(12)/徽章(20)
             mesh.renderOrder = 2;
             group.add(mesh);
-            this._cargoMeshes.push({mesh, rects, stacks, layerCounts, lanes: list});
+            this._cargoMeshes.push({mesh, rects, stacks, layerCounts, sprays, lanes: list});
             // 相位 = 已流过链首的槽位数；从稳态相位起步，窗口里直接是稳态图案
             for (const lane of list) {
                 this._cargoPhases.set(lane.belt.index, steadyPhase(slotCountOf(lane.belt.arcLength)));
@@ -1747,7 +1853,10 @@ export class BlueprintPreview {
             uIcons: {value: texture},
             uTop: {value: CARGO_TOP_COLOR.clone()},
             uSide: {value: CARGO_SIDE_COLOR.clone()},
+            uIncColor: {value: CARGO_INC_COLOR.clone()},
         };
+        // 留一份 uniform 引用：图集加载失败后 retryIconAtlas 要换上新纹理
+        material.userData.atlasUniforms = uniforms;
         material.onBeforeCompile = (shader) => {
             Object.assign(shader.uniforms, uniforms);
             // cargoStack：本实例代表的堆叠层数对应的**高度倍率**（1..2.8）。
@@ -1755,23 +1864,32 @@ export class BlueprintPreview {
             // 这样 4 层的货是一叠更高的板，而不是一整块更大的方块——俯视能读出层数。
             // cargoLayers：层数整数（1..4），片元据此在侧壁画分层线——对应游戏本体
             // cargo-batch 着色器的 _StackNumber1..4 变体（按堆叠数分别处理侧面）。
-            shader.vertexShader = 'attribute vec4 cargoRect;\nattribute float cargoStack;\nattribute float cargoLayers;\nvarying vec2 vIconUv;\nvarying vec4 vRect;\nvarying float vLayers;\nvarying float vLocalZ;\n'
+            shader.vertexShader = 'attribute vec4 cargoRect;\nattribute float cargoStack;\nattribute float cargoLayers;\nattribute float cargoSpray;\nvarying vec2 vIconUv;\nvarying vec4 vRect;\nvarying float vLayers;\nvarying float vLocalZ;\nvarying float vSpray;\nvarying vec3 vLocalNormal;\n'
                 + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
     vIconUv = uv;
     vRect = cargoRect;
     vLayers = cargoLayers;
+    vSpray = cargoSpray;
+    vLocalNormal = normal;
     vLocalZ = position.z;
     // 底面锚定：z' = (z + halfH) * scale - halfH，只向上长
     transformed.z = (transformed.z + ${PLATE_HALF_HEIGHT.toFixed(3)}) * cargoStack - ${PLATE_HALF_HEIGHT.toFixed(3)};`);
             shader.fragmentShader = `uniform sampler2D uIcons;
 uniform vec3 uTop;
 uniform vec3 uSide;
+uniform vec3 uIncColor;
 varying vec2 vIconUv;
 varying vec4 vRect;
 varying float vLayers;
 varying float vLocalZ;
+varying float vSpray;
+varying vec3 vLocalNormal;
 ` + shader.fragmentShader.replace('#include <map_fragment>', `
-    if (vIconUv.x < 0.0) {
+    // 平侧面 uv 编码 (u, -t)：uv.y 在 (-1.5, 0) 为平侧面（t=0 底边、1 顶边），
+    // 倒角 uv.y = -2 走纯侧壁色，顶面 uv.y >= 0。每块板带自己的喷涂等级（vSpray）。
+    float sideT = -vIconUv.y;
+    bool isFlatSide = vIconUv.y < -0.001 && vIconUv.y > -1.5;
+    if (vIconUv.x < 0.0 || isFlatSide) {
         vec3 sideColor = uSide;
         // 侧面分层线：原始局部高度归一化后按层数切段，内部段界（第 2..n 层底边）画深色线。
         // 1 层无内部边界 → 不画线。线宽用 fwidth 自适应缩放，避免远看锯齿闪烁。
@@ -1782,6 +1900,26 @@ varying float vLocalZ;
         float aa = fwidth(bandPos) * 1.5 + 0.02;
         float line = (1.0 - smoothstep(0.0, max(aa, 0.18), f)) * step(0.5, cell);
         sideColor *= (1.0 - line * 0.5);
+        // 喷涂箭头只画左右两侧面（法线沿 ±x 的平侧面），不画前后端面；
+        // 左侧面（法线 -x）几何 u 沿流向反向，翻转后箭头与带运行方向一致。
+        bool isLateralSide = isFlatSide && abs(vLocalNormal.x) > 0.5;
+        if (isLateralSide && vSpray > 0.5) {
+            // 喷涂箭头：复刻官方 cargo-inst 的 _IncArrowNumber1/2/3（1/2/3 个右三角，
+            // 贴图占位按原贴图实测：单三角宽 14/64、节距 18/64、高 24/64 居中），
+            // 以 _IncArrowColor 染色叠加（alpha 0.812 与官方材质一致）。
+            float pitch = 0.28125;
+            float triW = 0.21875;
+            float groupW = vSpray * pitch - (pitch - triW);
+            float sideU = vLocalNormal.x < 0.0 ? 1.0 - vIconUv.x : vIconUv.x;
+            float su = sideU - (0.515 - groupW * 0.5);
+            float arrow = 0.0;
+            if (su >= 0.0 && su < groupW) {
+                float fu = fract(su / pitch) * pitch;
+                float halfH = 0.1875 * clamp(1.0 - fu / triW, 0.0, 1.0);
+                arrow = step(fu, triW) * step(abs(sideT - 0.5), halfH);
+            }
+            sideColor = mix(sideColor, uIncColor, arrow * 0.812);
+        }
         diffuseColor.rgb = sideColor;
     } else {
         vec2 q = (vIconUv - 0.5) * ${CARGO_ICON_ZOOM.toFixed(2)} + 0.5;
@@ -1790,7 +1928,7 @@ varying float vLocalZ;
         diffuseColor.rgb = mix(uTop, icon.rgb, icon.a);
     }`);
         };
-        material.customProgramCacheKey = () => 'belt-cargo-atlas-stackline-v1';
+        material.customProgramCacheKey = () => 'belt-cargo-atlas-spray-v3';
         this._cargoMaterials.set(url, material);
         return material;
     }
@@ -1824,6 +1962,11 @@ varying float vLocalZ;
             this._needsRender = true;
             // 首帧前贴图还没解码完，货物板采样到空纹理；到货后重写一次实例属性并重绘
             this._cargoRefresh?.();
+        }, undefined, () => {
+            // 加载失败别把空白纹理缓存死：删掉缓存好让重试能重新发起加载，并提示用户
+            this._atlasTextures.delete(url);
+            texture.dispose();
+            this._reportAtlasFailure(url);
         });
         texture.colorSpace = THREE.SRGBColorSpace;
         texture.minFilter = THREE.LinearFilter;
@@ -1832,6 +1975,40 @@ varying float vLocalZ;
         texture.userData.loaded = false;
         this._atlasTextures.set(url, texture);
         return texture;
+    }
+
+    /** 图集加载失败：按 URL 去重后通知调用方显示提示条（配方与货物共用同一图集时只报一次） */
+    _reportAtlasFailure(url) {
+        if (!url || this._atlasFailures.has(url)) return;
+        this._atlasFailures.add(url);
+        this._onAtlasError?.(url);
+    }
+
+    /**
+     * 重试失败的图集加载：图标层整层重建、货物材质换新纹理。
+     * @returns {Promise<boolean>} true = 失败已清空（全部恢复）
+     */
+    async retryIconAtlas() {
+        const failedUrls = [...this._atlasFailures];
+        this._atlasFailures.clear();
+        for (const layer of this._iconLayers) {
+            if (!layer.failed) continue;
+            await layer.build(layer._items);
+            layer.setVisible(this._iconsVisible);
+            if (this._proliferatorEffects.size > 0) {
+                layer.applyEffects((index) => this._effectOf(index));
+            }
+        }
+        for (const url of failedUrls) {
+            const uniforms = this._cargoMaterials.get(url)?.userData.atlasUniforms;
+            if (!uniforms) continue;
+            uniforms.uIcons.value = this._atlasTexture(url);
+            const material = this._cargoMaterials.get(url);
+            material.needsUpdate = true;
+        }
+        this._needsRender = true;
+        this._cargoRefresh?.();
+        return this._atlasFailures.size === 0;
     }
 
     /**
@@ -1860,9 +2037,33 @@ varying float vLocalZ;
         }
         // 分析结果换了，旧的孔图/堵塞仿真都作废——必须重建，否则换了蓝图/改了优化结果还是旧密度
         for (const belt of this._cargoChains ?? []) belt.tape = null;
+        // 堆叠层数缓存与孔图同批失效：塔出带层数参数变化时要按新容量重算
+        for (const entry of this._cargoMeshes ?? []) {
+            for (const lane of entry.lanes) {
+                lane.stackScale = undefined;
+                lane.layers = undefined;
+                lane.plates = undefined;
+            }
+        }
         this._cargoJam?.clear();
         this._cargoJamByRun?.clear();
         // load() 之前调用时 _cargoChains 还没建立，只记下数据；load 里建好货物层后会自己 refresh
+        this._cargoRefresh();
+    }
+
+    /**
+     * 注入增产剂供料带（带 index → 自喷涂等级）：供料带上的增产剂货物在用量计算里
+     * 按喷涂等级记使用次数，渲染时侧面同样画喷涂箭头。
+     * @param {Array<{beltIndex: number, level: number}>} list
+     */
+    setSprayerFeedBelts(list) {
+        this._sprayerFeedLevels = new Map();
+        for (const entry of list || []) {
+            const beltIndex = entry?.beltIndex;
+            const level = Math.min(3, Math.max(0, Math.round(Number(entry?.level)) || 0));
+            if (!Number.isInteger(beltIndex) || level <= 0) continue;
+            this._sprayerFeedLevels.set(beltIndex, Math.max(level, this._sprayerFeedLevels.get(beltIndex) || 0));
+        }
         this._cargoRefresh();
     }
 
@@ -1896,10 +2097,11 @@ varying float vLocalZ;
         if (cached) return cached;
         const run = this._cargoRuns?.find((item) => item.belts?.includes(belt.index)) || null;
         const layerCapacity = singleLayerCapacity(belt.tier);
-        const head = headRateForRun(run, belt.tier, layerCapacity * FALLBACK_UTILIZATION);
+        // 每块板载货数按本链首格容量算（run 中途换带级时不能用 run 首格容量折算，见 chainPlatesFor）
+        const plates = chainPlatesFor(this._cargoUtil?.get(belt.index)?.capacity, run?.cellCapacity, belt.tier);
+        const head = headRateForRun(run, belt.tier, layerCapacity * FALLBACK_UTILIZATION, 'jam', plates);
         const devices = this._devicesForBelt(belt, layerCapacity);
         const tailKind = this._beltTailKind(belt.index);
-        const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
         // 链尾排空速率：用出口的**收料能力**（塔/仓为 Infinity = 送到就收），
         // 不能用 tailFlow（宏观需求流量）——那会把「下游此刻不要货」误判成堵。
         // 折算细节见 tailDrainRateOf；Infinity 交给 createJamSim 按带宽钳位。
@@ -2114,14 +2316,21 @@ varying float vLocalZ;
                 const {x, y, z} = sample.pos;
                 const key = keyOf(x, y, z);
                 if (!grid.has(key)) grid.set(key, []);
-                grid.get(key).push({beltIndex: belt.index, x, y, z});
+                // endDist：到本链两端的较近距离——交接/并带汇入点处别链样本都在端点区，
+                // 不算「压在别条带上」，见 _crossesOtherBelt。
+                grid.get(key).push({beltIndex: belt.index, x, y, z, endDist: Math.min(d, belt.arcLength - d)});
             }
         }
         this._cargoBeltGrid = grid;
         this._cargoBeltGridCell = cell;
     }
 
-    /** 板中心是否落在其他带链的带面上（0.62m 内视为压线）：同链不算 */
+    /**
+     * 板中心是否落在其他带链的带面上（0.62m 内视为压线）：同链不算；
+     * 别链端点区（距其链端 <0.9m 的样本）不算——那是等级交接缝/并带汇入点，
+     * 货物在那里要正常显形交接，压沉会把分界处货物整段吞掉（实测回归）。
+     * 真正跨越别条带时对方样本在其中段，不受此豁免影响。
+     */
     _crossesOtherBelt(pos, ownIndex) {
         const grid = this._cargoBeltGrid;
         if (!grid) return false;
@@ -2137,6 +2346,7 @@ varying float vLocalZ;
                     if (!samples) continue;
                     for (const s of samples) {
                         if (s.beltIndex === ownIndex) continue;
+                        if (s.endDist < 0.9) continue;
                         const ddx = s.x - pos.x;
                         const ddy = s.y - pos.y;
                         const ddz = s.z - pos.z;
@@ -2159,18 +2369,27 @@ varying float vLocalZ;
         const xAxis = new THREE.Vector3();
         const yAxis = new THREE.Vector3();
         const zAxis = new THREE.Vector3();
-        for (const {mesh, rects, stacks, layerCounts, lanes} of this._cargoMeshes) {
+        for (const {mesh, rects, stacks, layerCounts, sprays, lanes} of this._cargoMeshes) {
             let slot = 0;
             for (const lane of lanes) {
                 // 该带每块板代表几件货 → 视觉高度倍率 + 侧面分层数（按带算一次并缓存）
+                // ⚠️ 必须用本链首格的容量：run 中途换带级时 run 首格容量是另一带级的
+                // 绝对值，除以下游带单层容量会把层数算成 1（交接处堆叠丢失的根因）
                 if (lane.stackScale === undefined) {
                     const run = this._cargoRuns?.find((item) => item.belts?.includes(lane.belt.index)) || null;
-                    const layerCapacity = singleLayerCapacity(lane.belt.tier);
-                    const plates = platesPerCapacity(run?.cellCapacity, layerCapacity);
-                    lane.stackScale = cargoStackScale(plates);
-                    lane.layers = Math.min(4, Math.max(1, Math.round(plates) || 1));
+                    lane.plates = chainPlatesFor(
+                        this._cargoUtil?.get(lane.belt.index)?.capacity, run?.cellCapacity, lane.belt.tier);
+                    lane.stackScale = cargoStackScale(lane.plates);
+                    lane.layers = Math.min(4, Math.max(1, Math.round(lane.plates) || 1));
                 }
                 const belt = lane.belt;
+                // 增产剂供料链：整链的增产剂货按对应喷涂机的自喷涂等级补标记（逐板兜底用）
+                lane.feedSprayLevel = 0;
+                if (PROLIFERATOR_ITEM_IDS.has(lane.itemId) && this._sprayerFeedLevels?.size) {
+                    for (const beltIndex of belt.buildingIndices ?? []) {
+                        lane.feedSprayLevel = Math.max(lane.feedSprayLevel, this._sprayerFeedLevels.get(beltIndex) || 0);
+                    }
+                }
                 // 纸带只在分析数据到位后建；没有数据时按「兜底计量供料」建一条半载纸带
                 if (!belt.tape) {
                     const run = this._cargoRuns?.find((item) => item.belts?.includes(belt.index)) || null;
@@ -2178,7 +2397,7 @@ varying float vLocalZ;
                     // 没有分析数据时按「半载计量供料」兜底（与旧默认一致）
                     const head = headRateForRun(run, belt.tier,
                         singleLayerCapacity(belt.tier) * FALLBACK_UTILIZATION,
-                        this._cargoMode === 'jam' ? 'jam' : 'flow-through');
+                        this._cargoMode === 'jam' ? 'jam' : 'flow-through', lane.plates);
                     const layerCapacity = singleLayerCapacity(belt.tier);
                     const cells = this._cargoUtil;
                     const devices = devicesForChain(
@@ -2232,6 +2451,12 @@ varying float vLocalZ;
                     rects.setXYZW(slot, lane.uv[0], lane.uv[1], lane.uv[2], lane.uv[3]);
                     stacks.setX(slot, lane.stackScale);
                     layerCounts.setX(slot, lane.layers);
+                    // 喷涂等级按板所在带格取（喷涂机在本格给下游货上标记）：格序号与
+                    // devicesForChain 的等分口径一致（arcLength 等分为 n 格）
+                    const cellCount = belt.buildingIndices?.length || 0;
+                    const cellIndex = cellCount > 0 && belt.arcLength > 0
+                        ? Math.min(cellCount - 1, Math.floor((offset / belt.arcLength) * cellCount)) : 0;
+                    sprays.setX(slot, this._cargoUtil?.get(belt.buildingIndices?.[cellIndex])?.sprayLevel || lane.feedSprayLevel || 0);
                     slot += 1;
                 }
             }
@@ -2241,6 +2466,7 @@ varying float vLocalZ;
             rects.needsUpdate = true;
             stacks.needsUpdate = true;
             layerCounts.needsUpdate = true;
+            sprays.needsUpdate = true;
         }
         this._needsRender = true;
     }

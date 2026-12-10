@@ -10,6 +10,7 @@ import {
 import {
     assignRunGraphLayers, assignRunGraphCrossOrder, layoutRunGraph,
 } from '../src/blueprint-run-graph-layout.js';
+import {buildRunGraph} from '../src/engine/blueprint/analysis/run-graph.js';
 import {readFileSync} from 'node:fs';
 import {decodeBlueprint, encodeBlueprint} from '../src/engine/blueprint/codec/index.js';
 import {getViteServer, closeViteServer} from './helpers/vite-game-data.mjs';
@@ -284,6 +285,44 @@ test('layout：firstLayerOrder 指定首层槽位顺序（拖动换位持久化�
     assert.deepEqual(custom.firstLayerIds.slice().sort((a, b) => a - b), [1, 2]);
 });
 
+test('layout：layerOrders 可指定任意层（非首层）槽位顺序并给出 rankOf/layersByRank', () => {
+    const nodes = [{id: 1}, {id: 2}, {id: 3}, {id: 4}];
+    const edges = [
+        {from: 1, to: 3, kind: 'machine'}, {from: 2, to: 4, kind: 'machine'},
+    ];
+    const plain = layoutRunGraph(nodes, edges, {direction: 'TB'});
+    const custom = layoutRunGraph(nodes, edges, {direction: 'TB', layerOrders: {1: [4, 3]}});
+    assert.ok(plain.positions.get(3).x < plain.positions.get(4).x);
+    assert.ok(custom.positions.get(4).x < custom.positions.get(3).x);
+    assert.equal(custom.rankOf.get(3), 1);
+    assert.equal(custom.rankOf.get(1), 0);
+    assert.deepEqual(custom.layersByRank[1].slice().sort((a, b) => a - b), [3, 4]);
+});
+
+test('runGraph：producerTypes 按设备类型简称分开计数（去等级、同名合并）', () => {
+    const items = new Map([
+        [9001, {Name: '熔炉'}], [9002, {Name: '制造台 Mk.II'}], [9003, {Name: '制造台 Mk.I'}], [1001, {Name: '铁块'}],
+    ]);
+    const graph = {machines: new Map([
+        [1, {index: 1, itemId: 9001, recipeId: 1, rate: 1, stackIndexes: [1, 2]}],
+        [2, {index: 2, itemId: 9002, recipeId: 2, rate: 0.5, stackIndexes: [3]}],
+        [3, {index: 3, itemId: 9003, recipeId: 2, rate: 1, stackIndexes: [4]}],
+    ])};
+    const effects = new Map([
+        [1, {fullInputs: new Map(), fullOutputs: new Map([[1001, 60]])}],
+        [2, {fullInputs: new Map(), fullOutputs: new Map([[1001, 30]])}],
+        [3, {fullInputs: new Map(), fullOutputs: new Map([[1001, 30]])}],
+    ]);
+    const flow = {produced: new Map([[1001, 165]]), consumed: new Map()};
+    const {nodes} = buildRunGraph({graph, flow, items, effects});
+    const node = nodes.find((candidate) => candidate.id === 1001);
+    assert.equal(node.producers, 4);
+    assert.deepEqual(node.producerTypes, [
+        {itemId: 9001, name: '熔炉', count: 2},
+        {itemId: 9002, name: '制造台', count: 2},
+    ]);
+});
+
 test('layout：跨层边被中间卡片阻挡时生成绕行 path（多段且采样点不穿卡）', () => {
     const nodes = [{id: 1}, {id: 2}, {id: 3}];
     const edges = [
@@ -413,7 +452,7 @@ test('渲染冒烟：BlueprintRunGraph SSR 输出 SVG 与连线标题', async ()
     assert.ok(html.includes('50.0%'), '应渲染利用率（保留一位小数）');
     assert.ok(html.includes('100.0%'), '99.996% 应按一位小数显示为 100.0%');
     assert.ok(html.includes('border-color:#e03131'), '显示 100.0% 的卡片边框应为红色');
-    assert.ok(html.includes('内部生产 · 2台'), '生产者台数应显示在卡片徽标里（×N 不再悬在线上）');
+    assert.ok(html.includes('内部生产*2'), '生产者台数应以 *N 形式显示在卡片徽标里');
     assert.ok(html.includes('stroke="#4a9eff"'), '引线应按原料物品分色（首个源物品为第一色）');
     assert.ok(!html.includes('<marker'), '引线不再用箭头标记');
     assert.ok(html.includes('<circle'), '引线出点应画同色圆点');

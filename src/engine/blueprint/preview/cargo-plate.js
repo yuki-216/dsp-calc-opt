@@ -3,7 +3,8 @@
  *
  * 游戏里带上的货物是一个 0.5 × 0.3 × 0.5 的小板，顶面画所运物品的图标。
  * 用实例属性 `cargoIcon` 携带**该实例要画的图集格下标**，着色器按格取色：
- * 顶面 uv 在 [0,1] 内 → 画图标；倒角与侧面 uv 为 −1 → 画深色侧壁。
+ * 顶面 uv 在 [0,1] 内 → 画图标；倒角 uv 为 UV_NONE → 画深色侧壁；
+ * 平侧面 uv 为 (u, -t) → 画侧壁并按货物喷涂等级叠加 inc 箭头标记（官方 cargo-inst 的 _IncArrowNumber1..3）。
  *
  * 几何约定（与 dsp2b 一致）：局部 x 右、y 前（流向）、z 上，中心在原点。
  * 只建顶面 + 4 个倒角 + 4 个侧面，没有底面（带面挡住，看不见）。
@@ -19,8 +20,11 @@ export const PLATE_HALF = 0.25;
 export const PLATE_HALF_HEIGHT = 0.15;
 /** 顶面倒角宽度（米） */
 export const PLATE_BEVEL = 0.06;
-/** 非顶面顶点的 uv 哨兵值：着色器看到负数就画侧壁色 */
-export const UV_NONE = -1;
+/**
+ * 非平侧面顶点的 uv 哨兵值：着色器看到 -2 就画侧壁色（倒角面）。
+ * 平侧面用 (u, -t) 编码的 uv（t=0 底边、1 顶边）承载喷涂箭头，不与顶面/倒角冲突。
+ */
+export const UV_NONE = -2;
 
 /**
  * 货物板几何：18 个三角形（顶面 2 + 倒角 4×2 + 侧面 4×2）。
@@ -54,9 +58,11 @@ export function cargoPlateGeometry() {
             [ax * h, ay * h, zMid], [bx * h, by * h, zMid],
             [bx * i, by * i, zTop], [ax * i, ay * i, zTop],
         );
+        // 平侧面：uv 编码 (u 沿面宽 0..1, -t 高度 0(底)..1(顶))，供侧面喷涂箭头标记
         quad(
             [ax * h, ay * h, zBot], [bx * h, by * h, zBot],
             [bx * h, by * h, zMid], [ax * h, ay * h, zMid],
+            [0, 0, 1, 0, 1, -1, 0, -1],
         );
     }
     const geometry = new THREE.BufferGeometry();
@@ -69,6 +75,8 @@ export function cargoPlateGeometry() {
 /** 货物板顶面 / 侧面颜色（线性空间，与 dsp2b 同值） */
 export const CARGO_TOP_COLOR = new THREE.Color().setRGB(0.80, 0.85, 0.90, THREE.SRGBColorSpace);
 export const CARGO_SIDE_COLOR = new THREE.Color().setRGB(0.32, 0.38, 0.46, THREE.SRGBColorSpace);
+/** 喷涂箭头颜色：游戏 cargo-inst 材质的 _IncArrowColor（官方原值） */
+export const CARGO_INC_COLOR = new THREE.Color().setRGB(0.99, 0.585, 0.366, THREE.SRGBColorSpace);
 /** 图标在顶面占的比例（1.0 = 铺满，1.12 再放大一点让图标不留白边） */
 export const CARGO_ICON_ZOOM = 1.12;
 

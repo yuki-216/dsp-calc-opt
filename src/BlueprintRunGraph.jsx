@@ -25,6 +25,22 @@ const EDGE_COLORS = [
     '#e8590c', '#868e96', '#4dabf7', '#69db7c', '#ffa94d',
 ];
 const FIRST_LAYER_ORDER_KEY = 'bp-item-graph-first-layer-order';
+const LAYER_ORDERS_KEY = 'bp-item-graph-layer-orders';
+
+/** 卡片右上角标签：具体生产设备类型+台数（如「熔炉*2」），无类型数据时回退旧「内部生产」口径 */
+function producerTypeLabel(node) {
+    const types = node.producerTypes || [];
+    if (!types.length) return `内部生产*${node.producers}`;
+    const parts = types.map((type) => `${type.name}*${type.count}`);
+    return parts.length > 2 ? `${parts[0]}/${parts[1]}等${parts.length}种` : parts.join('/');
+}
+
+/** 悬浮提示里的设备明细：每种设备各多少台 */
+function producerTypeDetail(node) {
+    const types = node.producerTypes || [];
+    if (!types.length) return `内部生产*${node.producers}`;
+    return types.map((type) => `${type.name}*${type.count}`).join('、');
+}
 
 function utilizationColor(utilization, capacity) {
     if (!capacity) return '#adb5bd';
@@ -103,20 +119,24 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
     const layerGap = horizontalLayout
         ? Math.min(320, Math.max(215, (containerSize.width || 0) / 5))
         : Math.min(190, Math.max(125, (containerSize.height || 0) / 3.2));
-    const [firstLayerOrder, set_firstLayerOrder] = useState(() => {
-        try { return JSON.parse(localStorage.getItem(FIRST_LAYER_ORDER_KEY) || '[]'); } catch { return []; }
+    // 各层拖动换位顺序（按层秩持久化）；旧版仅首层 key 作为 rank 0 迁移读入
+    const [layerOrders, set_layerOrders] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(LAYER_ORDERS_KEY) || 'null');
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+            const legacy = JSON.parse(localStorage.getItem(FIRST_LAYER_ORDER_KEY) || '[]');
+            return Array.isArray(legacy) && legacy.length ? {0: legacy} : {};
+        } catch { return {}; }
     });
     useEffect(() => {
-        try { localStorage.setItem(FIRST_LAYER_ORDER_KEY, JSON.stringify(firstLayerOrder)); } catch { /* 隐私模式忽略 */ }
-    }, [firstLayerOrder]);
+        try { localStorage.setItem(LAYER_ORDERS_KEY, JSON.stringify(layerOrders)); } catch { /* 隐私模式忽略 */ }
+    }, [layerOrders]);
     const layout = useMemo(
-        () => layoutRunGraph(nodes, edges, {direction, layerGap, firstLayerOrder}),
-        [nodes, edges, direction, layerGap, firstLayerOrder],
+        () => layoutRunGraph(nodes, edges, {direction, layerGap, layerOrders}),
+        [nodes, edges, direction, layerGap, layerOrders],
     );
     const layoutRef = useRef(null);
     useEffect(() => { layoutRef.current = layout; }, [layout]);
-    const firstLayerOrderRef = useRef(firstLayerOrder);
-    useEffect(() => { firstLayerOrderRef.current = firstLayerOrder; }, [firstLayerOrder]);
     const [nodeDrag, set_nodeDrag] = useState(null);
     const edgeColorIndex = useMemo(() => {
         const sources = [...new Set(edges.map((edge) => edge.from))].sort((a, b) => a - b);
@@ -229,13 +249,15 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
         window.addEventListener('pointercancel', onUp);
     };
 
-    // 首层卡片沿层内方向拖动换位（依赖图首层拖动同思路）：拖过邻居槽位中点即交换，
-    // 顺序持久化；拖动中卡片跟随光标（偏移量在布局坐标内），其余布局不跳动
+    // 任意层卡片都可沿层内方向拖动换位：拖过邻居槽位中点即交换，
+    // 顺序按所在层持久化；拖动中卡片跟随光标（偏移量在布局坐标内），其余布局不跳动
     const onCardPointerDown = (id) => (event) => {
         const currentLayout = layoutRef.current;
-        if (event.button !== 0 || !currentLayout?.firstLayerIds?.includes(id)) return;
+        if (event.button !== 0 || !currentLayout?.rankOf?.has(id)) return;
         event.stopPropagation();
         event.preventDefault();
+        const rank = currentLayout.rankOf.get(id);
+        const layerIds = currentLayout.layersByRank?.[rank] || [];
         const startX = event.clientX;
         const startY = event.clientY;
         const k = view.k;
@@ -248,7 +270,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
             if (!pos) return;
             const rawDelta = (horizontalLayout ? moveEvent.clientY - startY : moveEvent.clientX - startX) / k;
             const cursorAxis = startAxis + rawDelta;
-            const sorted = [...layoutNow.firstLayerIds]
+            const sorted = [...layerIds]
                 .sort((a, b) => axisOf(layoutNow.positions.get(a)) - axisOf(layoutNow.positions.get(b)));
             const index = sorted.indexOf(id);
             const neighbor = rawDelta > 0 ? sorted[index + 1] : sorted[index - 1];
@@ -259,8 +281,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                     const order = [...sorted];
                     const neighborIndex = index + (rawDelta > 0 ? 1 : -1);
                     [order[index], order[neighborIndex]] = [order[neighborIndex], order[index]];
-                    firstLayerOrderRef.current = order;
-                    set_firstLayerOrder(order);
+                    set_layerOrders((previous) => ({...previous, [rank]: order}));
                 }
             }
             const latest = layoutRef.current?.positions?.get(id) || pos;
@@ -337,12 +358,17 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
             )}
             <div
                 ref={containerRef}
-                className="position-relative border rounded mt-1"
-                style={{height: height === '100%' ? undefined : height, flex: 1, minHeight: 0, overflow: 'hidden', background: 'var(--bs-tertiary-bg)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
+                className="position-relative mt-1"
+                style={{height: height === '100%' ? undefined : height, flex: 1, minHeight: 0, overflow: 'hidden', background: 'var(--bg-canvas)', borderRadius: 'var(--r-md)', cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none'}}
                 onPointerDown={onPointerDown}
                 onDoubleClick={resetView}
             >
-            <div className="d-flex flex-wrap align-items-center gap-2 ssmall" style={{position: 'absolute', top: 10, right: 10, zIndex: 6, background: 'rgba(11,14,20,.72)', border: '1px solid rgba(63,79,102,.55)', borderRadius: 6, padding: '3px 10px', minHeight: 32, backdropFilter: 'blur(4px)'}}>
+            <div
+                className="d-flex flex-wrap align-items-center gap-2 ssmall"
+                style={{position: 'absolute', top: 10, right: 10, zIndex: 6, background: 'rgba(11,14,20,.78)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '3px 10px', minHeight: 32, backdropFilter: 'blur(4px)'}}
+                // 工具栏在平移容器内：拦下 pointerdown，否则父级 preventDefault 会让方向 select 打不开
+                onPointerDown={(event) => event.stopPropagation()}
+            >
                 <select
                     className="form-select form-select-sm"
                     style={{width: 110}}
@@ -421,7 +447,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                                     transform: `translate(-50%, -50%) translate(${nodeDrag?.id === node.id ? nodeDrag.dx : 0}px, ${nodeDrag?.id === node.id ? nodeDrag.dy : 0}px)`,
                                     borderWidth: 2,
                                     borderColor: color,
-                                    background: 'var(--bs-body-bg)',
+                                    background: 'var(--bg-raised)',
                                     opacity: cardOpacity(node.id),
                                     fontSize: 12,
                                     lineHeight: 1.15,
@@ -437,8 +463,8 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                                     <span className="text-truncate flex-grow-1" style={{maxWidth: RUN_GRAPH_CARD.w - 60}}>
                                         {node.itemName}
                                     </span>
-                                    <span className="text-muted" style={{fontSize: 10}}>
-                                        {node.external ? '外部供料' : `内部生产 · ${node.producers}台`}
+                                    <span className="text-muted" style={{fontSize: 10}} title={node.external ? undefined : producerTypeDetail(node)}>
+                                        {node.external ? '外部供料' : producerTypeLabel(node)}
                                     </span>
                                 </div>
                                 <div className="d-flex justify-content-between" style={{fontSize: 11}}>
@@ -461,7 +487,7 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                 </div>
                 {tooltip && (
                     <div
-                        className="position-absolute border rounded px-2 py-1"
+                        className="position-absolute px-2 py-1"
                         style={{
                             left: Math.min(tooltip.x, (containerSize.width || 9999) - 190),
                             top: tooltip.y,
@@ -469,13 +495,14 @@ export default function BlueprintRunGraph({runGraph, height = 480}) {
                             fontSize: 11,
                             pointerEvents: 'none',
                             zIndex: 10,
-                            background: 'var(--bs-body-bg)',
-                            boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
+                            background: 'var(--bg-overlay)',
+                            borderRadius: 'var(--r-md)',
+                            boxShadow: 'var(--shadow-md)',
                         }}
                     >
                         <div className="fw-bold text-truncate">{tooltip.node.itemName}</div>
                         <div className="text-muted">
-                            {tooltip.node.external ? '外部供料（无内部生产）' : `内部生产 · ${tooltip.node.producers} 台机器`}
+                            {tooltip.node.external ? '外部供料（无内部生产）' : producerTypeDetail(tooltip.node)}
                         </div>
                         {tooltip.node.external ? (
                             <div>总消耗 {fmtRate(tooltip.node.consumed)}/min</div>

@@ -17,7 +17,7 @@ function describeLoadError(err) {
 }
 
 const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
-    {code, height = 420, fill = false, active = true, projection = 'sphere', onError, onReady, onSelectionChange, icons, iconsVisible = true, gridVisible = true, beltFlow = true, cargoMode = 'flow-through', beltUtilization = null, beltRuns = null, beltTransfers = null, beltItems = [], machineRates = null, sprayLevel = 0, issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
+    {code, height = 420, fill = false, active = true, projection = 'sphere', onError, onReady, onSelectionChange, icons, iconsVisible = true, gridVisible = true, beltFlow = true, cargoMode = 'flow-through', beltUtilization = null, beltRuns = null, beltTransfers = null, beltItems = [], machineRates = null, sprayLevel = 0, sprayerFeedBelts = [], issueMarkers = [], buildSequenceDoc = null, autoPlayToken = 0, onBuildAnimChange},
     ref,
 ) {
     const containerRef = useRef(null);
@@ -36,6 +36,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
     const beltTransfersRef = useRef(beltTransfers);
     const machineRatesRef = useRef(machineRates);
     const sprayLevelRef = useRef(sprayLevel);
+    const sprayerFeedBeltsRef = useRef(sprayerFeedBelts);
     const buildSequenceRef = useRef(null);
     const autoPlayTokenRef = useRef(0);
     const onBuildAnimChangeRef = useRef(onBuildAnimChange);
@@ -53,12 +54,16 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         beltTransfersRef.current = beltTransfers;
         machineRatesRef.current = machineRates;
         sprayLevelRef.current = sprayLevel;
+        sprayerFeedBeltsRef.current = sprayerFeedBelts;
         onBuildAnimChangeRef.current = onBuildAnimChange;
     });
 
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
     const [modelProgress, setModelProgress] = useState(null);
+    /** 图集加载失败提示：不阻断预览，角落提示条 + 原地重试（重试成功自动消失） */
+    const [atlasError, setAtlasError] = useState(false);
+    const [atlasRetrying, setAtlasRetrying] = useState(false);
 
     // 图标显隐/异常标记走实例方法，不触发重建
     useEffect(() => {
@@ -100,12 +105,18 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         previewRef.current?.setIssueMarkers(issueMarkers);
     }, [issueMarkers, modelProgress]);
 
+    // 增产剂供料带上的增产剂货按自喷涂等级补侧面喷涂标记
+    useEffect(() => {
+        previewRef.current?.setSprayerFeedBelts(sprayerFeedBelts);
+    }, [sprayerFeedBelts, modelProgress]);
+
     useEffect(() => {
         if (!code) return undefined;
         let cancelled = false;
         let instance = null;
         setLoading(true);
         setError(null);
+        setAtlasError(false);
         setModelProgress(null);
         (async () => {
             try {
@@ -120,6 +131,9 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                     onError: (err) => {
                         setError(err?.message || String(err));
                         onErrorRef.current?.(err);
+                    },
+                    onAtlasError: () => {
+                        if (!cancelled) setAtlasError(true);
                     },
                 });
                 previewRef.current = instance;
@@ -138,6 +152,7 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                 instance.setCargoMode(cargoModeRef.current);
                 instance.setBeltUtilization(beltUtilizationRef.current, beltRunsRef.current, beltTransfersRef.current);
                 instance.setProliferatorEffects(machineRatesRef.current, sprayLevelRef.current);
+                instance.setSprayerFeedBelts(sprayerFeedBeltsRef.current);
                 instance.setIssueMarkers(issueMarkersRef.current);
                 instance.setRenderActive(activeRef.current);
                 setModelProgress(null);
@@ -198,6 +213,18 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
         setBuildAnimPaused: (v) => previewRef.current?.setBuildAnimPaused(v),
     }));
 
+    /** 图集加载失败后原地重试：图标层重建 + 货物纹理重载，成功后提示条消失 */
+    const handleAtlasRetry = async () => {
+        if (!previewRef.current || atlasRetrying) return;
+        setAtlasRetrying(true);
+        try {
+            const ok = await previewRef.current.retryIconAtlas();
+            if (ok) setAtlasError(false);
+        } finally {
+            setAtlasRetrying(false);
+        }
+    };
+
     return (
         // fill 模式：由父级 flex 布局吸收剩余高度（引擎 ResizeObserver 自适应容器尺寸）
         <div style={fill
@@ -219,6 +246,38 @@ const BlueprintPreviewPanel = forwardRef(function BlueprintPreviewPanel(
                     background: 'rgba(11, 14, 20, 0.85)', padding: 16, textAlign: 'center',
                 }}>
                     预览暂不可用：{error}
+                </div>
+            )}
+            {atlasError && (
+                <div style={{
+                    // top 下移避让画布左上角的塔出带堆叠浮层（查看器页叠加）
+                    position: 'absolute', top: 52, left: 8, zIndex: 5, display: 'flex',
+                    alignItems: 'center', gap: 8, background: 'rgba(11,14,20,0.88)',
+                    border: '1px solid rgba(255,180,84,0.55)', color: '#ffd9a0',
+                    fontSize: 12, padding: '6px 10px', borderRadius: 6,
+                }}>
+                    <span>图标图集加载失败，配方与货物图标暂不可用（不影响模型查看）</span>
+                    <button
+                        type="button"
+                        disabled={atlasRetrying}
+                        onClick={handleAtlasRetry}
+                        style={{
+                            background: 'rgba(255,180,84,0.16)', color: '#ffd9a0', cursor: atlasRetrying ? 'wait' : 'pointer',
+                            border: '1px solid rgba(255,180,84,0.55)', borderRadius: 4, padding: '2px 10px', fontSize: 12,
+                        }}
+                    >
+                        {atlasRetrying ? '重试中…' : '重试'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setAtlasError(false)}
+                        style={{
+                            background: 'transparent', color: '#ffd9a0', cursor: 'pointer',
+                            border: '1px solid rgba(255,180,84,0.35)', borderRadius: 4, padding: '2px 8px', fontSize: 12,
+                        }}
+                    >
+                        关闭
+                    </button>
                 </div>
             )}
         </div>

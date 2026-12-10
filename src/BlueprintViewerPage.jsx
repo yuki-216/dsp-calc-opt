@@ -30,11 +30,15 @@ import atlasOrbitalRing from '../icon/OrbitalRing.json';
 /** 文本大小护栏：与编解码层上限一致（8 MiB） */
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 
-/** 图标图集：与 UI 物品图标同源（icon/<数据源>.png + 同名 json 坐标索引） */
+/**
+ * 图标图集：与 UI 物品图标同源（icon/<数据源>.png + 同名 json 坐标索引）。
+ * URL 必须拼 BASE_URL（构建 base 为 "./"，线上是 GitHub Pages 项目子路径）：
+ * 写死根绝对路径会请求到域名根下并 404，配方图标与货物图标同时丢失。
+ */
 const ATLAS_SETS = {
-    Vanilla: {url: '/icon/Vanilla.png', coords: atlasVanilla},
-    GenesisBook: {url: '/icon/GenesisBook.png', coords: atlasGenesisBook},
-    OrbitalRing: {url: '/icon/OrbitalRing.png', coords: atlasOrbitalRing},
+    Vanilla: {url: `${import.meta.env.BASE_URL}icon/Vanilla.png`, coords: atlasVanilla},
+    GenesisBook: {url: `${import.meta.env.BASE_URL}icon/GenesisBook.png`, coords: atlasGenesisBook},
+    OrbitalRing: {url: `${import.meta.env.BASE_URL}icon/OrbitalRing.png`, coords: atlasOrbitalRing},
 };
 
 /** 原始配方/物品表（recipeId → 主产物 → IconName 链路用） */
@@ -79,6 +83,8 @@ export function blueprintFingerprint(doc) {
 export default function BlueprintViewerPage({onBack, isActive = true}) {
     const game_info = useContext(GameInfoContext);
     const [showIcons, set_showIcons] = useState(true);
+    /** 电力告警图标显隐（默认开；关掉只隐藏标记不影响面板告警计数） */
+    const [showPowerWarnings, set_show_power_warnings] = useState(true);
     // 格点常开（不再提供开关）：球面经纬网/平面网格是判断落位与对齐的基准
     const showGrid = true;
     const [beltFlow, set_belt_flow] = useState(true);
@@ -392,15 +398,25 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
             .slice(0, 8)
         : [];
 
+    // 电力告警标记总数（信息面板计数用，不受显隐开关影响）
+    const powerMarkerCount = analysisReport?.power?.uncovered?.length || 0;
     const issueMarkers = useMemo(
-        () => (analysisReport?.power?.uncovered || []).map((entry) => ({
+        () => (showPowerWarnings ? (analysisReport?.power?.uncovered || []) : []).map((entry) => ({
             index: entry.index,
             severity: entry.severity === 'warning' ? 'warning' : 'hint',
         })),
-        [analysisReport],
+        [analysisReport, showPowerWarnings],
     );
 
     const sprayLevel = analysisReport?.ok ? (analysisReport.spray?.level || 0) : 0;
+
+    // 增产剂供料带（带 index → 自喷涂等级）：供料带上的增产剂货在预览侧面补喷涂标记
+    const sprayerFeedBelts = useMemo(
+        () => (analysisReport?.diagnostics?.sprayerSources || [])
+            .filter((source) => Number.isInteger(source.feedBeltIndex))
+            .map((source) => ({beltIndex: source.feedBeltIndex, level: source.level})),
+        [analysisReport],
+    );
 
     return (
         // 工作台布局：主窗口（预览/分析图页签切换）+ 右侧停靠栏（信息/操作/分析/优化），
@@ -410,7 +426,7 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                 {onBack && (
                     <button
                         type="button"
-                        className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                        className="btn btn-sm btn-outline-primary"
                         onClick={onBack}
                     >
                         <FaArrowLeft/>
@@ -437,6 +453,11 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                 分析图
                             </button>
                         </div>
+                        {doc && (
+                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(true)}>
+                                换蓝图
+                            </button>
+                        )}
                         {landingOpen && (
                             <div className="bp-landing" onDragOver={(e) => e.preventDefault()} onDrop={handle_drop}>
                                 <div className="bp-landing-card">
@@ -560,11 +581,16 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                     beltItems={analysisReport?.diagnostics?.beltItems || []}
                                     machineRates={analysisReport?.ok ? analysisReport.diagnostics?.machineRates : null}
                                     sprayLevel={sprayLevel}
+                                    sprayerFeedBelts={sprayerFeedBelts}
                                     issueMarkers={issueMarkers}
                                     onError={handle_render_error}
                                     onReady={set_renderStats}
                                     onSelectionChange={handle_selection}
                                 />
+                                {/* 塔出带堆叠（全图参数）：位于画布左上角浮层，随预览页签切换显隐 */}
+                                <div className="bp-canvas-stack ssmall">
+                                    <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
+                                </div>
                                 {/* 视图控制全部收进画布浮层（参考编辑器）：图标/流向/货物/回放/视角 */}
                                 <div className="bp-canvas-tools ssmall">
                                     <label className="d-inline-flex align-items-center gap-1 mb-0" style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}}>
@@ -577,6 +603,17 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                             style={{margin: 0, width: 14, height: 14}}
                                         />
                                         <span>配方图标</span>
+                                    </label>
+                                    <label className="d-inline-flex align-items-center gap-1 mb-0" style={{color: '#cfd8e3', cursor: 'pointer', height: 24, lineHeight: 1}} title="显隐供电未覆盖的告警图标（红色=确定未覆盖，黄色=提示）">
+                                        <input
+                                            type="checkbox"
+                                            className="form-check-input"
+                                            id="toggle-power-warnings"
+                                            checked={showPowerWarnings}
+                                            onChange={(e) => set_show_power_warnings(e.target.checked)}
+                                            style={{margin: 0, width: 14, height: 14}}
+                                        />
+                                        <span>电力警告</span>
                                     </label>
                                     <label
                                         className="d-inline-flex align-items-center gap-1 mb-0"
@@ -717,9 +754,6 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                     <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!doc} onClick={handle_save_file}>
                                         保存为文件
                                     </button>
-                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => set_landing_open(true)}>
-                                        换蓝图
-                                    </button>
                                 </div>
                                 {doc ? (
                                     <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 8}}>
@@ -771,10 +805,10 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                         {renderStats?.warnings?.length > 0 && (
                                             <div className="text-warning">{renderStats.warnings.join('；')}</div>
                                         )}
-                                        {issueMarkers.length > 0 && (
+                                        {powerMarkerCount > 0 && (
                                             <div title="红=确定未覆盖 / 黄=宽格距提示">
                                                 <span className="text-muted">异常标记 </span>
-                                                <span className="text-warning">{issueMarkers.length} 处</span>
+                                                <span className="text-warning">{powerMarkerCount} 处</span>
                                             </div>
                                         )}
                                     </div>
@@ -789,17 +823,19 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                         lookup={gameDataLookup}
                                         recipeRates={recipeRates}
                                         sprayLevel={sprayLevel}
+                                        stationStackLayers={blueprintSettings.stationStackLayers}
                                         onClose={() => panelRef.current?.clearSelection()}
                                     />
                                 ) : null}
                         </div>
                         <div style={{display: dockTab === 'analysis' ? 'flex' : 'none', flexDirection: 'column', gap: 12}}>
-                                <BlueprintSharedSettings value={blueprintSettings} onChange={update_blueprint_settings}/>
                                 <BlueprintAnalysisPanel
                                     blueprint={doc?.rawText}
                                     stationStackLayers={blueprintSettings.stationStackLayers}
                                     onReport={set_analysis_report}
                                     onOpenGraph={() => set_main_view('graph')}
+                                    onToggleHighlight={handle_toggle_diff_highlight}
+                                    highlightedIndexes={highlightedIndexes}
                                 />
                         </div>
                         <div style={{display: dockTab === 'optimize' ? 'flex' : 'none', flexDirection: 'column', gap: 12}}>
