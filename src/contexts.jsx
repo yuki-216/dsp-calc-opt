@@ -201,17 +201,24 @@ export function ContextProvider({children}) {
     // 主引擎计算函数（Task 4 后 calculate 为 async，此处改为异步等待）
     const engineCalculate = useMemo(() => {
         return async function(needs_dict) {
+            // needs_dict 格式: {物品名: 数量}；发射速率目标（scheme_data.launch_rates）并入对应弹射物需求
+            const mergedNeeds = {...needs_dict};
+            for (const [itemName, rate] of Object.entries(scheme_data?.launch_rates || {})) {
+                const value = Number(rate) || 0;
+                if (value > 0) mergedNeeds[itemName] = (Number(mergedNeeds[itemName]) || 0) + value;
+            }
             // 需求为空时清除错误
-            if (!needs_dict || Object.keys(needs_dict).length === 0) {
+            if (Object.keys(mergedNeeds).length === 0) {
                 setTimeout(() => setCalculationError(null), 0);
                 return null;
             }
-            // needs_dict 格式: {物品名: 数量}，转换为数组格式
-            const needsArray = Object.entries(needs_dict).map(([id, count]) => ({
-                id,
-                name: id,
-                count
-            }));
+            const needsArray = Object.entries(mergedNeeds)
+                .filter(([, count]) => Number(count) > 0)
+                .map(([id, count]) => ({
+                    id,
+                    name: id,
+                    count
+                }));
             try {
                 const result = await engine.calculate(
                     needsArray,
