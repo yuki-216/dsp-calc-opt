@@ -731,6 +731,52 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         }
     }
 
+    // 未选择燃料提示行：仅当需求表主动添加了电力项、且燃料为“无”（或燃料配方缺失）时置顶提示；电力矿化时不提示
+    const powerNeed = Number(needs_list?.['电力']) || 0;
+    if (powerNeed > 0 && !("电力" in mineralize_list)
+        && (!selectedFuel || selectedFuel === "无" || !getFuelRecipe(selectedFuel, game_data))) {
+        result_table_rows.unshift(
+            <tr key="__power__" className="table-warning">
+                {/* 操作：与电力行/正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
+                <td>
+                    <div className="d-flex gap-1 align-items-stretch justify-content-center">
+                        {is_compact ? (
+                            <button className="btn btn-sm ssmall mineralize-btn btn-primary"
+                                    onClick={() => mineralize("电力")}
+                                    title="视为原矿">
+                                <FaTimes/>
+                            </button>
+                        ) : (
+                            <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
+                                    onClick={() => mineralize("电力")}>
+                                <span style={{display: 'block', textAlign: 'center'}}>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
+                                    <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
+                                </span>
+                            </button>
+                        )}
+                        <button className="btn btn-sm btn-outline-secondary ssmall"
+                                onClick={() => openInNewTab("电力", powerNeed)}
+                                title="在新窗口计算（视为原矿）">
+                            <FaExternalLinkAlt/>
+                        </button>
+                    </div>
+                </td>
+                <td>
+                    <div className="d-flex align-items-center text-nowrap">
+                        <ItemIcon item="电力" tooltip={is_compact}/>
+                    </div>
+                </td>
+                <td className="text-center">
+                    <RatioAdjustInput value={powerNeed} item="电力"/>
+                </td>
+                <td className="text-nowrap" colSpan={5}>
+                    <span className="text-warning">未选择燃料</span>
+                </td>
+            </tr>
+        );
+    }
+
     // 发射目标行（置于电力行之后；仅当添加列表中选入对应发射项时显示，速率即发射项需求量；矿化时与正常行一致隐藏）
     {
         const launchRow = (launchName, rowKey) => {
