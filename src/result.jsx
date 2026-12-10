@@ -660,7 +660,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <tr key="__power__" className="table-info">
                     {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
                     <td>
-                        <div className="d-flex gap-1">
+                        <div className="d-flex gap-1 align-items-stretch">
                             {is_compact ? (
                                 <button className="btn btn-sm ssmall mineralize-btn btn-primary"
                                         onClick={() => mineralize("电力")}
@@ -670,7 +670,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             ) : (
                                 <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                         onClick={() => mineralize("电力")}>
-                                    <span style={{display: 'block'}}>
+                                    <span style={{display: 'block', textAlign: 'center'}}>
                                     <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
                                     <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
                                     </span>
@@ -752,7 +752,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                 <tr key={rowKey} className="table-info">
                     {/* 操作：与正常行一致（视为原矿双行紧凑按钮 + 新窗口计算） */}
                     <td>
-                        <div className="d-flex gap-1">
+                        <div className="d-flex gap-1 align-items-stretch">
                             {is_compact ? (
                                 <button className="btn btn-sm ssmall mineralize-btn btn-primary"
                                         onClick={() => mineralize(launchName)}
@@ -762,7 +762,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             ) : (
                                 <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                         onClick={() => mineralize(launchName)}>
-                                    <span style={{display: 'block'}}>
+                                    <span style={{display: 'block', textAlign: 'center'}}>
                                     <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
                                     <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
                                     </span>
@@ -895,7 +895,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         result_table_rows.push(<tr className={row_class} key={i}>
             {/* 操作 */}
             <td>
-                <div className="d-flex gap-1">
+                <div className="d-flex gap-1 align-items-stretch">
                     {/* 精简模式(is_compact):视为原矿精简为 × 按钮(未矿化蓝/已矿化红) */}
                     {is_compact ? (
                         <button className={`btn btn-sm ssmall mineralize-btn ${is_mineralized ? 'btn-outline-danger' : 'btn-primary'}`}
@@ -908,7 +908,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                                 onClick={() => unmineralize(i)}>恢复</button> :
                         <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                 onClick={() => mineralize(i)}>
-                            <span style={{display: 'block'}}>
+                            <span style={{display: 'block', textAlign: 'center'}}>
                                 <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
                                 <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
                             </span>
