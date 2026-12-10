@@ -3,6 +3,7 @@ import {FaChartBar} from 'react-icons/fa';
 import {GameInfoContext} from './contexts';
 import {BlueprintAnalysisClient} from './blueprint_analysis';
 import BlueprintRunGraph from './BlueprintRunGraph';
+import {ItemIcon} from './ui_components.jsx';
 
 /**
  * 蓝图分析面板（只分析，不优化）。
@@ -204,8 +205,10 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                 <div className="fw-bold">最终产物：</div>
                                 {products.length === 0 && <div className="text-muted">无</div>}
                                 {products.map((product) => (
-                                    <div key={product.itemId}>
-                                        {product.itemName} {product.rate.toFixed(2)}/min
+                                    <div key={product.itemId} className="d-flex align-items-center gap-2" style={{padding: '1px 0'}}>
+                                        <ItemIcon item={product.itemName} size={20} tooltip={false}/>
+                                        <span className="flex-grow-1 text-truncate">{product.itemName}</span>
+                                        <span>{product.rate.toFixed(2)}<span className="text-muted"> /min</span></span>
                                     </div>
                                 ))}
                             </div>

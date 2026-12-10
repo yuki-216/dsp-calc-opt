@@ -482,15 +482,16 @@ export class BlueprintPreview {
         );
         this.scene.add(planet);
 
-        // 四档纬带界线：行 ±80.5 / ±130.5 / ±155.5 / ±180.5
+        // 四档纬带界线：行 ±80 / ±130 / ±155 / ±180（整数行边，落在主纬线上；
+        // 如 ±80 界线上下到相邻主线（±75/±85）各 5 格对称）。
         // （赤道 0° 线由 _buildSphereGrid 的纬线加亮绘制，这里不重复画，
         //  否则两条 0° 线半径/高度不一致，会在赤道附近看到两条平行线。）
         const latStep = (2 * Math.PI) / 1000;
         const rings = [
-            {rows: 80.5, color: 0x3d516e, opacity: 0.55},
-            {rows: 130.5, color: 0x3d516e, opacity: 0.45},
-            {rows: 155.5, color: 0x3d516e, opacity: 0.4},
-            {rows: 180.5, color: 0x3d516e, opacity: 0.35},
+            {rows: 80, color: 0x3d516e, opacity: 0.55},
+            {rows: 130, color: 0x3d516e, opacity: 0.45},
+            {rows: 155, color: 0x3d516e, opacity: 0.4},
+            {rows: 180, color: 0x3d516e, opacity: 0.35},
         ];
         for (const ring of rings) {
             for (const sign of [1, -1]) {
@@ -606,12 +607,17 @@ export class BlueprintPreview {
             }
         }
         // 经线：每个原生纬带按该带经度分段数画，跨纬带不连成假经线。
-        // 纬度范围延伸到带边界（行 ±0.5，极区钳到极点）：带是整行区间，
-        // 只画到首尾行中心会在每条分界处留一整行间隙、看起来完全断开。
-        for (const band of nativeBands()) {
+        // 纬度范围取到带与带之间的整数行边：北带下边 = 下方邻带的高行、南带上边 =
+        // 上方邻带的低行（如 200 段带止于 80、160 段带始于 80），相邻纬带在
+        // 公共整数行边上首尾相接；分段数变化处只是经线横向错位（T 字交接），不留空缺。
+        const bands = nativeBands();
+        for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+            const band = bands[bandIndex];
             const columns = band.seg * 5;
-            const lowLat = Math.max(-Math.PI / 2, (band.low - 0.5) * LATITUDE_STEP);
-            const highLat = Math.min(Math.PI / 2, (band.high + 0.5) * LATITUDE_STEP);
+            const lowEdgeRow = band.low > 0 ? bands[bandIndex - 1].high : band.low;
+            const highEdgeRow = band.high < 0 ? bands[bandIndex + 1].low : band.high;
+            const lowLat = Math.max(-Math.PI / 2, lowEdgeRow * LATITUDE_STEP);
+            const highLat = Math.min(Math.PI / 2, highEdgeRow * LATITUDE_STEP);
             const steps = Math.max(2, Math.ceil(band.height / 8));
             for (let col = 0; col < columns; col += 1) {
                 const lon = (col / columns) * Math.PI * 2;

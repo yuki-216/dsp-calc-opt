@@ -500,9 +500,10 @@ export function parseStationPilerCount(parameters) {
  * 物流塔蓝图参数全量解析（信息面板展示用，官方 BuildingParameters 布局）：
  * 0..191 物品槽（每槽 6 个：itemId, 本地逻辑, 远程逻辑, 上限, 保持模式, 保持增产比例×1e5），
  * 320 起塔级设置（工作耗电/无人机航程/运输船航程/含轨道采集器/翘曲距离/必须翘曲/
- * 运输机船保有量/输出堆叠/采集器速度/自动补充×2）。逻辑枚举：0 无 / 1 供应 / 2 需求。
+ * 运输机船起送量百分比/输出堆叠/采集器速度/自动补充×2）。逻辑枚举：0 无 / 1 供应 / 2 需求。
  * @param {number[]} parameters
- * @param {number} itemId 2103 行星内物流运输站（12 栏）/ 2104 星际物流运输站（10 栏）
+ * @param {number} itemId 2103 行星内物流运输站（4 栏）/ 2104 星际物流运输站（5 栏），
+ *        栏数取官方预制体 StationDesc.maxItemKinds 实测（4 / 5）
  * @returns {{slots: Array, pilerCount: number, droneAutoReplenish: boolean,
  *            shipAutoReplenish: boolean, deliveryDrones: number, deliveryShips: number,
  *            tripRangeDrones: number, tripRangeShips: number,
@@ -512,7 +513,7 @@ export function parseStationPilerCount(parameters) {
 export function parseStationInfo(parameters, itemId) {
     const params = Array.isArray(parameters) ? parameters : [];
     const at = (index) => (Number.isInteger(params[index]) ? params[index] : 0);
-    const slotCount = itemId === 2104 ? 10 : 12;
+    const slotCount = itemId === 2104 ? 5 : 4;
     const slots = [];
     for (let i = 0; i < slotCount; i += 1) {
         const base = i * 6;

@@ -68,7 +68,7 @@ test('parseStationInfo：按官方布局解析槽位与塔级设置（信息面�
     parameters[328] = 3; // 输出堆叠写死 3
     parameters[330] = 1; // 无人机自动补充开
     const info = parseStationInfo(parameters, 2103);
-    assert.equal(info.slots.length, 12);
+    assert.equal(info.slots.length, 4);
     assert.deepEqual(info.slots[0], {
         itemId: IRON_ORE, localLogic: 1, remoteLogic: 2, max: 2000, keepMode: 2, keepIncRatio: 0.5,
     });
@@ -82,7 +82,7 @@ test('parseStationInfo：按官方布局解析槽位与塔级设置（信息面�
     assert.equal(info.deliveryDrones, 5);
     assert.equal(info.droneAutoReplenish, true);
     assert.equal(info.shipAutoReplenish, false);
-    assert.equal(parseStationInfo(parameters, 2104).slots.length, 10);
+    assert.equal(parseStationInfo(parameters, 2104).slots.length, 5);
     assert.equal(parseStationInfo([], 2103).pilerCount, 0);
 });
 
