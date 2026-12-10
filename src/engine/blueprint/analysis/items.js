@@ -66,6 +66,11 @@ export function resolveBeltItems(graph, ctx) {
             uf.union(ins.from.index, ins.to.index);
         }
     }
+    // 分流器：入带与各出带并入同一物品链（混流由既有证据冲突逻辑整图拒绝）；优先出口过滤作直接证据
+    for (const sp of graph.splitters?.values() || []) {
+        const ports = [...sp.inPorts, ...sp.outPorts];
+        for (let i = 1; i < ports.length; i += 1) uf.union(ports[0].beltIndex, ports[i].beltIndex);
+    }
 
     /** @type {Map<number, {belts: Object[], evidence: Object[], constraints: Object[], feedBelts: number[]}>} */
     const components = new Map();
@@ -224,6 +229,16 @@ export function resolveBeltItems(graph, ctx) {
                     {beltIndex: beltEndpoint.index, inserterIndex: ins.index, machineIndex: machine.index},
                 );
             }
+        }
+    }
+
+    // ---- 直接证据：分流器优先出口过滤 ----
+    for (const sp of graph.splitters?.values() || []) {
+        if (sp.filterItemId > 0 && sp.outPorts.some((port) => port.priority)) {
+            checkItemKnown(sp.filterItemId, `分流器 ${sp.index}`);
+            pushEvidence(componentOf(sp.outPorts[0].beltIndex), sp.filterItemId, 'splitter-filter', {
+                splitterIndex: sp.index,
+            });
         }
     }
 

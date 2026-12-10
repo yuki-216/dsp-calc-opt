@@ -70,6 +70,7 @@ export function buildAnalysisGraph(doc, ctx) {
         storages: new Map(),
         sprayers: new Map(),
         pilers: new Map(),
+        splitters: new Map(),
         ignored,
         warnings,
         stats: {
@@ -248,7 +249,19 @@ export function buildAnalysisGraph(doc, ctx) {
             continue;
         }
 
-        // 其余：分流器/矿机/抽水站/分馏塔/研究站/储液罐/轨道采集器/未知
+        if (category === 'splitter') {
+            // 四向分流器：端口由带连接反推（见下方连接解析后填充）；过滤物品 = outFilter 优先、缺失回落预设
+            graph.splitters.set(b.index, {
+                index: b.index,
+                record: b,
+                filterItemId: b.filterId > 0 ? b.filterId : (b.parameters?.[5] || 0),
+                inPorts: [],
+                outPorts: [],
+            });
+            continue;
+        }
+
+        // 其余：矿机/抽水站/分馏塔/研究站/轨道采集器/未知
         if (isConnected(b)) {
             unsupportedConnected.push({index: b.index, itemId: b.itemId, category});
         } else {
@@ -278,6 +291,7 @@ export function buildAnalysisGraph(doc, ctx) {
         if (category === 'storage') return {kind: 'storage', index};
         if (category === 'sprayer') return {kind: 'sprayer', index};
         if (category === 'piler') return {kind: 'piler', index};
+        if (category === 'splitter') return {kind: 'splitter', index};
         if (graph.machines.has(index)) return {kind: 'machine', index};
         return {kind: 'other', index};
     };
@@ -308,6 +322,25 @@ export function buildAnalysisGraph(doc, ctx) {
                 );
             }
             belt.headSource = source;
+        }
+    }
+
+    // 分流器端口：入带 = 带 outputObjIdx 指向分流器（槽位 outputToSlot）；出带 = 带 inputObjIdx 来自分流器（槽位 inputFromSlot）
+    // 优先出口：parameters[slot]==1（mode 优先口标记）或 parameters[4] 优先口预设位命中（slot 0..3）
+    for (const belt of graph.belts.values()) {
+        if (belt.downstream?.kind === 'splitter') {
+            const sp = graph.splitters.get(belt.downstream.index);
+            if (sp) sp.inPorts.push({beltIndex: belt.index, slot: belt.record.outputToSlot});
+        }
+        if (belt.headSource?.kind === 'splitter') {
+            const sp = graph.splitters.get(belt.headSource.index);
+            if (sp) {
+                const slot = belt.record.inputFromSlot;
+                const params = sp.record.parameters || [];
+                const priority = slot >= 0 && slot <= 3 &&
+                    (params[slot] === 1 || (((params[4] || 0) >> slot) & 1) === 1);
+                sp.outPorts.push({beltIndex: belt.index, slot, priority});
+            }
         }
     }
 

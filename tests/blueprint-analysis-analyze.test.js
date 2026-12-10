@@ -42,12 +42,13 @@ test('物流配送器 2107 → 整图回退', () => {
     assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.DISPENSER_UNSUPPORTED);
 });
 
-test('分流器参与物流 → 不支持建筑', () => {
+test('分流器单入带无出带 → 不阻塞分析（入带流量回压，不计产物）', () => {
     const doc = makeDoc([
         belt(1, {parameters: [IRON_ORE, 0], output: 2}),
         {...belt(2, {x: 1, y: 0}), itemId: 2020, modelIndex: 38},
     ]);
-    assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.UNSUPPORTED_BUILDING);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
 });
 
 
@@ -183,4 +184,44 @@ test('喷涂太阳帆喂弹射器：Mk.III 发射速率 ×1.75 = 52.5/min', () =
     assert.equal(report.ok, true, report.message);
     assert.equal(report.launched.length, 1);
     assert.equal(report.launched[0].perMinute, 52.5);
+});
+
+test('分流器一入两出：入带外部铁矿按需供熔炉', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0], output: 2}),
+        {...machine(2, {x: 1, y: 0}), itemId: 2020},
+        belt(3, {x: 2, y: 0, input: 2, inputFromSlot: 1}),
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        machine(5, {x: 4, y: 0, recipeId: IRON_RECIPE}),
+        belt(6, {x: 2, y: 1, input: 2, inputFromSlot: 2}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const furnace = report.diagnostics.machineRates.find((m) => m.index === 5);
+    assert.equal(furnace.inputs.get(IRON_ORE), 60);
+});
+
+test('分流器优先出口过滤与入带物品不一致 → 整图拒绝', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0], output: 2}),
+        {...machine(2, {x: 1, y: 0}), itemId: 2020, filterId: IRON_PLATE, parameters: [0, 1, 0, 0]},
+        belt(3, {x: 2, y: 0, input: 2, inputFromSlot: 1}),
+        belt(4, {x: 2, y: 1, input: 2, inputFromSlot: 2}),
+    ]);
+    assertFailure(analyzeBlueprint(doc, ctx), ANALYSIS_ERROR.MIXED_BELT);
+});
+
+test('分流器优先出口过滤与入带一致 → 按需供熔炉', () => {
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0], output: 2}),
+        {...machine(2, {x: 1, y: 0}), itemId: 2020, filterId: IRON_ORE, parameters: [1, 0, 0, 0]},
+        belt(3, {x: 2, y: 0, input: 2, inputFromSlot: 0}),
+        inserter(4, {from: 3, to: 5, x: 3, y: 0, x2: 4, y2: 0}),
+        machine(5, {x: 4, y: 0, recipeId: IRON_RECIPE}),
+        belt(6, {x: 2, y: 1, input: 2, inputFromSlot: 2}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const furnace = report.diagnostics.machineRates.find((m) => m.index === 5);
+    assert.equal(furnace.inputs.get(IRON_ORE), 60);
 });

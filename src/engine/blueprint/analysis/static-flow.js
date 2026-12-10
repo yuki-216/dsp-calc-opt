@@ -266,6 +266,25 @@ function buildRuns(graph, beltItems) {
             }
         }
     }
+    // 分流器：入带 run → 出带 run 的无上限转送边（每个出带口一条，键含出带 index 以便逐口记账）
+    for (const sp of graph.splitters?.values() || []) {
+        for (const outPort of sp.outPorts) {
+            const targetPos = runPositionOfBelt.get(outPort.beltIndex);
+            if (!targetPos || targetPos.cellIndex !== 0) continue;
+            for (const inPort of sp.inPorts) {
+                const sourceRunId = runIdOfBelt.get(inPort.beltIndex);
+                if (sourceRunId === undefined || sourceRunId === targetPos.runId) continue;
+                runs[targetPos.runId].transferHeadEdges.push({
+                    sourceRunId,
+                    capacity: Infinity,
+                    inserterIndex: `${sp.index}:${outPort.beltIndex}`,
+                    splitter: true,
+                });
+                runs[targetPos.runId].transferSources.push(sourceRunId);
+                transferEdges.push([sourceRunId, targetPos.runId]);
+            }
+        }
+    }
     for (const run of runs) {
         if (run.transferHeadEdges.length > 0) {
             run.head = {kind: 'transfer', edges: run.transferHeadEdges};
@@ -303,6 +322,7 @@ function describeHead(belt, graph) {
     }
     if (source.kind === 'storage') return {kind: 'storage', storageIndex: source.index};
     if (source.kind === 'machine') return {kind: 'machine', machineIndex: source.index};
+    if (source.kind === 'splitter') return {kind: 'splitter', splitterIndex: source.index};
     return {kind: 'external', beltIndex: belt.index};
 }
 
@@ -1016,6 +1036,25 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
         (a.inserterIndexes[0] ?? 0) - (b.inserterIndexes[0] ?? 0));
     removals.forEach((run) => run.forEach(sortEvents));
     insertions.forEach((run) => run.forEach(sortEvents));
+    // 分流器：入带按每个出带口各建一个 sink-splitter 取料事件（无运力上限，份额按出带需求在公平分配时定）
+    for (const sp of graph.splitters?.values() || []) {
+        for (const inPort of sp.inPorts) {
+            const inBelt = graph.belts.get(inPort.beltIndex);
+            if (!inBelt) continue;
+            for (const outPort of sp.outPorts) {
+                const targetPos = runOfBelt.get(outPort.beltIndex);
+                if (!targetPos || targetPos.cellIndex !== 0) continue;
+                push(removals, inBelt, {
+                    kind: 'sink-splitter',
+                    itemId: beltItems.get(inPort.beltIndex) || 0,
+                    capacity: Infinity,
+                    inserterIndexes: [`${sp.index}:${outPort.beltIndex}`],
+                    transferTargetRunId: targetPos.runId,
+                });
+            }
+        }
+    }
+
     return {removals, insertions, directInputs, directOutputs, machineLinks, transferLinks};
 }
 
@@ -1593,8 +1632,9 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                     if (take + 1e-9 < Math.min(event.capacity, flowBefore)) {
                         noteSorterLimit(pass, event, take);
                     }
-                    if (event.kind === 'sink-transfer') {
-                        run.transferOut.set(event.inserterIndexes[0], take);
+                    if (event.kind === 'sink-transfer' || event.kind === 'sink-splitter') {
+                        const key = event.inserterIndexes[0];
+                        run.transferOut.set(key, (run.transferOut.get(key) || 0) + take);
                     }
                 }
             }
@@ -1655,6 +1695,7 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
          *   这种拓扑，不该为它编一个排空速率。
          */
         run.tailCapacity = downstream?.kind === 'station' || downstream?.kind === 'storage'
+            || downstream?.kind === 'splitter'
             ? Infinity
             : 0;
         if (!downstream) {
@@ -1669,6 +1710,8 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         } else if (downstream.kind === 'storage') {
             addTo(pass.storageIn, run.itemId, flow);
             attributeExternalOutflow(run, pass, run.externalRemaining);
+        } else if (downstream.kind === 'splitter') {
+            // 分流器入带：流量由 sink-splitter 事件取走，剩余回压（不算地面出口）
         } else if (downstream.kind === 'machine' || downstream.kind === 'belt'
             || downstream.kind === 'sprayer') {
             // 机器直连在事件里处理；并带由下游 run 汇总。
@@ -1819,22 +1862,32 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
                 : null;
             return Number.isFinite(targetDemand) ? targetDemand : event.capacity;
         }
+        if (event.kind === 'sink-splitter') {
+            const targetDemand = event.transferTargetRunId !== undefined
+                ? demands.get(event.transferTargetRunId)
+                : null;
+            return Number.isFinite(targetDemand) ? targetDemand : Infinity;
+        }
         if (event.kind === 'sink-station'
             || event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
             return event.capacity;
         }
         return null;
     };
-    let totalDemand = 0;
-    let consumerCount = 0;
+    const weightList = [];
+    let finiteSum = 0;
+    let infiniteCount = 0;
     for (const cell of events.removals[run.id]) {
         for (const event of cell) {
             const weight = weightOf(event);
             if (weight === null) continue;
-            totalDemand += weight;
-            consumerCount += 1;
+            weightList.push({event, weight});
+            if (Number.isFinite(weight)) finiteSum += weight;
+            else infiniteCount += 1;
         }
     }
+    const totalDemand = finiteSum + infiniteCount * 1e18;
+    const consumerCount = weightList.length;
     if (consumerCount <= 1 || totalDemand <= 0) {
         for (const cell of events.removals[run.id]) {
             for (const event of cell) delete event.takeCap;
@@ -1853,13 +1906,12 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
             }
         }
     }
-    const share = Math.min(1, budget / totalDemand);
-    for (const cell of events.removals[run.id]) {
-        for (const event of cell) {
-            const weight = weightOf(event);
-            if (weight === null) continue;
-            event.takeCap = weight * share;
-        }
+    // 无限需求（出带无限排空）按有限需求总和封顶权重，避免份额被 ∞ 吞成 0
+    const infiniteUnit = finiteSum > 0 ? finiteSum : Math.max(budget, 1);
+    const effectiveTotal = finiteSum + infiniteCount * infiniteUnit;
+    const share = effectiveTotal > 0 ? Math.min(1, budget / effectiveTotal) : 1;
+    for (const {event, weight} of weightList) {
+        event.takeCap = (Number.isFinite(weight) ? weight : infiniteUnit) * share;
     }
 }
 
@@ -2037,9 +2089,11 @@ function computeRunDemands(order, runs, events, effects) {
     for (const run of runs) {
         for (const edge of run.transferHeadEdges || []) {
             if (!transferSuccessors.has(edge.sourceRunId)) transferSuccessors.set(edge.sourceRunId, []);
-            transferSuccessors.get(edge.sourceRunId).push({targetRunId: run.id, capacity: edge.capacity});
-            transferIncomingCapacity.set(run.id,
-                (transferIncomingCapacity.get(run.id) || 0) + edge.capacity);
+            transferSuccessors.get(edge.sourceRunId).push({targetRunId: run.id, capacity: edge.capacity, splitter: !!edge.splitter});
+            if (Number.isFinite(edge.capacity)) {
+                transferIncomingCapacity.set(run.id,
+                    (transferIncomingCapacity.get(run.id) || 0) + edge.capacity);
+            }
         }
     }
 
@@ -2072,6 +2126,12 @@ function computeRunDemands(order, runs, events, effects) {
         for (const edge of transferSuccessors.get(run.id) || []) {
             const targetDemand = effective.get(edge.targetRunId);
             if (targetDemand === undefined) continue;
+            if (edge.splitter) {
+                // 分流器无运力上限：出带需求全量传导回入带
+                if (targetDemand === Infinity) demand = Infinity;
+                else if (targetDemand > 0) demand += targetDemand;
+                continue;
+            }
             const totalCapacity = transferIncomingCapacity.get(edge.targetRunId) || 0;
             if (targetDemand === Infinity) {
                 demand = Infinity;
@@ -2096,6 +2156,7 @@ function headFlow(run, runs, firstState, demands) {
         return run.mergePredecessorRuns.reduce((sum, id) => sum + (runs[id]?.tailFlow || 0), 0);
     }
     if (head.kind === 'machine') return 0;
+    if (head.kind === 'splitter') return 0;
     if (head.kind === 'transfer') {
         let available = 0;
         for (const edge of head.edges) {
