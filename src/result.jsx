@@ -223,22 +223,24 @@ export const pro_mode_class = {
     [3]: "pro-mode-lens"
 }
 
-export function ProModeSelect({recipe_id, choice, onChange}) {
+export function ProModeSelect({recipe_id, choice, onChange, forcedOptions}) {
     const global_state = useContext(GlobalStateContext);
     const set_scheme_data = useContext(SchemeDataSetterContext);
     const compact_mode = useContext(CompactModeContext);
     let game_data = global_state.game_data;
     const layout = global_state.settings?.pro_layout === 'mode' ? 'mode' : 'level';
-    let recipe_prolif = game_data.recipe_data[recipe_id]["增产"];
-    // 固定顺序：增产、加速、透镜（与批量预设一致）
-    let mode_options = [];
-    if (recipe_prolif & 2) mode_options.push({value: 2, label: "增产", className: pro_mode_class[2]});
-    if (recipe_prolif & 1) mode_options.push({value: 1, label: "加速", className: pro_mode_class[1]});
-    if (recipe_prolif & 4) mode_options.push({value: 3, label: "透镜", className: pro_mode_class[3]});
+    let recipe_prolif = forcedOptions ? 0 : game_data.recipe_data[recipe_id]["增产"];
+    // 固定顺序：增产、加速、透镜（与批量预设一致）；forcedOptions 时跳过配方查表与方案回写
+    let mode_options = forcedOptions || [];
+    if (!forcedOptions) {
+        if (recipe_prolif & 2) mode_options.push({value: 2, label: "增产", className: pro_mode_class[2]});
+        if (recipe_prolif & 1) mode_options.push({value: 1, label: "加速", className: pro_mode_class[1]});
+        if (recipe_prolif & 4) mode_options.push({value: 3, label: "透镜", className: pro_mode_class[3]});
+    }
     // 原布局：无在模式列；当前布局：模式列只有实际模式
-    let options = mode_options.length > 0 && layout === 'mode'
+    let options = forcedOptions || (mode_options.length > 0 && layout === 'mode'
         ? [{value: 0, label: "无", className: 'pro-mode-none'}, ...mode_options]
-        : mode_options;
+        : mode_options);
 
     // 当前布局下 mode=0 会落到第一个可用模式；原布局下 mode=0 就是「无」
     const first_mode = mode_options.length > 0 ? mode_options[0].value : 0;
@@ -253,6 +255,7 @@ export function ProModeSelect({recipe_id, choice, onChange}) {
 
     // 使用 useEffect 异步更新 scheme_data 以持久化默认值
     useEffect(() => {
+        if (forcedOptions) return;
         if (effectiveChoice !== null && effectiveChoice !== choice) {
             set_scheme_data(old => {
                 let scheme_data = structuredClone(old);
@@ -260,7 +263,7 @@ export function ProModeSelect({recipe_id, choice, onChange}) {
                 return scheme_data;
             });
         }
-    }, [effectiveChoice, choice, recipe_id, set_scheme_data]);
+    }, [effectiveChoice, choice, recipe_id, set_scheme_data, forcedOptions]);
 
     if (options.length === 0) return null;
 
@@ -755,8 +758,11 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                             </div>
                         </div>
                     </td>
-                    {/* 发射只能加速（游戏内弹射物增产只加速充放电），不设增产模式切换 */}
-                    <td></td>
+                    {/* 发射只能加速：强制模式走 ProModeSelect 原生单选项渲染，不回写弹射物配方方案 */}
+                    <td>
+                        <ProModeSelect recipe_id={recipeId} choice={1} onChange={() => {}}
+                                       forcedOptions={[{value: 1, label: "加速", className: pro_mode_class[1]}]}/>
+                    </td>
                     <td>
                         {recipeId !== undefined && (
                             <ProNumSelect recipe_id={recipeId}
@@ -851,10 +857,10 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
                     ) : (is_mineralized ?
                         <button className="btn btn-sm btn-outline-primary ssmall text-nowrap mineralize-btn"
                                 onClick={() => unmineralize(i)}>恢复</button> :
-                        <button className="btn btn-sm btn-outline-primary ssmall text-nowrap mineralize-btn"
+                        <button className="btn btn-sm btn-outline-primary ssmall mineralize-btn"
                                 onClick={() => mineralize(i)}>
-                            <div>视为</div>
-                            <div>原矿</div>
+                            <span style={{display: 'block', lineHeight: 1.15}}>视为</span>
+                            <span style={{display: 'block', lineHeight: 1.15}}>原矿</span>
                         </button>
                     )}
                     <button className="btn btn-sm btn-outline-secondary ssmall"
