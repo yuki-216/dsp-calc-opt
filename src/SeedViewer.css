@@ -1,0 +1,662 @@
+/* ============================================================
+   种子查看页
+   面板、控件与间距全部走 css/tokens.css；控件样式不再在此重复定义，
+   统一由 components.css 的 .btn / .form-control / .form-select / .alert 承担。
+   ============================================================ */
+
+/* ---------- 页面布局 ---------- */
+.seed-viewer-page {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0; /* 顶栏已占 44px，剩余高度给两栏，不溢出视口 */
+    gap: var(--sp-5);
+    padding: var(--sp-5);
+    background-color: var(--bg-app);
+    overflow: hidden;
+}
+
+/* ---------- 输入面板 ---------- */
+.input-panel {
+    width: 300px;
+    min-width: 300px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    padding: var(--sp-5);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    overflow-y: auto;
+}
+
+.input-panel h2 {
+    margin: 0;
+    font-size: var(--fs-xl);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.input-panel .description {
+    margin: 0;
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+}
+
+.form-group label {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+/* ---------- 加载动画 ----------
+   减弱动效下不停转：持续旋转属于前庭敏感触发项，改为 3s 慢转（保留「任务在跑」的语义） */
+.spinner {
+    animation: spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation-duration: 3s;
+    }
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ---------- 矿物选择状态与操作行 ---------- */
+.ore-selection-status {
+    margin-top: var(--sp-1);
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+}
+
+.ore-action-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+}
+
+.ore-action-row .pro-mode-toggle {
+    flex: 0 0 auto;
+}
+
+.ore-action-row .btn {
+    flex: 1 1 0;
+}
+
+/* ---------- 结果占位 ---------- */
+.result-placeholder {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+}
+
+.placeholder-content {
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.placeholder-icon {
+    font-size: 40px;
+    margin-bottom: var(--sp-4);
+    color: var(--text-tertiary);
+    opacity: .6;
+}
+
+.placeholder-content h3 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-lg);
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.placeholder-content p {
+    margin: 0;
+    font-size: var(--fs-sm);
+}
+
+/* ---------- 加载状态 ---------- */
+.loading-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-4);
+    width: 100%;
+    height: 100%;
+    color: var(--text-secondary);
+}
+
+.loading-container .spinner {
+    font-size: 28px;
+    color: var(--accent);
+}
+
+.loading-hint {
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+}
+
+/* ---------- 结果面板 ---------- */
+.result-panel {
+    flex: 1;
+    min-height: 0; /* 让内部 flex 子项能正常滚动 */
+    display: flex;
+    gap: var(--sp-5);
+    overflow: hidden;
+}
+
+.tree-panel {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: var(--sp-4);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    overflow-y: auto;
+}
+
+/* 右侧：上半星球详情、下半轨道采集器（两块独立） */
+.result-right {
+    width: 400px;
+    min-width: 400px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+}
+
+.detail-panel {
+    flex: 1 1 50%;
+    min-height: 0;
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    overflow-y: auto;
+}
+
+.orbital-panel {
+    flex: 1 1 50%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    overflow-y: auto;
+}
+
+.orbital-panel-header {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.orbital-panel .orbital-result {
+    padding: var(--sp-2) var(--sp-3);
+    line-height: 1.6;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+.orbital-panel .orbital-interface {
+    padding-top: var(--sp-2);
+    line-height: 1.8;
+    border-top: 1px solid var(--border-hairline);
+}
+
+/* ---------- 树节点 ---------- */
+.tree-container {
+    font-size: var(--fs-sm);
+}
+
+.tree-item {
+    margin-bottom: 2px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.tree-item:hover {
+    background-color: var(--bg-hover);
+}
+
+.tree-item.selected {
+    background-color: var(--accent-soft);
+}
+
+.tree-item-header {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    font-size: var(--fs-xs);
+}
+
+.tree-toggle {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: var(--text-tertiary);
+    transition: transform var(--dur) var(--ease);
+}
+
+.tree-toggle.expanded {
+    transform: rotate(90deg);
+}
+
+.tree-selection-checkbox {
+    flex: 0 0 auto;
+    margin: 0 2px 0 0;
+    cursor: pointer;
+}
+
+.tree-icon {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 9px;
+    color: #fff;
+    border-radius: 50%;
+}
+
+.tree-icon.galaxy {
+    background-color: var(--accent);
+}
+
+.tree-icon.star {
+    background-color: var(--warn);
+}
+
+.tree-icon.planet {
+    background-color: var(--ok);
+}
+
+.tree-label {
+    flex: 1;
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
+}
+
+.star-type-tag {
+    margin-left: var(--sp-1);
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
+}
+
+/* 气态行星类型标签（气态巨星/高产气巨/冰巨星） */
+.star-type-tag.gas-tag,
+.tree-info .tag.gas-tag {
+    padding: 0 var(--sp-1);
+    font-weight: 600;
+    color: #a98bff;
+    background-color: rgba(122, 92, 255, .16);
+    border-radius: var(--r-xs);
+}
+
+.tree-info {
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+}
+
+.tree-info .tag {
+    display: inline-block;
+    margin-left: var(--sp-1);
+    padding: 1px var(--sp-2);
+    font-size: var(--fs-2xs);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-xs);
+}
+
+.tree-info .tag.rare,
+.detail-subtitle .tag.rare {
+    color: #e3a83c;
+    background-color: var(--warn-soft);
+}
+
+.tree-info .tag.special,
+.detail-subtitle .tag.special {
+    color: var(--accent);
+    background-color: var(--accent-soft);
+}
+
+.tree-children {
+    padding-left: var(--sp-6);
+}
+
+/* ---------- 详情面板 ---------- */
+.detail-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    font-size: var(--fs-sm);
+    color: var(--text-tertiary);
+}
+
+.detail-content {
+    padding: var(--sp-5);
+}
+
+.detail-title {
+    margin-bottom: var(--sp-1);
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.detail-subtitle {
+    margin-bottom: var(--sp-4);
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+}
+
+.detail-subtitle .tag {
+    display: inline-block;
+    margin-right: var(--sp-1);
+    padding: 2px var(--sp-2);
+    font-size: var(--fs-xs);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+.detail-section {
+    margin-bottom: var(--sp-4);
+}
+
+.detail-section h4 {
+    margin-bottom: var(--sp-2);
+    padding-bottom: var(--sp-1);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-hairline);
+}
+
+.detail-info {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0 var(--sp-4);
+    font-size: var(--fs-sm);
+    line-height: 1.8;
+    color: var(--text-secondary);
+}
+
+.detail-veins {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--sp-2);
+}
+
+.detail-vein-item {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-sm);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+.detail-vein-item.rare {
+    background-color: var(--warn-soft);
+}
+
+.detail-vein-name {
+    color: var(--text-secondary);
+}
+
+.detail-vein-value {
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+/* ---------- 统计分析面板 ---------- */
+.stats-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--border-hairline);
+}
+
+.stats-panel-header {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.stats-panel-icon {
+    color: var(--accent);
+}
+
+.stats-panel-desc {
+    margin: 0;
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.stats-buttons {
+    display: flex;
+    gap: var(--sp-2);
+}
+
+.stats-buttons .btn {
+    flex: 1;
+}
+
+.stats-progress {
+    height: 6px;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-pill);
+    overflow: hidden;
+}
+
+.stats-progress-bar {
+    height: 100%;
+    background-color: var(--accent);
+    border-radius: var(--r-pill);
+    transition: width 300ms var(--ease);
+}
+
+.stats-progress-label {
+    margin-top: calc(var(--sp-1) * -1);
+    font-size: var(--fs-2xs);
+    text-align: right;
+    color: var(--text-tertiary);
+}
+
+.stats-status {
+    font-size: var(--fs-xs);
+}
+
+.stats-status-main {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: 18px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.stats-status-main .dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    background-color: var(--text-tertiary);
+    border-radius: 50%;
+}
+
+.stats-status-main .dot.running {
+    background-color: var(--ok);
+    animation: stats-pulse 1s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* 呼吸脉冲属于闪烁类效果，减弱动效下直接常亮 */
+    .stats-status-main .dot.running {
+        animation: none;
+    }
+}
+
+@keyframes stats-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .35; }
+}
+
+.stats-status-detail {
+    margin-top: 2px;
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
+}
+
+.stats-refresh {
+    margin-left: auto;
+    color: var(--text-tertiary);
+    cursor: pointer;
+}
+
+.stats-refresh:hover {
+    color: var(--text-primary);
+}
+
+.stats-refresh.spin {
+    animation: spin 1s linear infinite;
+}
+
+.stats-rel-err {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+}
+
+/* 收敛状态：只靠底色与文字区分，不加图标 */
+.badge-ok,
+.badge-warn,
+.badge-bad {
+    display: inline-block;
+    margin-left: var(--sp-1);
+    padding: 0 var(--sp-2);
+    font-size: var(--fs-2xs);
+    border-radius: var(--r-xs);
+}
+
+.badge-ok {
+    color: #7fd08c;
+    background-color: var(--ok-soft);
+}
+
+.badge-warn {
+    color: #e3a83c;
+    background-color: var(--warn-soft);
+}
+
+.badge-bad {
+    color: var(--danger);
+    background-color: var(--danger-soft);
+}
+
+/* ---------- 源项目信息 ---------- */
+.source-info {
+    margin-top: auto;
+    padding-top: var(--sp-4);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-hairline);
+}
+
+.source-info h4 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
+}
+
+.source-info p {
+    margin: 0 0 var(--sp-2);
+    line-height: 1.5;
+}
+
+.source-license {
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
+}
+
+/* ============================================================
+   响应式：断点与主计算器（contexts.jsx get_compact_mode）保持一致
+   ============================================================ */
+
+/* <1440：星球树隐藏标签（气态类型/稀有矿等，距离保留） */
+@media (max-width: 1439px) {
+    .tree-panel .tag {
+        display: none;
+    }
+}
+
+/* <1150：星球树移到星球详情上方，上下平分高度 */
+@media (max-width: 1149px) {
+    .result-panel {
+        flex-direction: column;
+        gap: var(--sp-3);
+    }
+
+    .tree-panel {
+        flex: 1 1 50%;
+    }
+
+    .result-right {
+        width: 100%;
+        min-width: 0;
+        flex: 1 1 50%;
+    }
+}
+
+/* <820：输入面板与结果上下排布，整页可滚动 */
+@media (max-width: 819px) {
+    .seed-viewer-page {
+        flex-direction: column;
+        overflow-y: auto;
+    }
+
+    .input-panel {
+        width: 100%;
+        min-width: 0;
+        overflow-y: visible;
+    }
+
+    .result-panel {
+        flex: none;
+    }
+
+    .tree-panel,
+    .detail-panel,
+    .orbital-panel {
+        overflow-y: visible;
+    }
+
+    .detail-veins {
+        grid-template-columns: 1fr;
+    }
+}

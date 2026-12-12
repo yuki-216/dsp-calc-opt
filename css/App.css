@@ -1,0 +1,966 @@
+/* ============================================================
+   应用层样式：布局、结果表、响应式、蓝图工作台
+   颜色 / 字号 / 圆角 / 控件尺寸一律引用 css/tokens.css；
+   通用控件外观见 css/components.css。
+   ============================================================ */
+
+/* ============================================================
+   全局布局：固定视口高度的应用式布局
+   ============================================================ */
+
+/* index.html 中的 .app-shell 包裹层需要填充剩余空间 */
+body > .app-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-sizing: border-box;
+    padding: var(--sp-3) var(--sp-4);
+}
+
+#root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.app-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+/* 顶部面板：不参与滚动，自然高度。
+   用 clip 而非 auto：clip 不创建滚动容器，tooltip 可正常溢出到下方区域。 */
+.app-top-panel {
+    flex-shrink: 0;
+    overflow-x: clip;
+}
+
+/* 结果区域：填充剩余高度 */
+.app-result-area {
+    flex: 1;
+    min-height: 0;
+    overflow-x: auto;
+}
+
+/* 结果容器：横向双栏，各自独立滚动 */
+.result-container {
+    display: flex;
+    height: 100%;
+    gap: var(--sp-5);
+    padding-top: var(--sp-4);
+}
+
+.result-table-scroll {
+    flex: 0 0 auto;
+    width: fit-content;
+    min-width: 0;
+    overflow: auto;
+}
+
+.result-summary-scroll {
+    flex-shrink: 0;
+    width: fit-content;
+    max-width: 500px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.summary-panel-content {
+    font-size: var(--fs-sm);
+}
+
+/* ============================================================
+   应用层小类
+   ============================================================ */
+
+/* 矿物可用量：一个图标 + 一个数值框 */
+.ore-field {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    margin: 0;
+}
+
+.ore-input {
+    /* 按精简数字的宽度（5.74G / 253.65M 一类 5-7 字符）：再宽纯占地；
+       编辑时原始数值更长会在框内横向滚动，不影响显示 */
+    width: 68px;
+    text-align: right;
+}
+
+.ore-star-select {
+    width: 92px;
+}
+
+/* 次级说明：默认只给一两个词，完整解释放 tooltip */
+.hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+    cursor: help;
+}
+
+.hint-label {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+/* 控件前的字段名：统一小号、次级色，不再各处 <small class="fw-bold"> */
+.field-title {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.optim-strategy-select {
+    width: auto;
+    min-width: 108px;
+}
+
+.optim-weight-input {
+    /* 无增产剂加权百分比（0.1 一类短数值）：够显示个位整数带一位小数即可 */
+    width: 52px;
+    text-align: right;
+}
+
+/* 表内短下拉的固定宽度（Mk1/Mk2 之类） */
+.w-4em {
+    width: 4em;
+}
+
+/* 需求数量输入框 */
+.w-6em {
+    width: 6em;
+}
+
+/* 已添加需求的数量框：定宽不参与 input-group 拉伸（5 位数字空间，与「添加」框同口径） */
+.needs-count-input {
+    width: 5em;
+    flex: 0 0 auto;
+}
+
+/* 负数需求 = 外部供给 */
+.text-supply {
+    color: #7fd08c;
+}
+
+/* 物品选择面板：图标网格单元与搜索命中项 */
+.icon-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.icon-cell:hover {
+    background-color: var(--bg-hover);
+}
+
+.search-hit {
+    padding: var(--sp-1) var(--sp-2);
+    color: var(--text-primary);
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.search-hit:hover {
+    background-color: var(--bg-hover);
+}
+
+.search-hit.is-first {
+    background-color: var(--accent-soft);
+}
+
+.optim-log {
+    max-height: 300px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--text-secondary);
+}
+
+/* ============================================================
+   结果表
+   ============================================================ */
+
+.result-table {
+    /* 列宽由 th 固定，宇宙矩阵 7 项配方不再撑开配方选取列 */
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+}
+
+.result-table tr td {
+    padding-left: var(--sp-4);
+}
+
+.result-table tr td:first-child {
+    padding-left: 0;
+}
+
+/* 表头固定在滚动容器顶部 */
+.result-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: var(--bg-app);
+}
+
+/* 配方选取列：左图右选 */
+.recipe-col-cell {
+    gap: var(--sp-3);
+}
+
+/* ============================================================
+   配方 / 选项状态
+   ============================================================ */
+
+.recipe-item {
+    border-radius: var(--r-sm);
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.recipe-item:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.recipe-item.selected,
+.bg-selected {
+    background-color: var(--select-bg) !important;
+    color: #fff !important;
+}
+
+.bg-unselected {
+    background-color: var(--bg-raised) !important;
+    color: var(--text-secondary) !important;
+}
+
+.bg-unselected:hover,
+.bg-transparent:hover {
+    background-color: var(--bg-active) !important;
+    color: var(--text-primary) !important;
+}
+
+.text-recipe-time {
+    color: var(--text-tertiary);
+}
+
+.recipe-item.selected .text-recipe-time {
+    color: rgba(255, 255, 255, .78) !important;
+}
+
+/* 「可选配方」虚线框：只保留这一处虚线，用于区分可选与已选 */
+.border-recipe-item {
+    border: 1px dashed rgba(26, 161, 121, .55) !important;
+    border-radius: var(--r-sm);
+}
+
+.raw-text-selection {
+    font-size: 1.1em !important;
+}
+
+/* 32px 是图标高度 */
+.raw-text-selection div::after {
+    content: '';
+    display: block;
+    height: 32px;
+}
+
+/* 原矿化 / 需求微调：表内小按钮 */
+.mineralize-btn {
+    margin: 0 2px;
+    font-size: var(--fs-2xs);
+    min-height: 20px;
+    padding: 0 6px;
+}
+
+/* 轨道采集器提示链接 */
+.orbital-hint-link {
+    color: #a68fff;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.orbital-hint-link:hover {
+    color: #b0a0ff;
+}
+
+/* ============================================================
+   自适应宽度输入框
+   ============================================================ */
+
+.auto-sized-input {
+    display: inline-block;
+    position: relative;
+    min-width: 1em;
+    min-height: 1.4em;
+}
+
+.auto-sized-input > span {
+    white-space: pre;
+    padding-left: 5px;
+    padding-right: 5px;
+    visibility: hidden;
+}
+
+.auto-sized-input > input {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: inherit;
+    font-size: inherit;
+    text-align: center;
+    color: var(--text-primary);
+    background: transparent;
+    border: 1px dashed var(--border);
+    border-radius: var(--r-sm);
+}
+
+.auto-sized-input > input:hover {
+    border-color: var(--border-strong);
+}
+
+.auto-sized-input > input:focus {
+    border: 1px solid var(--accent);
+    outline: 0;
+    box-shadow: var(--focus-ring);
+}
+
+.auto-sized-input > input.valid {
+    border-color: var(--ok);
+}
+
+.auto-sized-input > input.invalid {
+    border-color: var(--danger);
+}
+
+/* ============================================================
+   弹窗：内容超出视口时在面板内部滚动
+   ============================================================ */
+
+/* 用 0.5rem 外边距覆盖 Bootstrap 默认 ≥576px 的 1.75rem，
+   低矮窗口也能充分利用视口高度 */
+.modal-dialog.mw-fit {
+    max-height: calc(100vh - 1rem);
+    margin: .5rem auto;
+}
+
+/* .modal-content 保留 overflow: visible 以允许 tooltip 溢出面板。
+   直接用 calc(100vh - 1rem) 而非 100%：父级用的是 max-height 而非 height，
+   子级的百分比 max-height 在这种情况下不会解析出有效值。 */
+.mw-fit .modal-content {
+    max-height: calc(100vh - 1rem);
+    overflow: visible !important;
+}
+
+.mw-fit .modal-content > .modal-body,
+.mw-fit .modal-content > .summary-modal-body,
+.mw-fit .modal-content > .modal-body-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+}
+
+.summary-modal-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-4);
+    align-items: flex-start;
+}
+
+.modal.fade .modal-dialog {
+    transition: transform .1s ease-out;
+}
+
+/* ============================================================
+   预估电力
+   ============================================================ */
+
+/* 默认显示末尾版，隐藏括号版 */
+.energy-cost-unit-inline {
+    display: none;
+}
+
+.energy-cost-unit-trailing {
+    display: inline;
+}
+
+/* 弹窗底部空间有限，固定单行格式 */
+.modal-footer .energy-cost-display {
+    flex-direction: row;
+    gap: var(--sp-1);
+    font-size: var(--fs-xs);
+}
+
+.modal-footer .energy-cost-separator {
+    display: inline;
+}
+
+.modal-footer .energy-cost-unit-inline {
+    display: none;
+}
+
+.modal-footer .energy-cost-unit-trailing {
+    display: inline;
+}
+
+/* ============================================================
+   响应式
+   断点与 contexts.jsx 的 get_compact_mode 一一对应：
+   full ≥1440 | compact ≥1350 | semi ≥1150 | mid ≥1024 | slender ≥820 | narrow <820
+   CSS 用 max-width 表示「该档及以下」，与 JS 的 min-width 阈值差 1px 互补。
+   ============================================================ */
+
+/* compact-show：默认隐藏，compact 及以下显示 */
+.compact-show {
+    display: none !important;
+}
+
+/* 弹出面板按钮：默认隐藏，slender 及以下显示 */
+.summary-popup-btn {
+    display: none !important;
+}
+
+.summary-popup-btn-item {
+    min-height: var(--ctl-h-sm);
+}
+
+.toolbar-btns {
+    column-gap: var(--sp-2);
+}
+
+.toolbar-btn-text,
+.optim-btn-text {
+    display: inline;
+}
+
+.header-version {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+}
+
+/* ---- compact 及以下（<1440） ---- */
+@media (max-width: 1439px) {
+    /* 限制顶部面板高度并允许内部滚动，避免长列表把结果区顶出可视区域。
+       用百分比而非 vh：父级 .app-layout 的高度 = 视口 - header - padding。 */
+    .app-top-panel {
+        max-height: 50%;
+        overflow-y: auto;
+    }
+
+    .compact-hide-text {
+        display: none !important;
+    }
+
+    .compact-show {
+        display: inline-flex !important;
+        align-items: center;
+    }
+
+    .result-container {
+        gap: var(--sp-4);
+    }
+
+    /* 第 5 列 = 合并「整数建议 + 配方选取」列，宽度由 JS 动态测量，勿覆盖 */
+    .result-table th:nth-child(7) { width: 60px; }  /* 增产剂 */
+    .result-table th:nth-child(8) { width: 60px; }  /* 设备等级 */
+
+    .result-table .item-name-text {
+        display: none;
+    }
+
+    .result-table th:nth-child(2) { width: auto; min-width: 40px; }
+
+    .result-table tr td {
+        padding-left: var(--sp-3);
+    }
+
+    .toolbar-label-compact {
+        display: none;
+    }
+
+    /* 预估电力改为竖排三行 */
+    .energy-cost-display {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    .energy-cost-separator {
+        display: none;
+    }
+
+    .energy-cost-unit-inline {
+        display: inline;
+    }
+
+    .energy-cost-unit-trailing {
+        display: none;
+    }
+}
+
+/* ---- mid 及以下（<1150） ---- */
+@media (max-width: 1149px) {
+    .optim-btn-text {
+        display: none !important;
+    }
+
+    .header-version {
+        display: none !important;
+    }
+}
+
+/* ---- slender 及以下（<1024） ---- */
+@media (max-width: 1023px) {
+    .result-table th:nth-child(6) { width: 52px; }  /* 增产模式 */
+    .result-table th:nth-child(7) { width: 52px; }  /* 增产剂 */
+    .result-table th:nth-child(8) { width: 52px; }  /* 设备等级 */
+
+    .result-table tr td {
+        padding-left: var(--sp-2);
+    }
+
+    .result-table td .item-icon-in-recipe {
+        width: 22px !important;
+        height: 22px !important;
+    }
+
+    /* 收纳右列（建筑统计 + 目标值），左列资源仍显示 */
+    .summary-right-col {
+        display: none !important;
+    }
+
+    .result-container {
+        gap: var(--sp-2);
+    }
+
+    .summary-popup-btn {
+        display: inline-flex !important;
+    }
+}
+
+/* ---- narrow（<820）：顶部工具栏只留图标并靠右 ---- */
+@media (max-width: 819px) {
+    .toolbar-btn-text {
+        display: none !important;
+    }
+
+    .toolbar-btns {
+        margin-left: auto;
+        column-gap: var(--sp-1);
+    }
+}
+
+/* ============================================================
+   蓝图查看工作台
+   主窗口（预览 / 分析图）+ 右停靠栏（窄轨悬浮展开）
+   ============================================================ */
+
+.bp-viewer-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    overflow: hidden;
+}
+
+.bp-viewer-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+    flex: none;
+    /* 页眉此前贴着容器顶（上方间距 0）、下方经根容器 gap 才有间距，页签看起来偏上；
+       顶部补一个等高间距与下方等距，页签在页眉带内上下居中 */
+    padding-top: var(--sp-3);
+}
+
+.bp-workbench {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 304px;
+    gap: var(--sp-4);
+}
+
+.bp-workbench.is-collapsed {
+    grid-template-columns: minmax(0, 1fr) 44px;
+}
+
+.bp-canvascol {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    min-width: 0;
+    min-height: 0;
+}
+
+/* 视图切换：分段控件 */
+.bp-viewtabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-pill);
+}
+
+.bp-viewtabs button {
+    /* 与页眉小控件同高：小档高度 24px + 容器 2px 内边距，横向内边距收窄 */
+    height: var(--ctl-h-sm);
+    padding: 0 var(--sp-3);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
+    color: var(--text-secondary);
+    background: none;
+    border: 0;
+    border-radius: var(--r-pill);
+    transition: background-color var(--dur-fast) var(--ease),
+                color var(--dur-fast) var(--ease);
+}
+
+.bp-viewtabs button:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-hover);
+}
+
+.bp-viewtabs button.active {
+    color: var(--text-on-accent);
+    background-color: var(--accent);
+}
+
+/* 画布上的浮层控件条 */
+.bp-canvas-tools,
+.bp-canvas-stack,
+.bp-legend-chip {
+    position: absolute;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    padding: var(--sp-1) var(--sp-3);
+    line-height: 1;
+    background-color: rgba(11, 14, 20, .78);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    backdrop-filter: blur(6px);
+}
+
+.bp-canvas-tools {
+    top: 10px;
+    right: 10px;
+    gap: var(--sp-4);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.bp-canvas-stack {
+    top: 10px;
+    left: 10px;
+}
+
+.bp-legend-chip {
+    right: 10px;
+    bottom: 10px;
+    gap: var(--sp-4);
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+}
+
+.bp-legend-ring,
+.bp-legend-fill {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-left: var(--sp-2);
+    border-radius: 50%;
+}
+
+.bp-legend-ring {
+    border: 3px solid;
+    background: transparent;
+}
+
+.bp-canvas-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 240px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-md);
+}
+
+.bp-canvas-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-5);
+    color: var(--text-tertiary);
+    text-align: center;
+}
+
+/* 独立蓝图载入页：星球弧面背景 + 居中卡 */
+.bp-landing {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-5);
+    overflow-y: auto;
+    background: radial-gradient(ellipse 90% 62% at 50% 118%, #21374f 0%, #152334 52%, #0b0e14 80%);
+}
+
+.bp-landing::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(rgba(140, 180, 230, .05) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(140, 180, 230, .05) 1px, transparent 1px);
+    background-size: 36px 36px;
+    pointer-events: none;
+}
+
+.bp-landing-card {
+    position: relative;
+    width: min(520px, 94%);
+    padding: var(--sp-6);
+    background-color: rgba(13, 20, 32, .92);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg);
+}
+
+.bp-landing-card h2 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-xl);
+}
+
+.bp-landing-sub {
+    margin: 0 0 var(--sp-4);
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+}
+
+.bp-landing-code {
+    width: 100%;
+    min-height: 84px;
+    padding: var(--sp-3);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    line-height: 1.5;
+    color: var(--text-secondary);
+    background-color: var(--bg-canvas);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r-md);
+    resize: vertical;
+}
+
+.bp-landing-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-top: var(--sp-3);
+    flex-wrap: wrap;
+}
+
+.bp-landing-history-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: var(--sp-5) 0 var(--sp-2);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--border-hairline);
+}
+
+.bp-history-clear {
+    padding: 0;
+    font-size: var(--fs-xs);
+    color: var(--accent);
+    background: none;
+    border: 0;
+}
+
+.bp-history-clear:hover {
+    text-decoration: underline;
+}
+
+.bp-landing-history {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: var(--sp-3);
+}
+
+.bp-history-item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: 100%;
+    padding: var(--sp-2) var(--sp-3);
+    text-align: left;
+    color: var(--text-primary);
+    background: none;
+    border: 0;
+    border-radius: var(--r-md);
+}
+
+.bp-history-item:hover {
+    background-color: var(--bg-hover);
+}
+
+.bp-history-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.bp-history-time {
+    flex: none;
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+}
+
+.bp-blueprint-icon {
+    display: inline-flex;
+    padding: 3px;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+/* 右侧停靠栏 */
+.bp-dock {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    background-color: var(--bg-surface);
+    border-radius: var(--r-md);
+}
+
+.bp-dock-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--border-hairline);
+}
+
+.bp-dock-tabs {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: var(--sp-2) var(--sp-3) 0;
+}
+
+.bp-dock-tab {
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    background: none;
+    border: 0;
+    border-radius: var(--r-md) var(--r-md) 0 0;
+}
+
+.bp-dock-tab:hover {
+    color: var(--text-primary);
+}
+
+.bp-dock-tab.active {
+    color: var(--text-primary);
+    background-color: var(--bg-raised);
+    box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.bp-dock-toggle {
+    flex: none;
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-lg);
+    line-height: 1;
+    color: var(--text-secondary);
+    background: none;
+    border: 0;
+}
+
+.bp-dock-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    padding: var(--sp-4);
+}
+
+/* 收起：只剩窄轨（页签竖排）；悬浮到窄轨上临时展开为浮层，移开自动收回 */
+.bp-workbench.is-collapsed .bp-dock { overflow: hidden; }
+.bp-workbench.is-collapsed .bp-dock-head { flex-direction: column; }
+.bp-workbench.is-collapsed .bp-dock-tabs { flex-direction: column; align-items: center; padding: var(--sp-3) 2px; gap: var(--sp-2); }
+.bp-workbench.is-collapsed .bp-dock-tab { writing-mode: vertical-rl; padding: var(--sp-3) var(--sp-1); letter-spacing: 2px; }
+.bp-workbench.is-collapsed .bp-dock-body { display: none; }
+.bp-workbench.is-collapsed .bp-dock-toggle { transform: rotate(180deg); }
+
+.bp-workbench.is-hover-open .bp-dock {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 304px;
+    z-index: 30;
+    display: flex;
+    box-shadow: var(--shadow-lg);
+}
+
+.bp-workbench.is-hover-open .bp-dock-head { flex-direction: row; }
+.bp-workbench.is-hover-open .bp-dock-tabs { flex-direction: row; align-items: stretch; padding: var(--sp-2) var(--sp-3) 0; }
+.bp-workbench.is-hover-open .bp-dock-tab { writing-mode: horizontal-tb; padding: var(--sp-2) var(--sp-3); letter-spacing: 0; }
+.bp-workbench.is-hover-open .bp-dock-body { display: flex; }
+.bp-workbench.is-hover-open .bp-dock-toggle { transform: none; }
+
+@media (max-width: 819px) {
+    .bp-workbench,
+    .bp-workbench.is-collapsed {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .bp-dock {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(320px, 86vw);
+        z-index: 30;
+        box-shadow: var(--shadow-lg);
+    }
+
+    .bp-workbench.is-collapsed .bp-dock { display: none; }
+    .bp-workbench.is-hover-open .bp-dock { display: flex; }
+}

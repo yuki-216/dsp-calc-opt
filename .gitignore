@@ -1,0 +1,87 @@
+# 依赖目录
+node_modules/
+
+# Claude 本地配置
+.claude/
+
+# 构建输出
+dist/
+build/
+
+# Vite缓存
+.vite/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 编辑器配置
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+npm-debug.log*
+
+# 临时文件
+*.tmp
+*.temp
+
+# 重启脚本（本地使用）
+restart.bat
+restart.ps1
+
+# 参考项目（备份，不需要提交）
+reference/
+
+# 本地编译工具链（不属于项目依赖）
+.tools/
+
+# 本地缓存/临时目录
+.superpowers/
+.tmp-pytest/
+.pytest_cache/
+
+# 生成的文件
+graph_data.json
+
+# 备份文件
+*.bak
+
+# Python
+__pycache__/
+*.pyc
+
+# 统计计算运行数据（进度与结果由程序生成，不提交）
+backend/data/
+backend/.pytest_cache/
+scheme_export.json
+
+# 雪碧图未压缩图集(vite 插件 spritesmith 的构建中间产物,运行时用的是 public/icon/*)
+icon/*.png
+
+# 个人面试材料（不提交）
+docs/面试项目介绍-*.md
+
+# ZCode 会话/工具数据
+.zcode/
+
+# 本机 Agent 工具与 skill 安装内容（不是项目依赖，不进版本库）
+.agents/
+skills-lock.json
+
+# Graphify 知识图谱产物（工具派生数据，可由源码重建）
+graphify-out/
+
+# 瘦身：文档/测试/演示/研究脚本不再进版本库（本地保留，仅提交构建运行必需文件）
+docs/
+tests/
+dev/
+scripts/blueprint-research/

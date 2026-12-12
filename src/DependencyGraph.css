@@ -1,0 +1,347 @@
+/* ============================================================
+   依赖图页面
+   画布、浮层与控件全部走 css/tokens.css，不再自带浅色底与深色覆盖块。
+   ============================================================ */
+
+.dependency-graph-page {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0; /* 顶栏已占 44px，剩余高度全部给画布，不溢出视口 */
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+}
+
+.dependency-graph-header {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-2) var(--sp-4);
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-hairline);
+    flex-shrink: 0;
+}
+
+.dependency-graph-header h5 {
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: 600;
+}
+
+.dependency-graph-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.dependency-graph-container {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    cursor: grab;
+}
+
+.dependency-graph-container:active {
+    cursor: grabbing;
+}
+
+/* 画布层 */
+.graph-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+/* SVG箭头层 */
+.graph-svg-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    overflow: visible; /* 允许引线和marker超出SVG边界绘制 */
+}
+
+/* HTML节点 */
+.graph-node-html {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+    background-color: var(--bg-raised);
+    border: 2px solid var(--accent);
+    border-radius: var(--r-md);
+    cursor: grab;
+    user-select: none;
+    z-index: 10;
+    transition: box-shadow var(--dur) var(--ease);
+}
+
+.graph-node-html:hover {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.graph-node-name {
+    font-size: var(--fs-2xs);
+    white-space: nowrap;
+    color: var(--text-primary);
+}
+
+/* 无数据提示 */
+.no-data-message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    color: var(--text-tertiary);
+}
+
+/* Tooltip */
+.graph-tooltip {
+    position: absolute;
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-xs);
+    color: var(--text-primary);
+    background-color: var(--bg-overlay);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-md);
+    pointer-events: none;
+    z-index: 1000;
+    white-space: nowrap;
+    transform: translate(-50%, -130%);
+    transition: left 50ms linear, top 50ms linear;
+}
+
+.graph-tooltip::after {
+    content: '';
+    position: absolute;
+    bottom: -5px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 5px solid var(--bg-overlay);
+}
+
+/* 图例（画布左上角浮层） */
+.graph-legend {
+    position: absolute;
+    top: var(--sp-4);
+    left: var(--sp-4);
+    padding: var(--sp-3);
+    font-size: var(--fs-xs);
+    background-color: var(--bg-surface);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-md);
+    z-index: 100;
+}
+
+.graph-legend-item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.graph-legend-item:hover {
+    background-color: var(--bg-hover);
+}
+
+.graph-legend-color {
+    width: 16px;
+    height: 16px;
+    border-radius: var(--r-xs);
+    border: 2px solid;
+}
+
+/* 内联图例（菜单栏） */
+.graph-legend-inline {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-left: auto;
+}
+
+.graph-legend-item-inline {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+    font-size: var(--fs-xs);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.graph-legend-item-inline:hover {
+    background-color: var(--bg-hover);
+}
+
+.graph-legend-color-inline {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--r-xs);
+    border: 2px solid;
+}
+
+/* 调试信息（菜单栏） */
+.debug-info-inline {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-3);
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
+/* 控制按钮（画布右下角） */
+.graph-controls {
+    position: absolute;
+    bottom: var(--sp-4);
+    right: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    z-index: 100;
+}
+
+.graph-controls .btn {
+    width: var(--ctl-h-lg);
+    height: var(--ctl-h-lg);
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-lg);
+    background-color: var(--bg-surface);
+    box-shadow: var(--shadow-sm);
+}
+
+.graph-controls .btn:hover {
+    background-color: var(--bg-raised-hover);
+}
+
+/* 已删除物品面板 */
+.deleted-items-panel {
+    width: 220px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--bg-surface);
+    z-index: 100;
+}
+
+.deleted-items-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-3);
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+}
+
+.deleted-items-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-2);
+}
+
+.deleted-item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease);
+}
+
+.deleted-item:hover {
+    background-color: var(--bg-hover);
+}
+
+.deleted-item-name {
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 调试面板 */
+.debug-panel {
+    width: 280px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--bg-surface);
+    z-index: 100;
+}
+
+.debug-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-3);
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+}
+
+.debug-panel-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-2);
+}
+
+.debug-layer {
+    margin-bottom: var(--sp-4);
+    padding-bottom: var(--sp-4);
+    border-bottom: 1px solid var(--border-hairline);
+}
+
+.debug-layer:last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.debug-layer-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+}
+
+.debug-layer-count {
+    color: var(--text-tertiary);
+    font-weight: normal;
+}
+
+.debug-layer-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+}
+
+.debug-item {
+    display: inline-block;
+    padding: 2px var(--sp-2);
+    font-size: var(--fs-xs);
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}

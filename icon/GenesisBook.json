@@ -1,0 +1,698 @@
+{
+  "三元弹药箱": {
+    "x": 0,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "三元精金_新": {
+    "x": 80,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "三氯化铁": {
+    "x": 160,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "丙烯_新": {
+    "x": 240,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "二氧化碳": {
+    "x": 320,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "人造恒星MK2": {
+    "x": 400,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "先进机械组件_新": {
+    "x": 480,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "光学主机": {
+    "x": 560,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "光学信息传输纤维": {
+    "x": 640,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "光学基板": {
+    "x": 720,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "光学芯片": {
+    "x": 0,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "加农炮MK2": {
+    "x": 80,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "反物质导弹组": {
+    "x": 160,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "反物质湮灭单元": {
+    "x": 240,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "反物质炮弹": {
+    "x": 320,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "回收塔": {
+    "x": 400,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "基础机械组件": {
+    "x": 480,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "塑料基板": {
+    "x": 560,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "大型强子对撞机": {
+    "x": 640,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "尖端机械组件_新": {
+    "x": 720,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "微型核弹组": {
+    "x": 0,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "放射性同位素温差电池": {
+    "x": 80,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "放射晶体矿_新": {
+    "x": 160,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "核子爆破单元": {
+    "x": 240,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氘氦三混合聚变燃料棒": {
+    "x": 320,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氢氧化钠": {
+    "x": 400,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氢氯酸_新新": {
+    "x": 480,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氦_新": {
+    "x": 560,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氦三_新": {
+    "x": 640,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氦三燃料棒": {
+    "x": 720,
+    "y": 160,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氧气": {
+    "x": 0,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氨": {
+    "x": 80,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氮气_新": {
+    "x": 160,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氯化钠_新": {
+    "x": 240,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "氯苯": {
+    "x": 320,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "混凝土": {
+    "x": 400,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "湮灭弹药箱": {
+    "x": 480,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "火箭燃料棒": {
+    "x": 560,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "煤焦油": {
+    "x": 640,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "煤矿粉": {
+    "x": 720,
+    "y": 240,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "环氧树脂_新": {
+    "x": 0,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "生宇宙矩阵_新": {
+    "x": 80,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "盐水": {
+    "x": 160,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "石粉": {
+    "x": 240,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "矿物处理厂": {
+    "x": 320,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硅矿粉": {
+    "x": 400,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硝基柴油": {
+    "x": 480,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硝基柴油燃料棒": {
+    "x": 560,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硝酸": {
+    "x": 640,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硫化氢": {
+    "x": 720,
+    "y": 320,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硫矿": {
+    "x": 0,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "硫矿粉": {
+    "x": 80,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "稳定矩阵": {
+    "x": 160,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "空燃料棒": {
+    "x": 240,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "紫激光": {
+    "x": 320,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "聚苯并咪唑": {
+    "x": 400,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "虚空矩阵": {
+    "x": 480,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "行星化工厂": {
+    "x": 560,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "行星熔炉": {
+    "x": 640,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "行星精密组装厂": {
+    "x": 720,
+    "y": 400,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "行星组装站": {
+    "x": 0,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "行星采集器": {
+    "x": 80,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "超级纳米电脑": {
+    "x": 160,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "量子储液罐": {
+    "x": 240,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "量子箱": {
+    "x": 320,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "金属氢单元": {
+    "x": 400,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钚燃料棒": {
+    "x": 480,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钚矿": {
+    "x": 560,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钚铀混合氧化物燃料棒": {
+    "x": 640,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钛矿粉": {
+    "x": 720,
+    "y": 480,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钢芯弹药箱": {
+    "x": 0,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨块": {
+    "x": 80,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨复合金属_修复": {
+    "x": 160,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨强化玻璃": {
+    "x": 240,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨矿": {
+    "x": 320,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨矿粉": {
+    "x": 400,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "钨芯弹药箱": {
+    "x": 480,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铀235燃料棒": {
+    "x": 560,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铀矿": {
+    "x": 640,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铁矿粉": {
+    "x": 720,
+    "y": 560,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铜矿粉": {
+    "x": 0,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铝合金": {
+    "x": 80,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铝板": {
+    "x": 160,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铝矿石": {
+    "x": 240,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "铝矿粉": {
+    "x": 320,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "高纯钚块": {
+    "x": 400,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  },
+  "高纯铀块": {
+    "x": 480,
+    "y": 640,
+    "width": 80,
+    "height": 80,
+    "total_width": 800,
+    "total_height": 720
+  }
+}

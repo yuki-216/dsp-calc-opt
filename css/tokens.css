@@ -1,0 +1,242 @@
+/* ============================================================
+   设计 token —— 全应用唯一的视觉规格来源
+
+   四个页面（主计算器 / 依赖图 / 种子查看 / 蓝图查看）与三个 CSS 文件
+   都只引用这里的变量，不再各自硬编码色值、字号与圆角。
+   色板沿用蓝图查看器已定下的深空蓝黑，语义色取自游戏内图标主色。
+
+   层级原则：靠底色分层，不靠边框。边框只在真正需要分隔时使用发丝线。
+   ============================================================ */
+
+:root {
+    /* ---------- 表面层级（沿用 Bootstrap 深色默认底色） ---------- */
+    --bg-app: #212529;        /* 页面底 */
+    --bg-surface: #2b3035;    /* 面板 / 顶栏 */
+    --bg-raised: #343a40;     /* 输入框 / 分段轨道 / 图标块 */
+    --bg-raised-hover: #3d444c;
+    --bg-overlay: #2b3035;    /* 下拉 / 弹窗 / tooltip */
+    --bg-canvas: #0b0e14;     /* 蓝图画布（深空底，保留原样） */
+
+    --bg-hover: rgba(255, 255, 255, .07);
+    --bg-active: rgba(255, 255, 255, .13);
+    --bg-scrim: rgba(0, 0, 0, .5);
+
+    /* ---------- 文字（均已核对 #212529 底 ≥ 4.5:1） ---------- */
+    --text-primary: #e8eef6;
+    --text-secondary: #a3b1c2;   /* 7.07:1 */
+    --text-tertiary: #8b98a8;    /* 5.25:1 */
+    --text-on-accent: #06121f;   /* 对 --accent 6.86:1 */
+
+    /* ---------- 强调色 ---------- */
+    --accent: #4c9eff;
+    --accent-hover: #6fb2ff;
+    --accent-soft: rgba(76, 158, 255, .14);
+
+    /* ---------- 语义色 ---------- */
+    --ok: #46a758;
+    --ok-soft: rgba(70, 167, 88, .16);
+    --warn: #c88a1a;
+    --warn-soft: rgba(200, 138, 26, .16);
+    --danger: #f0564a;
+    --danger-hover: #ff7b70;
+    --danger-soft: rgba(240, 86, 74, .14);
+
+    /* ---------- 游戏内语义色（增产模式 / 等级，取自游戏图标主色） ---------- */
+    --select-bg: #43794a;         /* 选中态，白字 5.16:1 */
+    --pro-speedup: #17849a;       /* 加速 */
+    --pro-extra: #a86f0c;         /* 增产 */
+    --pro-lens: #8f2fd6;          /* 透镜 */
+    --pro-none: #55606e;
+    --pro-num-1: #a8680a;         /* Mk.I  金黄 */
+    --pro-num-2: #067a56;         /* Mk.II 翠绿 */
+    --pro-num-3: #0b5f8f;         /* Mk.III 蓝 */
+
+    /* ---------- 边框：默认不画 ---------- */
+    --border-hairline: rgba(255, 255, 255, .08);
+    --border: rgba(255, 255, 255, .14);
+    --border-strong: rgba(255, 255, 255, .24);
+
+    /* ---------- 圆角 ---------- */
+    --r-xs: 3px;
+    --r-sm: 5px;
+    --r-md: 7px;
+    --r-lg: 12px;
+    --r-pill: 999px;
+
+    /* ---------- 字号：全应用只有这 6 档 ---------- */
+    --fs-2xs: 11px;
+    --fs-xs: 12px;
+    --fs-sm: 13px;
+    --fs-md: 14px;
+    --fs-lg: 16px;
+    --fs-xl: 20px;
+
+    /* ---------- 间距 ---------- */
+    --sp-1: 4px;
+    --sp-2: 6px;
+    --sp-3: 8px;
+    --sp-4: 12px;
+    --sp-5: 16px;
+    --sp-6: 20px;
+    --sp-7: 24px;
+
+    /* ---------- 控件尺寸：只有两档 + 图标按钮 ---------- */
+    --ctl-h: 28px;
+    --ctl-h-sm: 24px;
+    --ctl-h-lg: 34px;
+    --ctl-px: 10px;
+    --ctl-px-sm: 8px;
+
+    /* ---------- 阴影：只给浮层 ---------- */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, .45);
+    --shadow-lg: 0 18px 50px rgba(0, 0, 0, .55);
+
+    /* ---------- 动效 ---------- */
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --dur-fast: 90ms;
+    --dur: 140ms;
+
+    --focus-ring: 0 0 0 2px rgba(76, 158, 255, .45);
+
+    /* ---------- 字体 ---------- */
+    --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+        "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
+}
+
+/* ============================================================
+   Bootstrap 变量重映射
+   Bootstrap 5.3 把边框色、圆角、底色都暴露成了 CSS 变量，
+   在这里改一处，全应用所有 Bootstrap 控件同步生效。
+   ============================================================ */
+
+:root,
+:root[data-bs-theme="dark"] {
+    color-scheme: dark;
+
+    --bs-body-bg: var(--bg-app);
+    --bs-body-bg-rgb: 33, 37, 41;
+    --bs-body-color: var(--text-primary);
+    --bs-body-color-rgb: 232, 238, 246;
+    --bs-emphasis-color: var(--text-primary);
+    --bs-secondary-color: var(--text-secondary);
+    --bs-secondary-bg: var(--bg-raised);
+    --bs-tertiary-color: var(--text-tertiary);
+    --bs-tertiary-bg: var(--bg-surface);
+
+    --bs-border-color: var(--border);
+    --bs-border-color-translucent: var(--border-hairline);
+    --bs-border-width: 1px;
+    --bs-border-radius: var(--r-md);
+    --bs-border-radius-sm: var(--r-sm);
+    --bs-border-radius-lg: var(--r-lg);
+    --bs-border-radius-xl: var(--r-lg);
+    --bs-border-radius-xxl: var(--r-lg);
+    --bs-border-radius-pill: var(--r-pill);
+
+    --bs-primary: #4c9eff;
+    --bs-primary-rgb: 76, 158, 255;
+    --bs-secondary: #7b8a9c;
+    --bs-secondary-rgb: 123, 138, 156;
+    --bs-success: #43794a;
+    --bs-success-rgb: 67, 121, 74;
+    --bs-danger: #f0564a;
+    --bs-danger-rgb: 240, 86, 74;
+    --bs-warning: #c88a1a;
+    --bs-warning-rgb: 200, 138, 26;
+    --bs-info: #4c9eff;
+    --bs-info-rgb: 76, 158, 255;
+
+    --bs-link-color: var(--accent);
+    --bs-link-color-rgb: 76, 158, 255;
+    --bs-link-hover-color: var(--accent-hover);
+    --bs-link-decoration: none;
+
+    --bs-focus-ring-width: 2px;
+    --bs-focus-ring-color: rgba(76, 158, 255, .35);
+
+    --bs-font-sans-serif: var(--font-sans);
+    --bs-font-monospace: var(--font-mono);
+}
+
+/* ============================================================
+   基础
+   ============================================================ */
+
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    font-family: var(--font-sans);
+    font-size: var(--fs-md);
+    line-height: 1.5;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+/* 数字列等宽：数值刷新时字符不横向跳动 */
+body {
+    font-variant-numeric: tabular-nums;
+}
+
+/* 滚动条：细、低对比，与深色底一致 */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, .24) transparent;
+}
+
+*::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, .18);
+    border-radius: var(--r-pill);
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, .32);
+}
+
+::selection {
+    background: rgba(76, 158, 255, .32);
+    color: var(--text-primary);
+}
+
+/* 键盘焦点统一用 ring，不用描边 */
+:focus-visible {
+    outline: 0;
+    box-shadow: var(--focus-ring);
+}
+
+a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+a:hover {
+    color: var(--accent-hover);
+}
+
+hr {
+    border-color: var(--border-hairline);
+    opacity: 1;
+}
+
+code, pre, kbd, samp {
+    font-family: var(--font-mono);
+}
