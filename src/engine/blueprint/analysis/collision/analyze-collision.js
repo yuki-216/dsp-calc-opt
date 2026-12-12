@@ -59,27 +59,37 @@ export function analyzeCollision(graph, options = {}) {
     const stationWarnings = checkStationSpacing(graph, ew);
 
     const warnings = [];
+    // 带具体对象的警告附 indexes 供面板高亮定位（与其它警告同口径）
+    const pairIndexes = (entries) => [...new Set(
+        entries.flatMap((entry) => [entry.a, entry.b].filter((v) => Number.isInteger(v))),
+    )].sort((a, b) => a - b);
     if (conflicts.length > 0) {
         const first = conflicts[0];
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_CONFLICT,
             message: `源项目离线模型判定 ${conflicts.length} 处冲突（首个：${first.message}）`,
+            indexes: pairIndexes(conflicts),
         });
     }
     warnings.push(...stationWarnings);
-    const steepCount = unverified.filter((entry) => entry.reason === 'belt-too-steep').length;
-    if (steepCount > 0) {
+    const steepEntries = unverified.filter((entry) => entry.reason === 'belt-too-steep');
+    if (steepEntries.length > 0) {
         warnings.push({
             code: ANALYSIS_WARNING.BELT_TOO_STEEP,
-            message: steepCount === 1
-                ? '有 1 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；是否合法取决于垂直建造科技，未验证'
-                : `有 ${steepCount} 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；是否合法取决于垂直建造科技，未验证`,
+            severity: 'hint',
+            message: steepEntries.length === 1
+                ? '有 1 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；垂直建造科技满足该建造要求，仅作提示'
+                : `有 ${steepEntries.length} 条带段接近径向爬坡（原生 TooSteep 阈值 dot>0.6）；垂直建造科技满足该建造要求，仅作提示`,
+            indexes: [...new Set(
+                steepEntries.map((entry) => entry.index).filter((v) => Number.isInteger(v)),
+            )].sort((a, b) => a - b),
         });
     }
     if (conservative.length > 0 && mode !== 'native') {
         warnings.push({
             code: ANALYSIS_WARNING.COLLISION_CONSERVATIVE,
             message: `源项目保守规则（0.46 m 带段距离）命中 ${conservative.length} 处；Q16 下仅作参考告警`,
+            indexes: pairIndexes(conservative),
         });
     }
     // 只有真正缺碰撞盒数据的条目才计入本警告；陡坡（belt-too-steep）与
@@ -299,6 +309,9 @@ function beltProbe(belt, graph, ew = {}) {
 function isLinkedBeltBuilding(belt, ownerIndex, graph) {
     const owner = graph.byIndex.get(ownerIndex);
     if (!owner) return false;
+    // 分馏塔黑盒折叠后直连端点已重定向到簇根，按原始塔归属判定连接豁免
+    // （传送带直连分馏塔端口本身合法，节点球侵入端口处建造盒不是冲突）
+    if (belt.fractionatorTowerIndex === ownerIndex) return true;
     if (owner.itemId === 2030) {
         if (belt.areaIndex !== owner.areaIndex) return false;
         const samePosition = Math.abs(belt.localOffset.x - owner.localOffset.x) < 1e-3 &&
@@ -424,7 +437,7 @@ function checkBeltCrossings(graph, conservative, mode, ew = {}, unverified) {
         // 切平面偏移）；与本模块其它检查一致按切平面近似取 up = LOCAL_UP，
         // 即径向分量 |Δz|/|seg|。此前把点向量本身当径向，水平带只要朝远离
         // 锚点方向走就会 dot≈1 被误报陡坡（生成器坡度 0.5 格/层对应 0.469）。
-        // 蓝图不含科技信息，只输出未验证提示，不作为硬冲突。
+        // 蓝图不含科技信息；垂直建造科技满足该要求，只作提示输出，不作为硬冲突。
         if (nextPoint) {
             const seg = [nextPoint[0] - point[0], nextPoint[1] - point[1], nextPoint[2] - point[2]];
             const segLength = Math.hypot(seg[0], seg[1], seg[2]);

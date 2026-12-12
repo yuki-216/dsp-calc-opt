@@ -13,6 +13,7 @@ import {
     normalize_graph_direction,
     transform_canvas_point,
     transform_path_d,
+    inverse_canvas_point,
 } from './dependency-graph-orientation.js';
 import {persistGet, persistSet, persistRemove} from './sandbox.js';
 
@@ -1027,22 +1028,22 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
         return result;
     }, [filtered_graph, active_custom_positions, container_width, container_height, horizontal, direction, layer_gap]);
 
-    // 合并自定义位置（任意层物品的拖动结果，只取层内 cross 坐标），并做重叠处理
+    // 合并自定义位置（任意层物品自由拖动的落点，完整 x/y 坐标），并做重叠处理
     const positions = useMemo(() => {
         const merged = new Map(base_positions);
-        // 纵向布局拖动 x（层内横向），横向布局拖动 y
         const cross_key = horizontal ? 'y' : 'x';
         active_custom_positions.forEach((pos, item) => {
             const base = merged.get(item);
-            if (base) {
-                merged.set(item, {...base, [cross_key]: pos[cross_key]});
+            if (base && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+                merged.set(item, {...base, x: pos.x, y: pos.y});
             }
         });
 
-        // 各层重叠处理：按层分组，每层内按 cross 排序后迭代推开重叠（任意层拖动后的落位）
+        // 各层重叠处理：按层分组，每层内按 cross 排序后迭代推开重叠；
+        // 有自定义落点的节点是锚点、不被推开（允许用户主动摆放重叠），只推未定制节点
         const all_layer_items = [];
         merged.forEach((pos, item) => {
-            all_layer_items.push({item, cross: pos[cross_key], layer: pos.layer});
+            all_layer_items.push({item, cross: pos[cross_key], layer: pos.layer, custom: active_custom_positions.has(item)});
         });
         const by_layer = new Map();
         all_layer_items.forEach(it => {
@@ -1059,7 +1060,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 iter++;
                 for (let i = 1; i < layer_items.length; i++) {
                     const min_cross = layer_items[i - 1].cross + NODE_W;
-                    if (layer_items[i].cross < min_cross) {
+                    if (layer_items[i].cross < min_cross && !layer_items[i].custom) {
                         layer_items[i].cross = min_cross;
                         shifted = true;
                     }
@@ -1141,21 +1142,16 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
     const handle_mouse_move = useCallback((e) => {
         if (dragging_node) {
+            // 自由拖动：完整落点坐标双轴跟随光标，松手即停留在该位置（positions 合并回来）
             const canvas_pos = screen_to_canvas(e.clientX, e.clientY);
-            const node_pos = base_positions.get(dragging_node);
-            if (node_pos) {
-                const cross = horizontal
-                    ? canvas_pos.y - node_drag_offset.y
-                    : canvas_pos.x - node_drag_offset.x;
-                setActiveCustomPositions(prev => {
-                    const new_map = new Map(prev);
-                    new_map.set(dragging_node, {
-                        x: horizontal ? node_pos.x : cross,
-                        y: horizontal ? cross : node_pos.y
-                    });
-                    return new_map;
+            setActiveCustomPositions(prev => {
+                const new_map = new Map(prev);
+                new_map.set(dragging_node, {
+                    x: canvas_pos.x - node_drag_offset.x,
+                    y: canvas_pos.y - node_drag_offset.y
                 });
-            }
+                return new_map;
+            });
             return;
         }
 
@@ -1165,7 +1161,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
                 y: e.clientY - pan_start.y
             });
         }
-    }, [is_panning, pan_start, dragging_node, node_drag_offset, screen_to_canvas, base_positions, setActiveCustomPositions, horizontal]);
+    }, [is_panning, pan_start, dragging_node, node_drag_offset, screen_to_canvas, setActiveCustomPositions]);
 
     const handle_mouse_up = useCallback(() => {
         setIsPanning(false);
@@ -1180,7 +1176,8 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     const handle_node_mouse_down = useCallback((e, item) => {
         e.stopPropagation();
         e.preventDefault();
-        const pos = base_positions.get(item);
+        // 以合并后位置（布局+已有自定义落点）为抓取基准，避免抓已有自定义节点时跳位
+        const pos = positions.get(item);
         if (!pos) return;
 
         const canvas_pos = screen_to_canvas(e.clientX, e.clientY);
@@ -1189,7 +1186,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
             x: canvas_pos.x - pos.x,
             y: canvas_pos.y - pos.y
         });
-    }, [base_positions, screen_to_canvas]);
+    }, [positions, screen_to_canvas]);
 
     const handle_center_view = useCallback(() => {
         setScale(1);
@@ -1309,6 +1306,12 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
     const render_edges = () => {
         const NODE_R = 32;
         const is_node_highlighting = !legend_hover && highlighted_items.size > 0;
+        // 端点取合并后的实际节点位置（布局+自由拖动落点）逆变换回规范坐标，保证拖动时连线跟随
+        const canonical_pos_of = (item) => {
+            const merged_pos = positions.get(item);
+            if (!merged_pos) return base_canonical_positions.get(item);
+            return inverse_canvas_point(merged_pos.x, merged_pos.y, layout_direction, layout_max_along);
+        };
 
         return filtered_graph.edges.map((edge, index) => {
             const edge_key = `${edge.from}->${edge.to}`;
@@ -1320,7 +1323,7 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
             if (edge.from === edge.to) {
                 // 自环边防御保留（无环图下不应出现）
-                const pos = base_canonical_positions.get(edge.from);
+                const pos = canonical_pos_of(edge.from);
                 if (!pos) return null;
                 const x = pos.x;
                 const y = pos.y;
@@ -1344,8 +1347,8 @@ function DependencyGraphInner({onBack, needs_list, isActive, global_state}) {
 
             // 连线在规范坐标里生成（原料下 → 产物上），再整体变换到目标方向：
             // LR/RL 时端点自然落在图标左右两侧。
-            const material_pos = base_canonical_positions.get(edge.to);
-            const product_pos = base_canonical_positions.get(edge.from);
+            const material_pos = canonical_pos_of(edge.to);
+            const product_pos = canonical_pos_of(edge.from);
             if (!material_pos || !product_pos) return null;
 
             const x1 = material_pos.x;

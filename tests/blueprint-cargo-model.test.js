@@ -8,6 +8,7 @@ import {
     steadyPhase, utilizationCells,
 } from '../src/engine/blueprint/preview/cargo-model.js';
 import {cargoPlateGeometry, cargoStackScale, PLATE_HALF_HEIGHT, UV_NONE} from '../src/engine/blueprint/preview/cargo-plate.js';
+import {createJamSim} from '../src/engine/blueprint/preview/cargo-jam.js';
 
 /** 建纸带并从稳态相位起步（相位 0 是「刚开带、上游还没货」的暖机态，不是画面常态） */
 function tapeAtSteady(options) {
@@ -343,6 +344,47 @@ test('堵塞模式：相邻货物不重叠（最小间距 = 一个槽位）', ()
         assert.ok(jam[i] - jam[i - 1] >= CARGO_SPACING_FULL - 1e-6,
             `第 ${i} 件与前一件间距 ${(jam[i] - jam[i - 1]).toFixed(3)} 小于槽位`);
     }
+});
+
+test('堵塞仿真：receiveAt 按汇合点弧长入带，不塞链首', () => {
+    const sim = createJamSim({
+        length: 60, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 6,
+    });
+    assert.equal(sim.receiveAt(30), 1);
+    const offs = sim.offsets();
+    assert.equal(offs.length, 1);
+    assert.ok(offs[0] >= 29.4 && offs[0] <= 40, `落点应在 30 m 格附近，实际 ${offs[0]}`);
+    // 满格起点：receive() 仍插链首（旧口径兼容）
+    const sim2 = createJamSim({
+        length: 60, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 6,
+    });
+    assert.equal(sim2.receive(), 1);
+    assert.ok(sim2.offsets()[0] < 0.6, `receive 应落在链首，实际 ${sim2.offsets()[0]}`);
+});
+
+test('堵塞仿真：initialStep 按稳态间距预填（并带长链免启动填充等待）', () => {
+    const sim = createJamSim({
+        length: 60, tier: 1, headRate: 0, devices: [], tailDrainRate: Infinity, cellCount: 6, initialStep: 6,
+    });
+    assert.equal(sim.offsets().length, 10);
+    assert.ok(sim.offsets()[0] >= 0 && sim.offsets()[0] <= 6, `首件应在首个节拍内，实际 ${sim.offsets()[0]}`);
+    assert.ok(Math.abs(sim.offsets()[1] - sim.offsets()[0] - 6) < 1e-9);
+});
+
+test('堵塞仿真：receiveAt 满带时向两侧找空槽、空带时精确落汇合口', () => {
+    const dense = createJamSim({
+        length: 60, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 6, initialStep: 0.6,
+    });
+    assert.equal(dense.receiveAt(30), 0, '满带无空槽时应拒绝（回压）');
+    dense.advance(0.1);
+    const accepted = dense.receiveAt(30);
+    assert.ok(accepted === 0 || accepted === 1);
+    const empty = createJamSim({
+        length: 60, tier: 1, headRate: 0, devices: [], tailDrainRate: 0, cellCount: 6,
+    });
+    assert.equal(empty.receiveAt(30.5), 1);
+    // 对齐到 0.6 槽网格（30.5 → 30.6）
+    assert.ok(Math.abs(empty.offsets()[0] - 30.6) < 1e-9, `落点 ${empty.offsets()[0]}`);
 });
 
 test('堵塞模式：压实后不会超出带尾', () => {

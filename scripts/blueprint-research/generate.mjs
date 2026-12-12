@@ -29,7 +29,7 @@ const manifestByRel = new Map((manifest||[]).filter(m=>m.rel).map(m=>[m.rel, m])
 const FAIL_EXPLAIN = {
   AN_E_UNSUPPORTED_BUILDING: '含分析器不支持的建筑（常见为特殊建筑/黑雾建筑/接收站类），整图拒绝输出产量；下方结构度量（构成、节距、z 分层、并带/转送计数）仍由解码数据直接统计，依然有效。',
   AN_E_DENSE_MERGE_CANDIDATE: '存在同模型 0.2 m 合并桶候选（机器间距被压进合并阈值），分析器按既定口径整图拒绝。本条因此是强密铺证据：节距度量见下文，与现有 fractionalPitch 模块的解析节距可对照。',
-  AN_E_DISPENSER_UNSUPPORTED: '含物流配送器（2107），分析器未建模配送器投放/回收，整图拒绝；其余结构度量仍有效。',
+  AN_E_DISPENSER_UNSUPPORTED: '含物流配送器（2107）：分析器按虚拟端点建模（挂箱/方向/过滤/本地接口封顶），远程配送吞吐未建模（记未验证警告）。',
   AN_E_MIXED_BELT: '同一带链出现多物品标记（混带），分析器无法唯一确定带内物品、整图拒绝。',
   AN_E_UNKNOWN_ITEM: '含当前 Vanilla 数据中不存在的物品（多为黑雾物品或版本差异），无法命名与建模。',
   AN_E_ITEM_AMBIGUOUS: '带链物品标记缺失或含糊（塔供需区、无标记拼接带常见），无法唯一确定带内物品。',
@@ -166,7 +166,14 @@ function buildDoc(r, skipped, manEntry){
       lines.push('');
       lines.push('主要瓶颈（按产出物计、利用率最高的设备）：');
       lines.push('');
-      for (const b of r.bottlenecks.slice(0,3)) lines.push(`- 产出「${esc(b.item)}」的瓶颈设备：流量 ${b.flow}/min ÷ 铭牌 ${b.capacity}/min，利用率 ${Math.round(b.utilization*1000)/10}%`);
+      const seenBottleneck = new Set();
+      for (const b of r.bottlenecks) {
+        const key = `${b.item}|${b.flow}|${b.capacity}`;
+        if (seenBottleneck.has(key)) continue;
+        seenBottleneck.add(key);
+        lines.push(`- 产出「${esc(b.item)}」的瓶颈设备：流量 ${b.flow}/min ÷ 铭牌 ${b.capacity}/min，利用率 ${Math.round(b.utilization*1000)/10}%`);
+        if (seenBottleneck.size >= 3) break;
+      }
     }
     const nom = [...new Set((desc.match(/[\d.]+[kK]?\s*\/\s*(?:min|分钟)/g)||[]))].slice(0,8);
     if (nom.length) lines.push(`\n描述中出现的标称速率（自动抽取，未校对）：${nom.join('、')}`);
@@ -363,7 +370,7 @@ if (MODE==='collection') {
     S.push(`| ${esc(c)} | ${st.total} | ${st.analyzed} | ${st.ok} | ${esc(failStr)} |`);
   }
   S.push('');
-  S.push('整图拒绝共性原因（分析器口径，非蓝图本身错误）：不支持建筑、0.2 m 密铺合桶、配送器未建模、物品标记缺失/冲突、断链（多为拼接半成品的预留接口）。逐条判读见各文档「产量对账」节。');
+  S.push('整图拒绝共性原因（分析器口径，非蓝图本身错误）：不支持建筑、0.2 m 密铺合桶、物品标记缺失/冲突、断链（多为拼接半成品的预留接口）。逐条判读见各文档「产量对账」节。');
   S.push('');
   S.push('## 3. 全局结构发现');
   S.push('');

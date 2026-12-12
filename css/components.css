@@ -673,6 +673,20 @@ legend small {
     pointer-events: none;
 }
 
+/* 物品选择器边缘翻转：最后一行 tooltip 改到图标上方、最后一列改右对齐，
+   避免 ::after 超出滚动容器底/右界撑出滚动条造成抖动（tip-up/tip-left 由 ItemSelectPanel 按行列添加） */
+.icon-cell.tip-up .fast-tooltip:hover::after {
+    top: auto;
+    bottom: 100%;
+    margin-top: 0;
+    margin-bottom: var(--sp-2);
+}
+
+.icon-cell.tip-left .fast-tooltip:hover::after {
+    left: auto;
+    right: 0;
+}
+
 /* Bootstrap / react-bootstrap tooltip */
 .tooltip-inner {
     padding: var(--sp-1) var(--sp-3);

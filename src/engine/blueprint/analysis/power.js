@@ -17,7 +17,7 @@
  *    连接槽 13/15 上溯到顶层）。堆叠建筑顶层的水平位置与底层相同，仍用建造原点近似。
  */
 
-import {ANALYSIS_WARNING, LAB_ITEM_IDS} from './rules.js';
+import {ANALYSIS_WARNING, FRACTIONATOR_ITEM_ID, LAB_ITEM_IDS} from './rules.js';
 import {
     BLUEPRINT_GRID_METERS, BLUEPRINT_HEIGHT_METERS, POWER_SURFACE_RADIUS,
     planarToSurfaceChord,
@@ -300,8 +300,10 @@ function evaluateSpacing(graph, eastWestMeters, coverRadius, connectDistance) {
     const machineIndexes = new Set(graph.machines.keys());
     for (const machine of graph.machines.values()) addConsumer('machine', machine.index, machine.record);
     // 堆叠实验室的根层已聚合进 graph.machines；其余层仍是用电实体，补回消费者计数。
+    // 分馏塔组黑盒折叠同理：非根塔已删出 machines，但每台仍是独立用电实体。
     for (const building of graph.buildings) {
-        if (LAB_ITEM_IDS.includes(building.itemId) && !machineIndexes.has(building.index)) {
+        if ((LAB_ITEM_IDS.includes(building.itemId) || building.itemId === FRACTIONATOR_ITEM_ID)
+            && !machineIndexes.has(building.index)) {
             addConsumer('machine', building.index, building);
         }
     }

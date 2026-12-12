@@ -151,6 +151,25 @@ test('分拣器之间按原生动态拉伸盒互撞', () => {
         inserter(6, {from: 4, to: 2, x: 0.2, y: 0, x2: 0.2, y2: 10, distance: 3}),
     ]), {catalog});
     assert.ok(result.conflicts.some((entry) => entry.type === 'inserter-inserter'), JSON.stringify(result.conflicts));
+    // 冲突警告须带 indexes 供面板高亮定位（含冲突双方编号）
+    const conflictWarning = result.warnings.find((w) => w.code === ANALYSIS_WARNING.COLLISION_CONFLICT);
+    assert.ok(conflictWarning, JSON.stringify(result.warnings));
+    assert.ok(conflictWarning.indexes.includes(5) && conflictWarning.indexes.includes(6),
+        JSON.stringify(conflictWarning.indexes));
+});
+
+test('分馏塔直连带端口不误报侵占（黑盒折叠后按原塔连接豁免）', () => {
+    // 两塔成簇（3 的回流带喂 4），各自正面出带贴身叠在建造盒内——端口进塔合法
+    const result = analyzeCollision(graphOf([
+        {...machine(3, {itemId: 2314, x: 0, y: 0})},
+        {...machine(4, {itemId: 2314, x: 5, y: 0})},
+        belt(6, {x: 0, y: 0, parameters: [1121, 0], input: 3, inputFromSlot: 0}),
+        belt(5, {x: 5, y: 0, parameters: [1121, 0], input: 4, inputFromSlot: 0}),
+        belt(7, {x: 1, y: 0, parameters: [1120, 0], input: 3, inputFromSlot: 1, output: 8}),
+        belt(8, {x: 4, y: 0, parameters: [1120, 0], output: 4}),
+    ]), {catalog});
+    assert.ok(!result.conflicts.some((entry) => entry.type === 'belt-building'),
+        JSON.stringify(result.conflicts));
 });
 
 test('TooSteep：径向分量是 |Δz|/|seg|，水平带朝远离锚点方向走不误报', () => {
@@ -176,6 +195,11 @@ test('TooSteep：每格升 0.5 层 dot≈0.469 不报，每格升 1 层 dot≈0.
     ]), {catalog});
     const steepWarning = steep.warnings.find((w) => w.code === ANALYSIS_WARNING.BELT_TOO_STEEP);
     assert.ok(steepWarning, JSON.stringify(steep.warnings));
+    // 垂直建造科技满足该要求：作提示（AN_I + severity hint），不是警告
+    assert.equal(steepWarning.code, 'AN_I_BELT_TOO_STEEP');
+    assert.equal(steepWarning.severity, 'hint');
+    assert.ok(steepWarning.message.includes('垂直建造科技满足该建造要求'), steepWarning.message);
+    assert.deepEqual(steepWarning.indexes, [1]);
     const entry = steep.unverified.find((e) => e.reason === 'belt-too-steep');
     assert.ok(entry && Math.abs(entry.radialDot - 0.728) < 0.01, JSON.stringify(entry));
     // 陡坡条目不得计入「缺少碰撞数据」警告（此前 unverified 总数混计）

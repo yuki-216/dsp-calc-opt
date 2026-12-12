@@ -173,10 +173,22 @@ export function get_game_data(dataSourceName = "Vanilla") {
     })
     // 手动添加"电力"图标映射和网格位置（电力不在items数据中，但精灵图中有）
     data.item_icon_name["电力"] = "电力";
+    // 研究上传伪产物图标（研究行动态配方的产物名；图标回落矩阵研究站）
+    data.item_icon_name["研究上传"] = data.item_icon_name["矩阵研究站"];
     data.item_grid["电力"] = 2601; // 放在空闲位置
     // 发射伪项（图标由 ItemIcon 合成：源图标+设备角标）：网格位紧随电力（2602/2603）
     data.item_grid["太阳帆发射"] = 2602;
     data.item_grid["火箭发射"] = 2603;
+    // 六糖上传伪项（图标由 ItemIcon 合成：糖图标+研究站角标）：网格位 2604-2609
+    data.item_grid["电磁矩阵上传"] = 2604;
+    data.item_grid["能量矩阵上传"] = 2605;
+    data.item_grid["结构矩阵上传"] = 2606;
+    data.item_grid["信息矩阵上传"] = 2607;
+    data.item_grid["引力矩阵上传"] = 2608;
+    data.item_grid["宇宙矩阵上传"] = 2609;
+    for (const [uploadName, matrixName] of [['电磁矩阵上传', '电磁矩阵'], ['能量矩阵上传', '能量矩阵'], ['结构矩阵上传', '结构矩阵'], ['信息矩阵上传', '信息矩阵'], ['引力矩阵上传', '引力矩阵'], ['宇宙矩阵上传', '宇宙矩阵']]) {
+        data.item_icon_name[uploadName] = data.item_icon_name[matrixName];
+    }
     // 挖矿简化:统一"挖矿机"复用采矿机图标(采矿机/大型采矿机合并显示)
     data.item_icon_name["挖矿机"] = data.item_icon_name["采矿机"];
 
@@ -265,6 +277,36 @@ export function get_game_data(dataSourceName = "Vanilla") {
                 "占地": item?.Space || 0,
                 "发电功率": DEVICE_POWER_CONSUMPTION[name] || 0
             }]);
+        }
+    }
+    // 研究站工厂组（矩阵研究站/自演化研究站，两台实验室为一组）与研究上传合成配方：
+    // 仅供研究行设备等级/增产剂方案挂接（产物不入需求表，引擎惰性，如燃料配方的电力产物）。
+    {
+        const labFactories = [];
+        for (const name of ["矩阵研究站", "自演化研究站"]) {
+            const item = json_data.items.find(i => i.Name === name);
+            if (!item) continue;
+            labFactories.push({
+                "名称": name,
+                "耗能": item["WorkEnergyPerTick"] * 0.00006,
+                "待机耗能": (IDLE_ENERGY_PER_TICK[item.ID] || 0) * 0.00006,
+                "倍率": item["Speed"],
+                "占地": item["Space"],
+            });
+        }
+        if (labFactories.length > 0) {
+            data.factory_data.push(labFactories);
+            data.recipe_data.push({
+                "Type": 0,
+                "原料": {},
+                "产物": {"研究上传": 1},
+                "设施": data.factory_data.length - 1,
+                "时间": 1,
+                "增产": 2,
+                "行星基地": false,
+                "可采集": false,
+                "isResearchUpload": true,
+            });
         }
     }
     //proliferator_effect - 简化为4个等级（0=不使用，1=Mk.I，2=Mk.II，3=Mk.III）
@@ -502,12 +544,20 @@ export class GameInfo {
     constructor(game_data) {
         this.game_data = game_data;
         this.init_item_data();
-        this.all_target_items = uniq(this.game_data.recipe_data.flatMap(recipe => Object.keys(recipe["产物"])));
+        this.all_target_items = uniq(this.game_data.recipe_data.flatMap(recipe => Object.keys(recipe["产物"])))
+            .filter(name => name !== '研究上传');
         // 发射伪项纳入可选取目标（数据源含对应弹射物时）
         for (const [launchName, bulletName] of [['太阳帆发射', '太阳帆'], ['火箭发射', '小型运载火箭']]) {
             if (this.item_data[bulletName] && !this.all_target_items.includes(launchName)) {
                 this.all_target_items.push(launchName);
                 this.item_data[launchName] = [...this.item_data[bulletName]];
+            }
+        }
+        // 六糖上传伪项纳入可选取目标（数据源含对应矩阵时，与糖生产需求相互独立）
+        for (const [uploadName, matrixName] of [['电磁矩阵上传', '电磁矩阵'], ['能量矩阵上传', '能量矩阵'], ['结构矩阵上传', '结构矩阵'], ['信息矩阵上传', '信息矩阵'], ['引力矩阵上传', '引力矩阵'], ['宇宙矩阵上传', '宇宙矩阵']]) {
+            if (this.item_data[matrixName] && !this.all_target_items.includes(uploadName)) {
+                this.all_target_items.push(uploadName);
+                this.item_data[uploadName] = [...this.item_data[matrixName]];
             }
         }
         this.init_icon_layout();

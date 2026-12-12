@@ -1,1418 +1,1530 @@
 {
-  "accelerator-1": {
+  "X-ray": {
     "x": 0,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "accelerator-1": {
+    "x": 80,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
     "total_height": 1104
   },
   "accelerator-2": {
-    "x": 80,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "accelerator-3": {
     "x": 160,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "accumulator-full": {
+  "accelerator-3": {
     "x": 240,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "accumulator": {
+  "accumulator-full": {
     "x": 320,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "anti-matter": {
+  "accumulator": {
     "x": 400,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "antimatter-energy-fuel": {
+  "anti-matter": {
     "x": 480,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "assembler-1": {
+  "antimatter-energy-fuel": {
     "x": 560,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "assembler-2": {
+  "assembler-1": {
     "x": 640,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "assembler-3": {
+  "assembler-2": {
     "x": 720,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "assembler-4": {
+  "assembler-3": {
     "x": 800,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "bamboo-crystal": {
+  "assembler-4": {
     "x": 880,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "battle-base": {
+  "bamboo-crystal": {
     "x": 960,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "belt-1": {
+  "battle-base": {
     "x": 1040,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "belt-2": {
+  "belt-1": {
     "x": 1120,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "belt-3": {
+  "belt-2": {
     "x": 1200,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "bullet-alloy": {
+  "belt-3": {
     "x": 1280,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "bullet-titanium": {
+  "bullet-alloy": {
     "x": 1360,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "bullet": {
+  "bullet-titanium": {
     "x": 1440,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "c-matrix": {
+  "bullet": {
     "x": 1520,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "cannonball-alloy": {
+  "c-matrix": {
     "x": 1600,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "cannonball-cluster": {
+  "cannonball-alloy": {
     "x": 1680,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "cannonball": {
+  "cannonball-cluster": {
     "x": 1760,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "capsule-antimatter": {
+  "cannonball": {
     "x": 1840,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "capsule-energy": {
+  "capsule-antimatter": {
     "x": 1920,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "casimir-crystal": {
+  "capsule-energy": {
     "x": 2000,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "charging-pole": {
+  "casimir-crystal-lv2": {
     "x": 2080,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "chemical-plant-2": {
+  "casimir-crystal": {
     "x": 2160,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "chemical-plant": {
+  "charging-pole": {
     "x": 2240,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "circuit-board": {
+  "chemical-plant-2": {
     "x": 2320,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "coal-ore": {
+  "chemical-plant": {
     "x": 2400,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "copper-ore": {
+  "circuit-board": {
     "x": 2480,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "copper-plate": {
+  "coal-ore": {
     "x": 2560,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "crystal-rubber": {
+  "copper-ore": {
     "x": 2640,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "darkfog-lens": {
+  "copper-plate": {
     "x": 2720,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "delivery-drone": {
+  "crystal-rubber": {
     "x": 2800,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "delivery-machine": {
+  "darkfog-lens": {
     "x": 2880,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "deuterium-energy-fuel": {
+  "delivery-drone": {
     "x": 2960,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "deuterium": {
+  "delivery-machine": {
     "x": 3040,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "diamond-ore": {
+  "deuterium-energy-fuel": {
     "x": 3120,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "deuterium-formula": {
+    "x": 3200,
+    "y": 0,
+    "width": 73,
+    "height": 78,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "deuterium": {
+    "x": 3273,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "diamond-lv2": {
+    "x": 3353,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "diamond-ore": {
+    "x": 3433,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
     "total_height": 1104
   },
   "diamond": {
-    "x": 3200,
+    "x": 3513,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "dyson-sphere-component": {
-    "x": 3280,
+    "x": 3593,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "e-matrix": {
-    "x": 3360,
+    "x": 3673,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "electric-motor": {
-    "x": 3440,
+    "x": 3753,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "em-disturb": {
-    "x": 3520,
+    "x": 3833,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "em-rail-ejector": {
-    "x": 3600,
+    "x": 3913,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "em-suppress": {
-    "x": 3680,
+    "x": 3993,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "energy-exchanger": {
-    "x": 3760,
+    "x": 4073,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "energy-fragment": {
-    "x": 3840,
+    "x": 4153,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "engine": {
-    "x": 3920,
+    "x": 4233,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "explosive": {
-    "x": 4000,
+    "x": 4313,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fighter-laser": {
-    "x": 4080,
+    "x": 4393,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fighter-plasma": {
-    "x": 4160,
+    "x": 4473,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fighter-shield": {
-    "x": 4240,
+    "x": 4553,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fractal-silica": {
-    "x": 4320,
+    "x": 4633,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fractionator": {
-    "x": 4400,
+    "x": 4713,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "frame-material": {
-    "x": 4480,
+    "x": 4793,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fuel-plant": {
-    "x": 4560,
+    "x": 4873,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fuel-thruster": {
-    "x": 4640,
+    "x": 4953,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fusion-capacitor": {
-    "x": 4720,
+    "x": 5033,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fusion-power-station": {
-    "x": 4800,
+    "x": 5113,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "fusion-reactor": {
-    "x": 4880,
+    "x": 5193,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "g-matrix": {
-    "x": 4960,
+    "x": 5273,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "gas-hydrate": {
-    "x": 5040,
+    "x": 5353,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "gear-wheel": {
-    "x": 5120,
+    "x": 5433,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "geothermal-power-station": {
-    "x": 5200,
+    "x": 5513,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "glass": {
-    "x": 5280,
+    "x": 5593,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "graphene-lv2": {
+    "x": 5673,
+    "y": 0,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
     "total_height": 1104
   },
   "graphene": {
-    "x": 5360,
+    "x": 5753,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "graphite": {
-    "x": 5440,
+    "x": 5833,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "grating-ore": {
-    "x": 5520,
+    "x": 5913,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "gravity-lens": {
-    "x": 5600,
+    "x": 5993,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "hadron-collider": {
-    "x": 5680,
+    "x": 6073,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "high-explosive": {
-    "x": 5760,
+    "x": 6153,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "hydrogen-energy-fuel": {
-    "x": 5840,
+    "x": 6233,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "hydrogen": {
-    "x": 5920,
+    "x": 6313,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "hyper-magnetism-ring": {
-    "x": 6000,
+    "x": 6393,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "i-matrix": {
-    "x": 6080,
+    "x": 6473,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "inserter-1": {
-    "x": 6160,
+    "x": 6553,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "inserter-2": {
-    "x": 6240,
+    "x": 6633,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "inserter-3": {
-    "x": 6320,
+    "x": 6713,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "inserter-4": {
-    "x": 6400,
+    "x": 6793,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "interstellar-logistic-station": {
-    "x": 6480,
+    "x": 6873,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "ion-thruster": {
-    "x": 6560,
+    "x": 6953,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "iron-ore": {
-    "x": 6640,
+    "x": 7033,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "iron-plate": {
-    "x": 6720,
+    "x": 7113,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "lab-2": {
-    "x": 6800,
+    "x": 7193,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "lab": {
-    "x": 6880,
+    "x": 7273,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "lighthouse": {
-    "x": 6960,
+    "x": 7353,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "logistic-drone": {
-    "x": 7040,
+    "x": 7433,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "logistic-station": {
-    "x": 7120,
+    "x": 7513,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "logistic-vessel": {
-    "x": 7200,
+    "x": 7593,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "mag-turbine": {
-    "x": 7280,
+    "x": 7673,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "magnet": {
-    "x": 7360,
+    "x": 7753,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "magnetism-wire": {
-    "x": 7440,
+    "x": 7833,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "memory": {
-    "x": 7520,
+    "x": 7913,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "micro-component": {
-    "x": 7600,
+    "x": 7993,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "mining-drill-mk2": {
-    "x": 7680,
+    "x": 8073,
     "y": 0,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "mining-drill": {
-    "x": 7760,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "missile-graviton": {
-    "x": 7840,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "missile-supersonic": {
-    "x": 7920,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "missile": {
-    "x": 8000,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "monitor": {
-    "x": 8080,
-    "y": 0,
-    "width": 80,
-    "height": 80,
-    "total_width": 8160,
-    "total_height": 1104
-  },
-  "mono-mag-ore": {
     "x": 0,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "nanotube": {
+  "missile-graviton": {
     "x": 80,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "negentropy": {
+  "missile-supersonic": {
     "x": 160,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "oil-extractor": {
+  "missile": {
     "x": 240,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "oil-refinery": {
+  "monitor": {
     "x": 320,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "oil": {
+  "mono-mag-ore": {
     "x": 400,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "orbital-collector": {
+  "nanotube-lv2": {
     "x": 480,
     "y": 80,
     "width": 80,
-    "height": 80,
-    "total_width": 8160,
+    "height": 79,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "orbital-substation": {
+  "nanotube": {
     "x": 560,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "partical-capacitor": {
+  "negentropy": {
     "x": 640,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "particle-explosive": {
+  "oil-extractor": {
     "x": 720,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "particle-wide-band": {
+  "oil-refinery": {
     "x": 800,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "photo-shifter": {
+  "oil": {
     "x": 880,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "photon-capacitor-full": {
+  "orbital-collector": {
     "x": 960,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "piler": {
+  "orbital-substation": {
     "x": 1040,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "plane-filter": {
+  "partical-capacitor-lv2": {
     "x": 1120,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "plant-fuel": {
+  "partical-capacitor": {
     "x": 1200,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "plasma-generator": {
+  "particle-explosive": {
     "x": 1280,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "plastic": {
+  "particle-wide-band": {
     "x": 1360,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "prism": {
+  "photo-shifter-lv2": {
     "x": 1440,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "processor": {
+  "photo-shifter": {
     "x": 1520,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "quantum-processor": {
+  "photon-capacitor-full": {
     "x": 1600,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "ray-receiver": {
+  "photon-formula": {
     "x": 1680,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "reassembler": {
+  "piler": {
     "x": 1760,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "refined-oil": {
+  "plane-filter": {
     "x": 1840,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "rocket": {
+  "plant-fuel": {
     "x": 1920,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "silicium-high-purity": {
+  "plasma-generator": {
     "x": 2000,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "silicium-ore": {
+  "plasma-refining": {
     "x": 2080,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "silicium-single-crystal": {
+  "plastic": {
     "x": 2160,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "silicon-neuron": {
+  "prism": {
     "x": 2240,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "smelter-2": {
+  "processor": {
     "x": 2320,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "smelter-3": {
+  "quantum-processor": {
     "x": 2400,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "smelter": {
+  "ray-receiver": {
     "x": 2480,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "solar-collector": {
+  "reassembler": {
     "x": 2560,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "solar-panel": {
+  "refined-oil": {
     "x": 2640,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "space-warper": {
+  "reforming-refine": {
     "x": 2720,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "splitter-4dir": {
+  "rocket": {
     "x": 2800,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "spray-coater": {
+  "silicium-high-purity-lv2": {
     "x": 2880,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "steel-plate": {
+  "silicium-high-purity": {
     "x": 2960,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "stone-brick": {
+  "silicium-ore": {
     "x": 3040,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "stone-ore": {
+  "silicium-single-crystal": {
     "x": 3120,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "storage-1": {
+  "silicon-neuron": {
     "x": 3200,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "storage-2": {
+  "smelter-2": {
     "x": 3280,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "storage-tank": {
+  "smelter-3": {
     "x": 3360,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "strange-matter-generator": {
+  "smelter": {
     "x": 3440,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "sulphuric-acid": {
+  "solar-collector": {
     "x": 3520,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "t-matrix": {
+  "solar-panel": {
     "x": 3600,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "terrain-tool": {
+  "space-warper-lv2": {
     "x": 3680,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "tesla-coil": {
+  "space-warper": {
     "x": 3760,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "titan-crystal": {
+  "splitter-4dir": {
     "x": 3840,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "titan-glass": {
+  "spray-coater": {
     "x": 3920,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "titanium-alloy": {
+  "steel-plate": {
     "x": 4000,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "titanium-ore": {
+  "stone-brick": {
     "x": 4080,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "titanium-plate": {
+  "stone-ore": {
     "x": 4160,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-cannon": {
+  "storage-1": {
     "x": 4240,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-disturb": {
+  "storage-2": {
     "x": 4320,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-gauss": {
+  "storage-tank": {
     "x": 4400,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-laser": {
+  "strange-matter-generator": {
     "x": 4480,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-missile": {
+  "sulphuric-acid": {
     "x": 4560,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
-  "turret-plasma-ground": {
+  "t-matrix": {
     "x": 4640,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "tech-3901": {
+    "x": 4720,
+    "y": 80,
+    "width": 59,
+    "height": 75,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "terrain-tool": {
+    "x": 4779,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "tesla-coil": {
+    "x": 4859,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "titan-crystal": {
+    "x": 4939,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "titan-glass": {
+    "x": 5019,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "titanium-alloy": {
+    "x": 5099,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "titanium-ore": {
+    "x": 5179,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "titanium-plate": {
+    "x": 5259,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-cannon": {
+    "x": 5339,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-disturb": {
+    "x": 5419,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-gauss": {
+    "x": 5499,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-laser": {
+    "x": 5579,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-missile": {
+    "x": 5659,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
+    "total_height": 1104
+  },
+  "turret-plasma-ground": {
+    "x": 5739,
+    "y": 80,
+    "width": 80,
+    "height": 80,
+    "total_width": 8153,
     "total_height": 1104
   },
   "turret-plasma": {
-    "x": 4720,
+    "x": 5819,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "turret-shield": {
-    "x": 4800,
+    "x": 5899,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "turret-signal": {
-    "x": 4880,
+    "x": 5979,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "u-matrix": {
-    "x": 4960,
+    "x": 6059,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "vertical-launching-silo": {
-    "x": 5040,
+    "x": 6139,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "virtual-energy-fuel": {
-    "x": 5120,
+    "x": 6219,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "virtual-particle": {
-    "x": 5200,
+    "x": 6299,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "warship-laser": {
-    "x": 5280,
+    "x": 6379,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "warship-plasma": {
-    "x": 5360,
+    "x": 6459,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "water-pump": {
-    "x": 5440,
+    "x": 6539,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "water": {
-    "x": 5520,
+    "x": 6619,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "wind-turbine": {
-    "x": 5600,
+    "x": 6699,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "wood": {
-    "x": 5680,
+    "x": 6779,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "伊卡洛斯": {
-    "x": 5760,
+    "x": 6859,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "电力": {
-    "x": 5840,
+    "x": 6939,
     "y": 80,
     "width": 1024,
     "height": 1024,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   },
   "行星基地": {
-    "x": 6864,
+    "x": 7963,
     "y": 80,
     "width": 80,
     "height": 80,
-    "total_width": 8160,
+    "total_width": 8153,
     "total_height": 1104
   }
 }

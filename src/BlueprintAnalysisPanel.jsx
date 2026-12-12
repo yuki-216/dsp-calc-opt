@@ -255,7 +255,7 @@ export default function BlueprintAnalysisPanel({blueprint, stationStackLayers, o
                                     <div className="text-muted">
                                         {machineRates.slice().sort((a, b) => a.rate - b.rate).slice(0, 10).map((machine) => (
                                             <span key={machine.index} className="me-3">
-                                                #{machine.index} 配方{machine.recipeId} {Math.round(machine.rate * 100)}%
+                                                #{machine.index} {machine.fractionator ? '重氢分馏' : `配方${machine.recipeId}`} {Math.round(machine.rate * 100)}%
                                             </span>
                                         ))}
                                     </div>

@@ -6,6 +6,7 @@ import {GAME_DATA_SOURCES, get_game_data} from './game_data';
 import {GameInfoContext, GameInfoSetterContext} from './contexts.jsx';
 import {persistSet, sandboxUrl} from './sandbox.js';
 import {LAUNCH_ITEMS} from './launch-rate';
+import {RESEARCH_UPLOAD_ITEMS} from './research-rate';
 
 // ========== ThemeContext ==========
 
@@ -64,7 +65,7 @@ export function IconStyles() {
     return <style>{styles}</style>;
 }
 
-function Icon({icon, size, mod}) {
+export function Icon({icon, size, mod}) {
     // 无图标可查（如增产等级为「无」时选项没有 item_icon）→ 不渲染，
     // 避免落入下方「?」缺图占位（那是给查不到图集条目的真缺图用的）
     if (!icon) return null;
@@ -116,13 +117,15 @@ export function ItemIcon({item, size, tooltip}) {
 
     let img;
     const launchSpec = LAUNCH_ITEMS[item];
-    if (launchSpec) {
+    const researchSpec = RESEARCH_UPLOAD_ITEMS[item];
+    const spec = launchSpec || researchSpec;
+    if (spec) {
         // 发射伪项图标：源物品图标 + 右下角设备图标贴图标记
         img = (
             <span className="position-relative d-inline-block" style={{lineHeight: 0}}>
-                <Icon icon={game_data?.item_icon_name?.[launchSpec.bulletName]} size={size} mod={mod}/>
-                <span style={{position: 'absolute', right: -3, bottom: -3, lineHeight: 0, background: 'rgba(0,0,0,0.45)', borderRadius: 4, padding: 1}}>
-                    <Icon icon={game_data?.item_icon_name?.[launchSpec.deviceName]} size={Math.max(12, Math.round(size * 0.4))} mod={mod}/>
+                <Icon icon={game_data?.item_icon_name?.[spec.bulletName || spec.matrixName]} size={size} mod={mod}/>
+                <span style={{position: 'absolute', right: -3, bottom: -3, lineHeight: 0}}>
+                    <Icon icon={game_data?.item_icon_name?.[spec.deviceName]} size={Math.max(12, Math.round(size * 0.4))} mod={mod}/>
                 </span>
             </span>
         );

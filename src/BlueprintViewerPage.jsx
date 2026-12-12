@@ -2,7 +2,7 @@ import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'rea
 import {FaArrowLeft, FaCubes} from 'react-icons/fa';
 import BlueprintPreviewPanel from './BlueprintPreviewPanel';
 import BlueprintRunGraph from './BlueprintRunGraph';
-import {ItemIcon} from './ui_components.jsx';
+import {Icon, ItemIcon} from './ui_components.jsx';
 import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
 import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
@@ -190,6 +190,13 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
         return {
             itemName: (id) => itemById.get(id)?.Name || ('#' + id),
             recipeName: (id) => recipeById.get(id)?.Name || null,
+            // 信号三段映射（SignalProtoSet）：<20000 物品、20000–39999 配方（-20000）、≥40000 科技（-40000）
+            hasRecipe: (id) => recipeById.has(id),
+            recipeIconName: (id) => recipeById.get(id)?.IconName || null,
+            recipeProductName: (id) => {
+                const pid = recipeById.get(id)?.Results?.[0];
+                return pid ? itemById.get(pid)?.Name || null : null;
+            },
             resolveIcon: (recipeId) => {
                 const productId = recipeById.get(recipeId)?.Results?.[0];
                 const iconKey = productId ? itemById.get(productId)?.IconName : null;
@@ -389,8 +396,16 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
 
     // 建筑类型统计（按数量降序取前 8，配合 id 便于核对蓝图构成）
     const blueprintIconIds = doc
-        ? (doc.envelopeFields || []).slice(2, 7).map((v) => parseInt(v, 10)).filter((id) => Number.isFinite(id) && id > 0)
+        ? (doc.envelopeFields || []).slice(2, 7).map((v) => parseInt(v, 10)).filter((id) =>
+            Number.isFinite(id) && id > 0
+            && (id >= 40000
+                || (id >= 20000 && id < 40000 && gameDataLookup.hasRecipe(id - 20000))
+                || gameDataLookup.itemName(id) !== `#${id}`))
         : [];
+    // 封面图标槽存 SignalId（SignalProtoSet.SignalId）：40000-59999 为科技图标（id-40000 为 TechProto.ID，
+    // 图标已补入图库 icon/<mod>/tech-<id>.png，如 43901=3901 研究速度）；已知的给名称，未知只显示编号。
+    const TECH_ICON_NAMES = {3901: '研究速度'};
+    const coverIconMod = game_info?.game_name || 'Vanilla';
     const itemCounts = doc
         ? Object.entries(doc.summary.itemCounts)
             .map(([id, count]) => ({id: Number(id), count}))
@@ -759,11 +774,35 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                     <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 8}}>
                                         {blueprintIconIds.length > 0 && (
                                             <div className="d-flex gap-1 flex-wrap">
-                                                {blueprintIconIds.map((iconId, i) => (
-                                                    <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.itemName(iconId)}>
-                                                        <ItemIcon item={gameDataLookup.itemName(iconId)} size={30}/>
-                                                    </span>
-                                                ))}
+                                                {blueprintIconIds.map((iconId, i) => {
+                                                    const techId = iconId >= 40000 ? iconId - 40000 : 0;
+                                                    const recipeId = iconId >= 20000 && iconId < 40000 ? iconId - 20000 : 0;
+                                                    if (techId > 0) {
+                                                        return (
+                                                            <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={TECH_ICON_NAMES[techId] || `科技 ${techId}`}>
+                                                                <Icon icon={`tech-${techId}`} size={40} mod={coverIconMod}/>
+                                                            </span>
+                                                        );
+                                                    }
+                                                    if (recipeId > 0) {
+                                                        const recipeIconName = gameDataLookup.recipeIconName(recipeId);
+                                                        const productName = gameDataLookup.recipeProductName(recipeId);
+                                                        const hasRecipeIcon = recipeIconName
+                                                            && (atlasVanilla[recipeIconName] || atlasGenesisBook[recipeIconName] || atlasOrbitalRing[recipeIconName]);
+                                                        return (
+                                                            <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.recipeName(recipeId) || productName || `配方 ${recipeId}`}>
+                                                                {hasRecipeIcon
+                                                                    ? <Icon icon={recipeIconName} size={40} mod={coverIconMod}/>
+                                                                    : (productName && <ItemIcon item={productName} size={40}/>)}
+                                                            </span>
+                                                        );
+                                                    }
+                                                    return (
+                                                        <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.itemName(iconId)}>
+                                                            <ItemIcon item={gameDataLookup.itemName(iconId)} size={40}/>
+                                                        </span>
+                                                    );
+                                                })}
                                             </div>
                                         )}
                                         <div>

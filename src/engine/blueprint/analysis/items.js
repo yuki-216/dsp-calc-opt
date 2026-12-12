@@ -12,6 +12,7 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
+    HYDROGEN_ITEM_ID, DEUTERIUM_ITEM_ID,
 } from './rules.js';
 import {stationRoleKind} from './graph.js';
 
@@ -210,7 +211,8 @@ export function resolveBeltItems(graph, ctx) {
 
         if (other.kind === 'machine') {
             const machine = graph.machines.get(other.index);
-            if (!machine) continue;
+            // 无端口的采集边界机不设配方约束（带链物品由标记/下游解析）
+            if (!machine || machine.extractorBoundary) continue;
             const beltToMachine = ins.from.kind === 'belt';
             const candidates = beltToMachine
                 ? machine.baseInputs.map((entry) => entry.itemId)
@@ -245,20 +247,27 @@ export function resolveBeltItems(graph, ctx) {
     // ---- 直接连接：机器 → 带 / 带 → 机器 ----
     for (const belt of graph.belts.values()) {
         const component = componentOf(belt.index);
-        if (belt.headSource?.kind === 'machine') {
-            const machine = graph.machines.get(belt.headSource.index);
-            if (machine) {
+        if (belt.headSource?.kind === 'machine' || belt.fractionatorPort) {
+            const machine = belt.headSource?.kind === 'machine' ? graph.machines.get(belt.headSource.index) : null;
+            if (belt.fractionatorPort || (machine && !machine.extractorBoundary)) {
+                // 分馏塔输出分正口（重氢）/侧口（回流氢）：graph 已按标记+连接槽位
+                // 定性写回 belt.fractionatorPort，候选据此收窄为单物品。
+                // 黑盒折叠后回流带头来源塔已删除，端口提示仍须生效（按提示约束，不依赖机器在册）
+                const portHint = belt.fractionatorPort;
+                const candidates = portHint
+                    ? [portHint === 'product' ? DEUTERIUM_ITEM_ID : HYDROGEN_ITEM_ID]
+                    : machine.baseOutputs.map((entry) => entry.itemId);
                 component.constraints.push({
                     source: 'recipe-output',
-                    machineIndex: machine.index,
+                    machineIndex: machine?.index ?? belt.headSource.index,
                     inserterIndex: null,
-                    candidates: new Set(machine.baseOutputs.map((entry) => entry.itemId)),
+                    candidates: new Set(candidates),
                 });
             }
         }
         if (belt.downstream?.kind === 'machine') {
             const machine = graph.machines.get(belt.downstream.index);
-            if (machine) {
+            if (machine && !machine.extractorBoundary) {
                 component.constraints.push({
                     source: 'recipe-input',
                     machineIndex: machine.index,

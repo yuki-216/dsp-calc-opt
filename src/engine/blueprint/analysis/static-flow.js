@@ -18,6 +18,8 @@
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
     MAX_STACK_LAYERS, PRODUCTION_MODE, PROLIFERATOR_EFFECTS, PROLIFERATOR_SPRAY_TIMES, launchAccMilli,
+    HYDROGEN_ITEM_ID, DEUTERIUM_ITEM_ID, FRACTIONATOR_IDLE_KW, FRACTIONATOR_POWER_RATIO,
+    LAUNCH_INC_ABILITY, beltPhysicalSpeed, fractionatorSteadyRates,
 } from './rules.js';
 import {advanceCell, headState, indexBeltDevices} from './stacking.js';
 import {buildRunGraph} from './run-graph.js';
@@ -69,7 +71,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
     });
 
     const devices = indexBeltDevices(graph);
-    const order = topoOrder(runs);
+    const order = topoOrder(runs, graph);
     computeCellStates(order, runs, devices, graph, stationStackLayers(options));
 
     const specs = collectMachinePorts(graph, beltItems, runOfBelt);
@@ -90,6 +92,29 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         if (downstream?.kind !== 'belt') continue;
         const target = runOfBelt.get(downstream.index);
         if (target && target.runId !== run.id) run.mergeTargetRunId = target.runId;
+    }
+
+    // 外部供料运力上限（分析图外部节点铭牌）：塔/仓/采集出带与无头供料带的
+    // 物理运力（带速 × 层数，塔出带含集装层数，已在 cellStates 计入）按物品求和。
+    // 并带/转送 run 的外部份额由其上游供料 run 计入，不在此重复计。
+    const externalCapacity = new Map();
+    const externalSupplyRuns = new Map();
+    for (const run of runs) {
+        const supply = run.head.kind === 'station' || run.head.kind === 'storage'
+            || run.head.kind === 'extractor' || (run.head.kind === 'external' && !run.hasProducer);
+        if (!supply) continue;
+        const capacity = run.cellStates[0]?.capacity || 0;
+        if (capacity > 0) {
+            externalCapacity.set(run.itemId, (externalCapacity.get(run.itemId) || 0) + capacity);
+        }
+        // 逐带明细（外部卡悬浮提示用）：链首带号 + 运力 + 本带实供量（分段归属
+        // 消耗量；链首流量含按满额需求分配的回压滞留，不代表实供）
+        if (!externalSupplyRuns.has(run.itemId)) externalSupplyRuns.set(run.itemId, []);
+        externalSupplyRuns.get(run.itemId).push({
+            belt: run.cells[0]?.index ?? run.id,
+            capacity,
+            flow: flow.supplyAttribution?.get(run.id) || 0,
+        });
     }
 
     return {
@@ -125,7 +150,7 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
         // toRunId, toCellIndex}`。堵塞模式按它逐件搬运（源带抓一件、目标带收一件），
         // capacity 是分拣器运力，这是分带的**注入速率**，不是按需求值。
         beltTransfers: events.transferLinks || [],
-        runGraph: buildRunGraph({graph, flow, items: options.items || null, effects}),
+        runGraph: buildRunGraph({graph, flow, items: options.items || null, effects, externalCapacity, externalSupplyRuns}),
         machineRates: [...graph.machines.values()].map((machine) => {
             const effect = effects.get(machine.index);
             return {
@@ -138,6 +163,18 @@ export function solveStaticFlow(graph, beltItems, sprayInfo, options = {}) {
                 stackIndexes: machine.stackIndexes || [machine.index],
                 productionMode: machine.productionMode,
                 sprayEffected: effect?.sprayEffected ?? false,
+                upload: !!machine.upload,
+                extractorBoundary: !!machine.extractorBoundary,
+                inputSpray: effect?.inputSpray || [],
+                partialSpray: effect?.partialSpray || false,
+                // 分馏塔稳态诊断（层高/概率/吞吐/满功率耗电）与按执行率折算的平均功率：
+                // 游戏功率随缓冲存量变化，低执行率时按待机↔满功率线性插值近似（近似口径）
+                fractionator: effect?.fractionator || null,
+                powerKw: effect?.fractionator
+                    ? Math.round((machine.rate > 0
+                        ? FRACTIONATOR_IDLE_KW + (effect.fractionator.powerKwFull - FRACTIONATOR_IDLE_KW) * Math.min(1, machine.rate)
+                        : FRACTIONATOR_IDLE_KW) * 10) / 10
+                    : undefined,
                 inputs: effect?.fullInputs ?? new Map(),
                 outputs: effect?.fullOutputs ?? new Map(),
             };
@@ -199,6 +236,8 @@ function buildRuns(graph, beltItems) {
             externalKind: null,
             hasProducer: false,
             mergePredecessorRuns: [],
+            mergeStraightRunId: null,
+            flowSegments: [],
             transferHeadEdges: [],
             transferSources: [],
             transferOut: new Map(),
@@ -235,17 +274,24 @@ function buildRuns(graph, beltItems) {
     }));
     for (const run of runs) {
         if (run.head.kind === 'merge') {
-            run.mergePredecessorRuns = [...new Set(run.head.upstreamBelts.map((index) => runIdOfBelt.get(index)))];
+            run.mergePredecessorRuns = orderMergePredecessors(
+                [...new Set(run.head.upstreamBelts.map((index) => runIdOfBelt.get(index)))],
+                run, runs,
+            );
         }
         for (const belt of run.cells) {
-            if (belt.headSource?.kind === 'machine') run.hasProducer = true;
+            // 簇内回流带头来源是已被折叠的成员塔、不产生流量事件，不计生产者
+            // （否则含外部供带的链 run 会被误判自产、链首外部供流被判 0）
+            if (belt.headSource?.kind === 'machine' && !belt.fractionatorInternal) run.hasProducer = true;
         }
     }
     for (const ins of graph.inserters.values()) {
         if (ins.invalid) continue;
         if (ins.from.kind === 'machine' && ins.to.kind === 'belt') {
             const runId = runIdOfBelt.get(ins.to.index);
-            if (runId !== undefined) runs[runId].hasProducer = true;
+            if (runId !== undefined && !graph.belts.get(ins.to.index)?.fractionatorInternal) {
+                runs[runId].hasProducer = true;
+            }
         }
     }
     // 带↔带分拣器把“生产者供料”状态传下去，否则输出末端会被误判成外部输入链。
@@ -323,13 +369,63 @@ function describeHead(belt, graph) {
         };
     }
     if (source.kind === 'storage') return {kind: 'storage', storageIndex: source.index};
-    if (source.kind === 'machine') return {kind: 'machine', machineIndex: source.index};
+    if (source.kind === 'machine') {
+        // 无配方采集设备边界机：链首按外部供给处理（见 headFlow）
+        return graph.machines.get(source.index)?.extractorBoundary
+            ? {kind: 'extractor', machineIndex: source.index}
+            : {kind: 'machine', machineIndex: source.index};
+    }
     if (source.kind === 'splitter') return {kind: 'splitter', splitterIndex: source.index};
     if (source.kind === 'dispenser') return {kind: 'dispenser', dispenserIndex: source.index};
     return {kind: 'external', beltIndex: belt.index};
 }
 
-function topoOrder(runs) {
+/**
+ * 并带前驱按游戏并带优先级排序：直行支路最前（其流量先被下游消耗，拐弯支路只补缺口）。
+ * 直行支路判定：上游带尾格 outputToSlot === 1（与汇合带头格共线直入的槽位，槽位由图构建
+ * 阶段校验唯一）；无 slot 1 时用几何：上游尾格→汇合头格走向与汇合带头格 yaw 航向的
+ * 点积最大且 > 0.9 者。其余按槽位升序、再按 run id 升序（确定性）。
+ */
+function orderMergePredecessors(predecessorIds, run, runs) {
+    if (predecessorIds.length < 2) return predecessorIds;
+    const slotOf = (predId) => {
+        const cells = runs[predId]?.cells || [];
+        const tail = cells[cells.length - 1];
+        return tail?.record?.outputToSlot ?? 0;
+    };
+    let straightId = null;
+    for (const predId of predecessorIds) {
+        if (slotOf(predId) === 1) { straightId = predId; break; }
+    }
+    if (straightId === null) {
+        const headRec = run.cells[0]?.record;
+        if (headRec?.localOffset) {
+            const yaw = (headRec.yaw || 0) * Math.PI / 180;
+            const headDir = {x: Math.sin(yaw), y: Math.cos(yaw)};
+            let bestDot = 0.9;
+            for (const predId of predecessorIds) {
+                const cells = runs[predId]?.cells || [];
+                const tailRec = cells[cells.length - 1]?.record;
+                if (!tailRec?.localOffset) continue;
+                const dx = headRec.localOffset.x - tailRec.localOffset.x;
+                const dy = headRec.localOffset.y - tailRec.localOffset.y;
+                const len = Math.hypot(dx, dy);
+                if (len < 1e-9) continue;
+                const dot = (dx / len) * headDir.x + (dy / len) * headDir.y;
+                if (dot > bestDot) { bestDot = dot; straightId = predId; }
+            }
+        }
+    }
+    run.mergeStraightRunId = straightId;
+    if (straightId === null) return predecessorIds;
+    return [
+        straightId,
+        ...predecessorIds.filter((id) => id !== straightId)
+            .sort((a, b) => (slotOf(a) - slotOf(b)) || (a - b)),
+    ];
+}
+
+function topoOrder(runs, graph = null) {
     const state = new Array(runs.length).fill(0);
     const order = [];
     const visit = (run) => {
@@ -341,7 +437,14 @@ function topoOrder(runs) {
         }
         if (state[run.id] === 2) return;
         state[run.id] = 1;
-        for (const predecessor of run.mergePredecessorRuns) visit(runs[predecessor]);
+        // 分馏塔回流链排在同汇合的其他前置链之前处理：外部补料缺口按本轮回流量算
+        // （见 headFlow），回流链后处理会吃到上一轮尾流、瞬时缺口让塔执行率被误降且
+        // 迭代只降不升无法恢复。四塔环上曾实测：新鲜带序号小于回流带时 310 被误降到 0.9901。
+        const predecessors = [...run.mergePredecessorRuns].sort((a, b) => {
+            const rank = (id) => (graph && isFractionatorReturnRun(runs[id], runs, graph) ? 1 : 0);
+            return rank(b) - rank(a);
+        });
+        for (const predecessor of predecessors) visit(runs[predecessor]);
         for (const edge of run.transferHeadEdges || []) visit(runs[edge.sourceRunId]);
         state[run.id] = 2;
         order.push(run);
@@ -511,6 +614,8 @@ function collectMachinePorts(graph, beltItems, runOfBelt) {
             if (!beltSide) continue;
             const machine = graph.machines.get(other.index);
             if (!machine) continue;
+            // 采集边界机无配方端口：跳过产物/原料校验，链首外部供给在 headFlow 处理
+            if (machine.extractorBoundary) continue;
             const spec = ensure(machine);
             const beltToMachine = ins.from.kind === 'belt';
             const itemId = ins.filterId || beltItem;
@@ -664,27 +769,362 @@ function collectMachineLinks(graph, specs, items) {
 }
 
 /**
+ * 分馏塔全负荷速率（稳态合成机，不走通用增产剂乘区）：
+ * 吞吐由输入带格的实际层数定（1800·layers），成功概率由该格喷涂等级定
+ * （accTableMilli 加成，见 rules.fractionatorSteadyRates）。流量恒按毛流建模：
+ * 输入 R、回流氢 (1−p)·R 外排——回流在环内循环时由求解迭代自然闭合
+ * （外部补料在 headFlow 按缺口供给），不做剪断净化。
+ * 输入点取直连输入带尾格（游戏实际接法，无分拣器），分拣器供料的蓝图同样支持；
+ * 多个输入点取带号最小者（确定性，混合层高不做加权）。
+ */
+function fractionatorEffect(graph, machine, specs, runs) {
+    const inputBeltIndexes = [...(machine.inputBeltIndexes || [])];
+    const spec = specs.get(machine.index);
+    for (const point of spec?.inputs.get(HYDROGEN_ITEM_ID)?.points || []) {
+        const belt = runs[point.runId]?.cells?.[point.cellIndex];
+        if (belt && !inputBeltIndexes.includes(belt.index)) inputBeltIndexes.push(belt.index);
+    }
+    inputBeltIndexes.sort((a, b) => a - b);
+    let layers = 1;
+    let sprayLevel = 0;
+    if (inputBeltIndexes.length > 0) {
+        const target = inputBeltIndexes[0];
+        let found = false;
+        for (const run of runs) {
+            if (found) break;
+            // 直连输入带在 run 尾、格状态即带尾状态；分拣器取料点取该格状态
+            const cellIndex = run.cells.findIndex((belt) => belt.index === target);
+            if (cellIndex >= 0) {
+                const state = run.cellStates?.[cellIndex];
+                layers = state?.layers ?? 1;
+                sprayLevel = state?.sprayLevel ?? 0;
+                found = true;
+            }
+        }
+    }
+    const rates = fractionatorSteadyRates({layers, sprayLevel});
+    const fullInputs = new Map([[HYDROGEN_ITEM_ID, rates.inputPerMinute]]);
+    const fullOutputs = new Map([
+        [DEUTERIUM_ITEM_ID, rates.deuteriumPerMinute],
+        [HYDROGEN_ITEM_ID, rates.returnedPerMinute],
+    ]);
+    return {
+        fullInputs,
+        fullOutputs,
+        sprayEffected: sprayLevel > 0,
+        inputSpray: [{itemId: HYDROGEN_ITEM_ID, sprayed: sprayLevel > 0}],
+        partialSpray: false,
+        fractionator: {...rates},
+    };
+}
+
+/**
+ * 分馏塔组黑盒铭牌：内部简化迭代只算全组最大重氢产出 Dmax，对外恒为单输出
+ * （耗氢 = Dmax、产重氢 = Dmax），环内回流不进产出统计。逐塔输入层高/喷涂取
+ * 输入带格状态（堆叠传播已含集装机翻倍与转送继承）；
+ * 外部补氢上限 = 各供料带容量（物理带速 × 格层高）与分拣器供料运力之和，
+ * 再受注入点带余量约束；无回流口或无重氢口的塔稳态停转（该塔 R=0）。
+ */
+function fractionatorClusterEffect(graph, machine, specs, runs) {
+    const cluster = machine.fractionatorCluster;
+    const posOf = new Map();
+    runs.forEach((run) => run.cells.forEach((belt, cellIndex) => posOf.set(belt.index, {runId: run.id, cellIndex})));
+    const stateAt = (beltIndex) => {
+        const p = posOf.get(beltIndex);
+        return p ? runs[p.runId].cellStates?.[p.cellIndex] ?? null : null;
+    };
+    const spec = specs.get(machine.index);
+    const infos = cluster.members.map((idx) => {
+        const info = cluster.memberInfo[idx];
+        const inputIdx = info.inputBeltIndexes.find((bi) => graph.belts.get(bi)?.downstream?.index === idx)
+            ?? info.inputBeltIndexes[0] ?? null;
+        const st = inputIdx != null ? stateAt(inputIdx) : null;
+        const belt = inputIdx != null ? graph.belts.get(inputIdx) : null;
+        let layers = st?.layers ?? 1;
+        let sprayLevel = st?.sprayLevel ?? 0;
+        let makeupCap = 0;
+        let feedWeighted = 0;
+        for (const bi of info.inputBeltIndexes) {
+            const b = graph.belts.get(bi);
+            if (!b || b.fractionatorInternal) continue;
+            const capB = beltPhysicalSpeed(b.level) * (stateAt(bi)?.layers ?? 1);
+            makeupCap += capB;
+            feedWeighted += capB * (stateAt(bi)?.layers ?? 1);
+        }
+        const feedLayers = makeupCap > 0 ? feedWeighted / makeupCap : layers;
+        // 分拣器供料（注册在簇根上）：补量上限按分拣器运力计，层高回落到取料格状态
+        if (idx === machine.index) {
+            const rootInputs = spec?.inputs.get(HYDROGEN_ITEM_ID);
+            for (const point of rootInputs?.points || []) {
+                makeupCap += point.capacity;
+                const pst = runs[point.runId]?.cellStates?.[point.cellIndex];
+                feedWeighted += point.capacity * (pst?.layers ?? 1);
+                if (inputIdx == null) {
+                    layers = pst?.layers ?? layers;
+                    sprayLevel = pst?.sprayLevel ?? sprayLevel;
+                }
+            }
+            makeupCap += rootInputs?.directCapacity || 0;
+        }
+        const hasProductPort = info.productBeltIndexes.length > 0
+            || (idx === machine.index && ((spec?.outputs.get(DEUTERIUM_ITEM_ID)?.points?.length || 0) > 0
+                || (spec?.outputs.get(DEUTERIUM_ITEM_ID)?.directCapacity || 0) > 0));
+        return {
+            index: idx,
+            layers,
+            feedLayers,
+            feedWeighted,
+            whiteCap: 0,
+            physInput: belt ? beltPhysicalSpeed(belt.level) : 1800,
+            sprayLevel,
+            p: 0.01 * (1 + launchAccMilli(sprayLevel)),
+            beltCap: belt ? beltPhysicalSpeed(belt.level) * layers : 1800 * layers,
+            makeupCap,
+            blocked: info.returnBeltIndexes.length === 0 || !hasProductPort,
+        };
+    });
+    // 白抓/普通分拣器向簇内回流带补氢：落点在内部链上任意带时，下游塔得补氢上限
+    // （源带在簇外才计补量；源带在簇内属内部搬运，只按恢复层高计、不重复计补量）。
+    // 落点塔由沿带链下游走到塔确定（落点不必是末端输入带）。
+    for (const ins of graph.inserters.values()) {
+        if (ins.invalid || ins.from?.kind !== 'belt' || ins.to?.kind !== 'belt') continue;
+        const toBelt = graph.belts.get(ins.to.index);
+        if (!toBelt?.fractionatorInternal) continue;
+        let cursor = toBelt;
+        let targetIdx = null;
+        const seenB = new Set();
+        while (cursor && !seenB.has(cursor.index)) {
+            seenB.add(cursor.index);
+            const down = cursor.downstream;
+            if (down?.kind === 'machine') {
+                targetIdx = down.index;
+                break;
+            }
+            if (down?.kind !== 'belt') break;
+            cursor = graph.belts.get(down.index);
+        }
+        const target = infos.find((t) => t.index === targetIdx);
+        if (!target) continue;
+        const sourceBelt = graph.belts.get(ins.from.index);
+        if (sourceBelt?.fractionatorInternal) continue;
+        const sourceLayers = stateAt(ins.from.index)?.layers ?? 1;
+        const sourceCap = sourceBelt ? beltPhysicalSpeed(sourceBelt.level) * sourceLayers : 0;
+        // 白抓插放是往现有货载上顶格（不新增货载，直到缺口填满才开新摞），
+        // 补量单独记账、混合时按「先填缺口、余量开新摞」处理，与直供带分开
+        target.whiteCap += Math.min(ins.capacityPerMinute || 0, sourceCap);
+    }
+    // 带↔带并带直入回流链（无分拣器）：供带尾指向链上带时，其运力计入沿链
+    // 下游塔的补氢上限（与直供带同口径，按供带格层高成摞）
+    for (const belt of graph.belts.values()) {
+        if (belt.fractionatorInternal) continue;
+        if (belt.downstream?.kind !== 'belt') continue;
+        const targetBelt = graph.belts.get(belt.downstream.index);
+        if (!targetBelt?.fractionatorInternal) continue;
+        let cursor = targetBelt;
+        let targetIdx = null;
+        const seenB = new Set();
+        while (cursor && !seenB.has(cursor.index)) {
+            seenB.add(cursor.index);
+            const down = cursor.downstream;
+            if (down?.kind === 'machine') {
+                targetIdx = down.index;
+                break;
+            }
+            if (down?.kind !== 'belt') break;
+            cursor = graph.belts.get(down.index);
+        }
+        const target = infos.find((t) => t.index === targetIdx);
+        if (!target) continue;
+        const layers = stateAt(belt.index)?.layers ?? 1;
+        const capB = beltPhysicalSpeed(belt.level) * layers;
+        target.makeupCap += capB;
+        target.feedWeighted += capB * layers;
+    }
+    for (const t of infos) {
+        if (t.makeupCap > 0) t.feedLayers = t.feedWeighted / t.makeupCap;
+    }
+    const posByTower = new Map(infos.map((t, i) => [t.index, i]));
+    // 逐边恢复标记：集装机在回流链上（graph.pilers 贴靠链上带）或白抓落点在链上
+    const edgeRestore = cluster.edges.map((e) => {
+        const chainSet = new Set(e.chain || []);
+        for (const piler of graph.pilers.values()) {
+            if (chainSet.has(piler.attachedBelt)) return true;
+        }
+        for (const ins of graph.inserters.values()) {
+            if (!ins.invalid && ins.to?.kind === 'belt' && chainSet.has(ins.to.index)) return true;
+        }
+        return false;
+    });
+    const layersArr = infos.map((t) => t.layers);
+    let R = infos.map((t) => (t.blocked ? 0 : Math.min(1800 * t.layers, t.beltCap)));
+    let ret = R.map((r, i) => r * (1 - infos[i].p));
+    // 高斯-塞德尔扫掠顺序：从有外部补氢的塔出发沿喂入边传播（Jacobi 同步更新在
+    // ceil() 层高下会出现双周期振荡：28 塔环实测层高 4/2 交替假象）
+    const sweepOrder = [];
+    {
+        const seenT = new Set();
+        const queue = infos.filter((t) => t.makeupCap > 0).map((t) => t.index);
+        while (queue.length > 0) {
+            const idx = queue.shift();
+            if (seenT.has(idx)) continue;
+            seenT.add(idx);
+            sweepOrder.push(posByTower.get(idx));
+            for (const e of cluster.edges) {
+                if (e.from === idx && !seenT.has(e.to)) queue.push(e.to);
+            }
+        }
+        for (let i = 0; i < infos.length; i++) {
+            if (!seenT.has(infos[i].index)) sweepOrder.push(i);
+        }
+    }
+    const wUseArr = infos.map(() => 0);
+    const totalMakeupCap = infos.reduce((a, t) => a + t.makeupCap + (t.whiteCap || 0), 0);
+    if (totalMakeupCap <= 0) {
+        // 无任何外部补氢源：环内守恒 ΣR=(1−p)ΣR 只许零解（有限步衰减残留不是稳态）
+        R = infos.map(() => 0);
+        ret = R.slice();
+    }
+    for (let iter = 0; totalMakeupCap > 0 && iter < 500; iter++) {
+        let changed = 0;
+        for (const i of sweepOrder) {
+            const t = infos[i];
+            if (t.blocked) {
+                changed = Math.max(changed, Math.abs(R[i]));
+                R[i] = 0;
+                ret[i] = 0;
+                continue;
+            }
+            let retIn = 0;
+            let retCargosIn = 0;
+            cluster.edges.forEach((e, ei) => {
+                if (e.to !== t.index) return;
+                const from = posByTower.get(e.from);
+                if (from === undefined) return;
+                const sOut = edgeRestore[ei]
+                    ? 4
+                    : Math.max(1, Math.min(4, Math.ceil(layersArr[from] - 0.1)));
+                retIn += ret[from];
+                retCargosIn += sOut > 0 ? ret[from] / sOut : 0;
+            });
+            // 白抓补量优先（填现有货载缺口、不增货载），余量开新摞；直供带按其层高成摞混入。
+            // 层高弛豫 0.5：注入塔混合与 cap 互为因果，直接迭代会双周期振荡。
+            const physIn = t.physInput || 1800;
+            const capNow = Math.min(1800 * layersArr[i], physIn * layersArr[i]);
+            const headroomNow = Math.max(0, physIn * layersArr[i] - retIn);
+            const wUse = Math.max(0, Math.min(t.whiteCap || 0, capNow - retIn, headroomNow));
+            wUseArr[i] = wUse;
+            const dUse = Math.max(0, Math.min(t.makeupCap, capNow - retIn - wUse, headroomNow - wUse));
+            const capped = Math.min(capNow, retIn + wUse + dUse);
+            const deficit = Math.max(0, retCargosIn * 4 - retIn);
+            const overflow = Math.max(0, wUse - deficit);
+            const totItems = retIn + wUse + dUse;
+            const totCargos = retCargosIn + overflow / 4 + (dUse > 0 && t.feedLayers > 0 ? dUse / t.feedLayers : 0);
+            const sNew = totItems > 0 && totCargos > 0 ? totItems / totCargos : layersArr[i];
+            const sClamped = Math.max(1, Math.min(4, layersArr[i] + 0.5 * (sNew - layersArr[i])));
+            changed = Math.max(changed, Math.abs(capped - R[i]), Math.abs(sClamped - layersArr[i]) * 1800);
+            R[i] = capped;
+            layersArr[i] = sClamped;
+            ret[i] = capped * (1 - t.p);
+        }
+        if (changed < 1e-7) break;
+    }
+    // 簇内回流带理论流量（预览货物动画用）：链上每带 = 上游塔回流量，
+    // 外部补氢落点之后的带再叠加该塔白抓补量；analyze 按簇执行率缩放后写入诊断
+    cluster.edges.forEach((e, ei) => {
+        const from = posByTower.get(e.from);
+        const to = posByTower.get(e.to);
+        if (from === undefined || to === undefined) return;
+        const sOut = edgeRestore[ei]
+            ? 4
+            : Math.max(1, Math.min(4, Math.ceil(layersArr[from] - 0.1)));
+        const dropPositions = [];
+        for (const ins of graph.inserters.values()) {
+            if (ins.invalid || ins.from?.kind !== 'belt' || ins.to?.kind !== 'belt') continue;
+            const srcBelt = graph.belts.get(ins.from.index);
+            if (srcBelt?.fractionatorInternal) continue;
+            const dp = (e.chain || []).indexOf(ins.to.index);
+            if (dp >= 0) dropPositions.push(dp);
+        }
+        (e.chain || []).forEach((bi, idx2) => {
+            const b = graph.belts.get(bi);
+            if (!b) return;
+            let f = ret[from];
+            if (dropPositions.some((dp) => idx2 >= dp)) f += wUseArr[to] || 0;
+            b.theoreticalFlow = Math.max(b.theoreticalFlow || 0, f);
+            b.theoreticalLayers = Math.max(b.theoreticalLayers || 0, sOut);
+        });
+    });
+    const Dmax = infos.reduce((sum, t, i) => sum + t.p * R[i], 0);
+    const sumR = R.reduce((a, r) => a + r, 0);
+    const sAvg = sumR > 0 ? infos.reduce((a, t, i) => a + R[i] * layersArr[i], 0) / sumR : 1;
+    const maxSpray = infos.reduce((a, t) => Math.max(a, t.sprayLevel), 0);
+    // 簇功率 = 逐塔之和（每塔以其尝试率 R_i 计缓冲件数 R_i/60）
+    const powerKwFull = Dmax > 0
+        ? infos.reduce((sum, t, i) => sum
+            + 720 * FRACTIONATOR_POWER_RATIO[LAUNCH_INC_ABILITY[t.sprayLevel]]
+                * (1 + Math.max(0, R[i] / 60 - 30) / 20), 0)
+        : FRACTIONATOR_IDLE_KW;
+    const fullInputs = new Map();
+    const fullOutputs = new Map();
+    if (Dmax > 0) {
+        fullInputs.set(HYDROGEN_ITEM_ID, Dmax);
+        fullOutputs.set(DEUTERIUM_ITEM_ID, Dmax);
+    }
+    const allSprayed = infos.length > 0 && infos.every((t) => t.sprayLevel > 0);
+    return {
+        fullInputs,
+        fullOutputs,
+        sprayEffected: allSprayed && Dmax > 0,
+        inputSpray: [{itemId: HYDROGEN_ITEM_ID, sprayed: allSprayed}],
+        partialSpray: false,
+        fractionator: {
+            cluster: true,
+            groupId: cluster.groupId,
+            Dmax,
+            towers: infos.map((t, i) => ({index: t.index, R: R[i], D: t.p * R[i], s: layersArr[i], p: t.p})),
+            layers: sAvg,
+            sprayLevel: maxSpray,
+            prob: sumR > 0 ? Dmax / sumR : 0,
+            throughputPerMinute: sumR,
+            deuteriumPerMinute: Dmax,
+            returnedPerMinute: 0,
+            netHydrogenPerMinute: Dmax,
+            powerKwFull,
+        },
+    };
+}
+
+/**
  * 机器全负荷速率与喷涂效果；sprayed 依据输入端口所在带格的喷涂状态。
  */
 function prepareMachineRates(graph, specs, sprayInfo, runs) {
     const effects = new Map();
     for (const machine of graph.machines.values()) {
+        if (machine.fractionatorCluster) {
+            effects.set(machine.index, fractionatorClusterEffect(graph, machine, specs, runs));
+            continue;
+        }
+        if (machine.fractionator) {
+            effects.set(machine.index, fractionatorEffect(graph, machine, specs, runs));
+            continue;
+        }
         const spec = specs.get(machine.index) || {inputs: new Map(), outputs: new Map()};
         let sprayed = machine.baseInputs.length > 0;
+        const inputSpray = [];
         for (const entry of machine.baseInputs) {
             const port = spec.inputs.get(entry.itemId);
-            if (!port || port.points.length === 0) {
-                sprayed = false;
-                break;
-            }
-            for (const point of port.points) {
-                const state = runs[point.runId]?.cellStates[point.cellIndex];
-                if (!state || state.sprayLevel <= 0) {
-                    sprayed = false;
-                    break;
+            let entrySprayed = !!port && port.points.length > 0;
+            if (entrySprayed) {
+                for (const point of port.points) {
+                    const state = runs[point.runId]?.cellStates[point.cellIndex];
+                    if (!state || state.sprayLevel <= 0) {
+                        entrySprayed = false;
+                        break;
+                    }
                 }
             }
-            if (!sprayed) break;
+            inputSpray.push({itemId: entry.itemId, sprayed: entrySprayed});
+            if (!entrySprayed) sprayed = false;
         }
 
         const mode = machine.productionMode;
@@ -693,7 +1133,7 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
         let effectApplied = false;
         // 原料全部被喷涂才有增产等级（游戏取所有原料增产等级的最小值）；
         // 模式只有加速/额外产出两种，没有“未启用”
-        if (sprayed && sprayInfo.level > 0) {
+        if (sprayed && sprayInfo.level > 0 && !machine.upload) {
             const effect = PROLIFERATOR_EFFECTS[sprayInfo.level];
             if (mode === PRODUCTION_MODE.SPEED) {
                 speedMultiplier = effect.speed;
@@ -720,7 +1160,9 @@ function prepareMachineRates(graph, specs, sprayInfo, runs) {
             const rate = entry.perCraft * machine.craftsPerMinute * speedMultiplier * productMultiplier;
             if (rate > 0) fullOutputs.set(entry.itemId, (fullOutputs.get(entry.itemId) || 0) + rate);
         }
-        effects.set(machine.index, {fullInputs, fullOutputs, sprayEffected: effectApplied});
+        const partialSpray = !!machine.upload
+            && inputSpray.some((e) => e.sprayed) && inputSpray.some((e) => !e.sprayed);
+        effects.set(machine.index, {fullInputs, fullOutputs, sprayEffected: effectApplied, inputSpray, partialSpray});
     }
     return effects;
 }
@@ -738,6 +1180,8 @@ function detectMachineCycles(graph, machineLinks = []) {
     const consumers = new Map();
     const add = (map, component, machineIndex) => {
         if (component === undefined) return;
+        // 黑盒折叠后簇内非根塔已删出 machines：其内部边不参与依赖环判定
+        if (!graph.machines.has(machineIndex)) return;
         if (!map.has(component)) map.set(component, new Set());
         map.get(component).add(machineIndex);
     };
@@ -755,6 +1199,11 @@ function detectMachineCycles(graph, machineLinks = []) {
         if (belt.downstream?.kind === 'machine') add(consumers, component, belt.downstream.index);
     }
 
+    // 经分馏塔的环是氢循环流的正常形态（未反应氢在塔阵列内循环），由迭代求解收敛到
+    // 循环稳态，不整图拒绝；纯机器环（如分拣器直连成环）仍按不支持处理。
+    const cycleTowers = new Set();
+    const isFractionator = (index) => !!graph.machines.get(index)?.fractionator;
+
     const edges = new Map();
     for (const [component, producerSet] of producers) {
         const consumerSet = consumers.get(component);
@@ -762,6 +1211,10 @@ function detectMachineCycles(graph, machineLinks = []) {
         for (const producer of producerSet) {
             for (const consumer of consumerSet) {
                 if (producer === consumer) {
+                    if (isFractionator(producer)) {
+                        cycleTowers.add(producer);
+                        continue;
+                    }
                     throw new AnalysisError(
                         ANALYSIS_ERROR.UNSUPPORTED_FLOW,
                         `机器 ${producer} 的输出又回到自身输入（依赖环）`,
@@ -775,6 +1228,10 @@ function detectMachineCycles(graph, machineLinks = []) {
     }
     for (const link of machineLinks) {
         if (link.from === link.to) {
+            if (isFractionator(link.from)) {
+                cycleTowers.add(link.from);
+                continue;
+            }
             throw new AnalysisError(
                 ANALYSIS_ERROR.UNSUPPORTED_FLOW,
                 `机器 ${link.from} 经分拣器 ${link.inserterIndex} 直连自身（依赖环）`,
@@ -786,10 +1243,19 @@ function detectMachineCycles(graph, machineLinks = []) {
     }
 
     const color = new Map();
+    const stack = [];
     const visit = (node) => {
         color.set(node, 1);
+        stack.push(node);
         for (const next of edges.get(node) || []) {
             if (color.get(next) === 1) {
+                const cycle = stack.slice(stack.indexOf(next));
+                if (cycle.some((index) => isFractionator(index))) {
+                    for (const index of cycle) {
+                        if (isFractionator(index)) cycleTowers.add(index);
+                    }
+                    continue;
+                }
                 throw new AnalysisError(
                     ANALYSIS_ERROR.UNSUPPORTED_FLOW,
                     `机器依赖存在环：${node} → ${next}`,
@@ -798,11 +1264,14 @@ function detectMachineCycles(graph, machineLinks = []) {
             }
             if (!color.get(next)) visit(next);
         }
+        stack.pop();
         color.set(node, 2);
     };
     for (const machine of graph.machines.keys()) {
         if (!color.get(machine)) visit(machine);
     }
+
+    // 经分馏塔成环是黑盒预期模型（簇内环已折叠消化、簇外经塔环由迭代求解），不再警告
 }
 
 function buildBeltComponents(graph) {
@@ -914,7 +1383,32 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
         const fromBelt = ins.from.kind === 'belt' ? graph.belts.get(ins.from.index) : null;
         const toBelt = ins.to.kind === 'belt' ? graph.belts.get(ins.to.index) : null;
         const itemFromBelt = (belt) => (belt ? beltItems.get(belt.index) || 0 : 0);
-        if (fromBelt && toBelt) {
+        if (fromBelt && toBelt && toBelt.fractionatorInternal) {
+            // 外部源 → 簇内回流带：补氢在源带取货点计入黑盒接收（目标带不建插入事件，
+            // 簇内搬运不进带流账本）；源带本身在簇内时整条跳过（内部循环不重复计补量）
+            if (!fromBelt.fractionatorInternal && toBelt.fractionatorClusterRoot != null) {
+                const itemId = ins.filterId || itemFromBelt(fromBelt);
+                const pushedRemoval = push(removals, fromBelt, {
+                    kind: 'machine-input',
+                    machineIndex: toBelt.fractionatorClusterRoot,
+                    itemId,
+                    capacity: ins.capacityPerMinute,
+                    inserterIndexes: [ins.index],
+                });
+                const targetPos = runOfBelt.get(toBelt.index);
+                if (pushedRemoval && targetPos) {
+                    transferLinks.push({
+                        inserterIndex: ins.index,
+                        capacity: ins.capacityPerMinute,
+                        itemId,
+                        fromRunId: pushedRemoval.runId,
+                        fromCellIndex: pushedRemoval.cellIndex,
+                        toRunId: targetPos.runId,
+                        toCellIndex: targetPos.cellIndex,
+                    });
+                }
+            }
+        } else if (fromBelt && toBelt && !toBelt.fractionatorInternal) {
             // 带↔带分拣器：目标带若以该带为首格，走 transfer 头流量；
             // 否则退回目标端补料事件（非首格转送）。
             const itemId = ins.filterId || itemFromBelt(fromBelt);
@@ -1000,6 +1494,8 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
 
     // 直连：机器 → 带（头）/ 带 → 机器（尾）
     for (const belt of graph.belts.values()) {
+        // 分馏塔簇内部回流带：黑盒折叠后不建事件（带仍在 run 内参与层高传播，流量为 0）
+        if (belt.fractionatorInternal) continue;
         const position = runOfBelt.get(belt.index);
         if (!position) continue;
         const run = runs[position.runId];
@@ -1008,11 +1504,18 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
         if (isHead && belt.headSource?.kind === 'machine') {
             const machine = graph.machines.get(belt.headSource.index);
             if (machine) {
+                // 黑盒簇多正面口：每条出带只放该塔份额（全簇产出池否则被先处理的那条带吃光、其余出带画空）
+                let outCapacity = Infinity;
+                if (machine.fractionatorCluster) {
+                    const tw = effects.get(machine.index)?.fractionator?.towers?.find((t) =>
+                        (machine.fractionatorCluster.memberInfo[t.index]?.productBeltIndexes || []).includes(belt.index));
+                    if (tw) outCapacity = tw.D;
+                }
                 push(insertions, belt, {
                     kind: 'machine-output',
                     machineIndex: machine.index,
                     itemId: beltItems.get(belt.index) || 0,
-                    capacity: Infinity,
+                    capacity: outCapacity,
                     inserterIndexes: [],
                 });
             }
@@ -1029,6 +1532,21 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
                 });
             }
         }
+        // 带并入分馏塔簇内回流链（无分拣器直入，供带可为链 run 首格或独立尾格）：
+        // 链上流量在逻辑上汇入簇根的净氢输入（与白抓补氢落点同记账，
+        // 见 fractionatorClusterEffect 补量）
+        if (belt.downstream?.kind === 'belt') {
+            const targetBelt = graph.belts.get(belt.downstream.index);
+            if (targetBelt?.fractionatorInternal && targetBelt.fractionatorClusterRoot != null) {
+                push(removals, belt, {
+                    kind: 'machine-input',
+                    machineIndex: targetBelt.fractionatorClusterRoot,
+                    itemId: beltItems.get(belt.index) || 0,
+                    capacity: Infinity,
+                    inserterIndexes: [],
+                });
+            }
+        }
     }
 
     assignEventFullDemand(removals, effects, 'fullInputs');
@@ -1039,7 +1557,8 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
         (a.inserterIndexes[0] ?? 0) - (b.inserterIndexes[0] ?? 0));
     removals.forEach((run) => run.forEach(sortEvents));
     insertions.forEach((run) => run.forEach(sortEvents));
-    // 分流器：入带按每个出带口各建一个 sink-splitter 取料事件（无运力上限，份额按出带需求在公平分配时定）
+    // 分流器：入带按每个出带口各建一个 sink-splitter 取料事件（无运力上限，份额按出带需求在公平分配时定；
+    // 优先口 priority 由图解析层按槽位标记给出，分配时先行填充，见 applyFairShares）
     for (const sp of graph.splitters?.values() || []) {
         for (const inPort of sp.inPorts) {
             const inBelt = graph.belts.get(inPort.beltIndex);
@@ -1053,8 +1572,16 @@ function buildRunEvents(graph, beltItems, runOfBelt, runs, specs, effects, intak
                     capacity: Infinity,
                     inserterIndexes: [`${sp.index}:${outPort.beltIndex}`],
                     transferTargetRunId: targetPos.runId,
+                    priority: !!outPort.priority,
                 });
             }
+        }
+    }
+    // 格内取料顺序：分流器优先口排到最前（信号量归属 consumeExternal 按此序扣段，
+    // 与并带直行支路先扣一致）；其余事件相对序不变（稳定排序）
+    for (const run of removals) {
+        for (const cell of run) {
+            cell.sort((a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0));
         }
     }
 
@@ -1198,11 +1725,20 @@ function assignEventFullDemand(runEvents, effects, field) {
 // ---------------------------------------------------------------------------
 
 /**
- * 在静态带流外层做物品守恒校正：
- *  - 机器率求解仍用现有 run/事件/分拣器容量；
- *  - 每轮统计 produced / consumed / 外供边界；
- *  - consumed > produced + 外供时，按缺口比例收紧消费机器的 rate 上限，再重跑；
+ * 在静态带流外层做物品守恒校正（一次性绝对 caps，不迭代）：
+ *  - 先在无 caps 下跑内层固定点求解（各机速率已收敛），统计 produced / consumed / 外供边界；
+ *  - consumed > produced + 外供时，按缺口比例给消费机器算绝对 rate 上限；
+ *    中间产物产大于耗（无出口堆积）时，同样给产出机器算压到「消耗 + 送塔/仓」的绝对上限；
+ *  - 带 caps 重跑一轮内层求解收尾。caps 只算一次、绝不复利迭代——多轮只降的迭代会与
+ *    内层公平份额分配相互作用滚雪球：下游被 caps 压低 → 上游「产大于耗」再触发压产出机
+ *    → 下游原料再降（112.5 反物质胶囊蓝图实测：无 caps 时满产 112.5/min，迭代 12 轮后被压到 5.0/min）；
  *  - 这是 DAG 逐层传播的守恒兜底，不使用 LP。
+ *  - 产大于耗一侧的 wanted 按**需求侧逆拓扑**算：沿物品依赖图从下游向
+ *    上游传播目标速率 effRate = min(缺口 caps, 产出侧 caps, 首轮率)；
+ *    按首轮消耗锚定会漏掉消费者自身产出侧 caps 的传导而留残差（石墨烯
+ *    230↔216），按最终账迭代重算则与内层公平份额预算（预算=实际供给、
+ *    权重含速率）耦合产生 >1 增益衰减螺旋（胶囊图实测逐轮收紧 112.5→21）。
+ *    caps 与权重都只由首轮账一次算定。
  * @param {Array} order
  * @param {Array} runs
  * @param {Object} events
@@ -1213,48 +1749,106 @@ function assignEventFullDemand(runEvents, effects, field) {
  */
 function solveWithConservation(order, runs, events, effects, graph, intakes = []) {
     const caps = new Map();
-    let flow = null;
-    for (let round = 0; round < 12; round += 1) {
-        flow = solveRates(order, runs, events, effects, graph, caps, intakes);
-        let changed = false;
-        for (const [itemId, consumed] of flow.consumed) {
-            if (!(consumed > 1e-9)) continue;
-            const available = (flow.produced.get(itemId) || 0) + (flow.externalSupply.get(itemId) || 0);
-            if (consumed <= available + 1e-7) continue;
-            const factor = Math.max(0, available / consumed);
-            for (const machine of graph.machines.values()) {
-                const effect = effects.get(machine.index);
-                if (!(effect?.fullInputs.get(itemId) > 0)) continue;
-                const next = Math.max(0, machine.rate * factor);
-                const previous = caps.get(machine.index) ?? 1;
-                if (next < previous - 1e-9) {
-                    caps.set(machine.index, next);
-                    changed = true;
-                }
+    let flow = solveRates(order, runs, events, effects, graph, caps, intakes);
+    let changed = false;
+    for (const [itemId, consumed] of flow.consumed) {
+        if (!(consumed > 1e-9)) continue;
+        const available = (flow.produced.get(itemId) || 0) + (flow.externalSupply.get(itemId) || 0);
+        if (consumed <= available + 1e-7) continue;
+        const factor = Math.max(0, available / consumed);
+        for (const machine of graph.machines.values()) {
+            const effect = effects.get(machine.index);
+            if (!(effect?.fullInputs.get(itemId) > 0)) continue;
+            const next = Math.max(0, machine.rate * factor);
+            const previous = caps.get(machine.index) ?? 1;
+            if (next < previous - 1e-9) {
+                caps.set(machine.index, next);
+                changed = true;
             }
         }
-        // 对偶的一面：中间产物（图内有设备在消耗）产大于耗，多出来的部分没有出口——
-        // 传送带末端没有建筑时货物不会消失，只会堆满后把生产者顶停。把生产者压到
-        // 「内部消耗 + 送进塔/仓」的量，省下的原料才流得给别的消费者。
-        // 只被内部消耗、没有被任何设备消耗的产物不在此列（那是最终产物）。
-        for (const [itemId, produced] of flow.produced) {
-            const consumed = flow.consumed.get(itemId) || 0;
-            if (!(consumed > 1e-9) || produced <= consumed + 1e-7) continue;
+    }
+    // 对偶的一面：中间产物（图内有设备在消耗）产大于耗，多出来的部分没有出口——
+    // 传送带末端没有建筑时货物不会消失，只会堆满后把生产者顶停。把生产者压到
+    // 「内部消耗 + 送进塔/仓」的量，省下的原料才流得给别的消费者。
+    // 只被内部消耗、没有被任何设备消耗的产物不在此列（那是最终产物）。
+    //
+    // wanted 按需求侧逆拓扑一次算定（见函数头）：沿物品依赖图从下游消费者
+    // 向生产者传播目标速率 effRate = min(缺口 caps, 产出侧 caps, 首轮率)。
+    // 拓扑序保证算一台机器的产出 caps 时其消费者的目标速率已定稿——按
+    // 首轮消耗（或按最终账）锚定都留残差：前者漏掉消费者自身产出侧 caps
+    // 的传导（石墨烯 230↔216），后者与公平份额预算（预算=实际供给）耦合
+    // 产生 >1 增益衰减螺旋（逐轮按最终账收紧实测胶囊 112.5→110→…→21）。
+    // 成环部分（分馏塔回流等）以初始目标速率计、至多一次传播误差。
+    const machines = [...graph.machines.values()];
+    const firstRates = new Map(machines.map((m) => [m.index, m.rate]));
+    const effRate = new Map(machines.map((m) => [m.index, Math.min(caps.get(m.index) ?? 1, m.rate)]));
+    const consumersOf = new Map();
+    const downstream = new Map(machines.map((m) => [m.index, new Set()]));
+    const indegree = new Map(machines.map((m) => [m.index, 0]));
+    for (const m of machines) {
+        for (const itemId of effects.get(m.index)?.fullInputs.keys() || []) {
+            if (!consumersOf.has(itemId)) consumersOf.set(itemId, []);
+            consumersOf.get(itemId).push(m.index);
+        }
+    }
+    for (const m of machines) {
+        for (const itemId of effects.get(m.index)?.fullOutputs.keys() || []) {
+            for (const cIdx of consumersOf.get(itemId) || []) {
+                if (cIdx === m.index || downstream.get(m.index).has(cIdx)) continue;
+                downstream.get(m.index).add(cIdx);
+                indegree.set(cIdx, (indegree.get(cIdx) || 0) + 1);
+            }
+        }
+    }
+    const topo = [];
+    const queue = machines.filter((m) => (indegree.get(m.index) || 0) === 0).map((m) => m.index);
+    while (queue.length > 0) {
+        const idx = queue.shift();
+        topo.push(idx);
+        for (const cIdx of downstream.get(idx)) {
+            indegree.set(cIdx, indegree.get(cIdx) - 1);
+            if (indegree.get(cIdx) === 0) queue.push(cIdx);
+        }
+    }
+    for (const m of machines) {
+        if (!topo.includes(m.index)) topo.push(m.index);
+    }
+    for (const idx of [...topo].reverse()) {
+        const effect = effects.get(idx);
+        let cap = caps.get(idx) ?? 1;
+        for (const [itemId, fullOut] of effect?.fullOutputs || []) {
+            if (!(fullOut > 0)) continue;
+            const produced0 = flow.produced.get(itemId) || 0;
+            if (!(produced0 > 1e-9)) continue;
+            const consumers = consumersOf.get(itemId) || [];
+            if (consumers.length === 0) continue;
             const shipped = (flow.stationIn.get(itemId) || 0) + (flow.storageIn.get(itemId) || 0);
-            const wanted = Math.min(produced, consumed + shipped);
-            if (wanted <= 1e-9 || produced <= wanted + 1e-7) continue;
-            const factor = wanted / produced;
-            for (const machine of graph.machines.values()) {
-                if (!(effects.get(machine.index)?.fullOutputs.get(itemId) > 0)) continue;
-                const next = machine.rate * factor;
-                const previous = caps.get(machine.index) ?? 1;
-                if (next < previous - 1e-9) {
-                    caps.set(machine.index, next);
-                    changed = true;
-                }
+            let demanded = 0;
+            for (const cIdx of consumers) {
+                const full = effects.get(cIdx)?.fullInputs.get(itemId) || 0;
+                if (full > 0) demanded += full * (effRate.get(cIdx) || 0);
             }
+            const wanted = Math.min(produced0, demanded + shipped);
+            if (wanted <= 1e-9 || produced0 <= wanted + 1e-7) continue;
+            const next = (firstRates.get(idx) || 0) * (wanted / produced0);
+            if (next < cap - 1e-12) cap = next;
         }
-        if (!changed) break;
+        if (cap < (caps.get(idx) ?? 1) - 1e-12) {
+            caps.set(idx, cap);
+            changed = true;
+        }
+        effRate.set(idx, Math.min(cap, firstRates.get(idx) || 0));
+    }
+    if (changed) {
+        // 最终求解：初始速率与硬上限用守恒 caps（缺口 + 需求侧产出），公平
+        // 份额权重用逆拓扑目标速率 effRate（与 wanted 同口径）。按 caps=1
+        // 计权时内层限流消费者虚高权重、预算份额 <1，会把 capBound 消费者
+        // 压到需求之下（胶囊图实测掉到 104.17/min）。无 caps 机器以 effRate
+        // 计权但不设硬上限——其软限流值作初始速率会收敛到更低不动点
+        // （研究站链实测：限流组装机 2/3→0.5333、聚合机 1.0→0.8）；转送/
+        // 分流权重另按目标机 effRate 缩放（见 applyFairShares），否则转送
+        // 会在源带份额分配中反超目标机。权重在最终求解内固定，不随供给回授。
+        flow = solveRates(order, runs, events, effects, graph, caps, intakes, effRate);
     }
 
     // 带格流量不能超过该物品的系统可用量（内部产出 + 外部边界供料）。
@@ -1276,7 +1870,7 @@ function solveWithConservation(order, runs, events, effects, graph, intakes = []
     return flow;
 }
 
-function solveRates(order, runs, events, effects, graph, rateCaps = null, intakes = []) {
+function solveRates(order, runs, events, effects, graph, rateCaps = null, intakes = [], weightCaps = null) {
     const machines = [...graph.machines.values()];
     for (const machine of machines) machine.rate = rateCaps?.get(machine.index) ?? 1;
 
@@ -1287,7 +1881,7 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
     let previous = null;
     for (const link of events.machineLinks) link.lastMoved = 0;
     for (let iteration = 0; iteration < MAX_SOLVE_ITERATIONS; iteration += 1) {
-        pass = runPass(order, runs, events, effects, graph, intakes, loads, previous, rateCaps);
+        pass = runPass(order, runs, events, effects, graph, intakes, loads, previous, weightCaps ?? rateCaps);
         previous = pass;
         let maxDelta = 0;
         for (const machine of machines) {
@@ -1299,8 +1893,9 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
         }
         let settled = maxDelta < RATE_EPSILON
             && linkDelta(events.machineLinks) < RATE_EPSILON;
-        if (intakes.length > 0) {
-            // 带格载荷没稳定之前不能停，否则供料带用的是过期消耗
+        if (intakes.length > 0 || machines.some((machine) => machine.fractionator)) {
+            // 带格载荷没稳定之前不能停，否则供料带用的是过期消耗；含分馏塔回流环时
+            // 外部补料按上一轮回流量算缺口（见 headFlow），同样必须等载荷稳定
             settled = settled && loadDelta(pass.cellLoads, loads) < LOAD_EPSILON;
             loads = pass.cellLoads;
         }
@@ -1346,6 +1941,7 @@ function solveRates(order, runs, events, effects, graph, rateCaps = null, intake
         launched,
         dispenserOut,
         externalSupply: pass.externalSupply,
+        supplyAttribution: pass.supplyAttribution,
         groundExit: pass.groundExit,
         stationIn: pass.stationIn,
         stationOut: pass.stationOut,
@@ -1472,6 +2068,9 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         dispenserTail: new Map(),
         sprayerFeed: new Map(),
         externalSupply: new Map(),
+        // 逐条供带实供归属（originRunId → 被消耗量）：分段扣减时按来源记账，
+        // 供分析图外部节点逐带利用率（实供÷运力，非链首流量÷运力）
+        supplyAttribution: new Map(),
         cellLoads: runs.map((run) => run.cells.map(() => ({load: 0, capacity: 0, itemId: 0}))),
         /** 每格被取走的量：{removed, capacity}。预览按它打洞，不能用逐格 flow 落差反推 */
         cellRemovals: runs.map((run) => run.cells.map(() => ({removed: 0, capacity: 0}))),
@@ -1576,11 +2175,11 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
     const demands = computeRunDemands(order, runs, events, effects);
     for (const run of order) {
         const headStateInfo = run.cellStates[0];
-        let flow = headFlow(run, runs, headStateInfo, demands);
+        let flow = headFlow(run, runs, headStateInfo, demands, graph);
         run.headFlow = flow; // 供 run 图展示：链首入流（输入 run 在首格即被取走时带格载荷全为 0）
         if (!run.hasProducer && run.head.kind === 'external') {
             addTo(pass.externalSupply, run.itemId, flow);
-        } else if (run.head.kind === 'station' || run.head.kind === 'storage') {
+        } else if (run.head.kind === 'station' || run.head.kind === 'storage' || run.head.kind === 'extractor') {
             addTo(pass.externalSupply, run.itemId, flow);
         }
         // 外部来源（塔/仓出带）跟踪：按比例归属被消耗的部分
@@ -1590,6 +2189,9 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         } else if (run.head.kind === 'storage') {
             run.externalRemaining = flow;
             run.externalKind = 'storage';
+        } else if (run.head.kind === 'extractor') {
+            run.externalRemaining = flow;
+            run.externalKind = 'extractor';
         } else if (run.head.kind === 'merge') {
             run.externalRemaining = run.mergePredecessorRuns
                 .reduce((sum, id) => sum + (runs[id]?.externalRemaining || 0), 0);
@@ -1607,6 +2209,66 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
         applyOutputShares(run, runs, events, remainingOutput, demands);
         applyFairShares(run, runs, events, remainingInput, remainingOutput, demands, rateCaps);
 
+        // 流量成分分段（按进入顺序：链首来源在前、沿途插入在后；汇合 run 按前驱优先级
+        // 顺序拼接各前驱的剩余分段——前驱已在本轮先行处理，其分段已被自身消耗扣减）。
+        // 消耗记账按分段顺序扣减（直行支路先扣），externalRemaining 同步为塔/仓分段之和。
+        {
+            const segments = [];
+            const pushSeg = (kind, amount, origin = null) => {
+                if (amount > 0 && Number.isFinite(amount)) segments.push({kind, amount, origin});
+            };
+            if (run.head.kind === 'merge') {
+                for (const predId of run.mergePredecessorRuns) {
+                    for (const seg of runs[predId]?.flowSegments || []) pushSeg(seg.kind, seg.amount, seg.origin ?? null);
+                }
+            } else if (run.head.kind === 'station' || run.head.kind === 'storage' || run.head.kind === 'extractor') {
+                pushSeg(run.head.kind, flow, run.id);
+            } else if (run.head.kind === 'external') {
+                pushSeg('external', flow, run.id);
+            } else if (run.head.kind === 'transfer') {
+                pushSeg('internal', flow);
+            }
+            let internalInserted = 0;
+            for (const cell of events.insertions[run.id]) {
+                for (const event of cell) {
+                    const cap = event.outputCap ?? event.capacity;
+                    if (!(cap > 0) || !Number.isFinite(cap)) continue;
+                    if (event.kind === 'machine-output') internalInserted += cap;
+                    else if (event.kind === 'external-source' && event.sourceKind === 'station') pushSeg('station', cap);
+                    else if (event.kind === 'external-source' && event.sourceKind === 'storage') pushSeg('storage', cap);
+                }
+            }
+            pushSeg('internal', internalInserted);
+            run.flowSegments = segments;
+            run.externalRemaining = segments.reduce((sum, seg) =>
+                sum + ((seg.kind === 'station' || seg.kind === 'storage') ? seg.amount : 0), 0);
+        }
+
+        // 格内插入：外源补料（塔/仓出带、带带转送落点）与机器产出共用同一记账，
+        // 调用顺序决定同格时序（见下方格循环）
+        const applyInsertion = (event, cellIndex, capacityNow, flowNow) => {
+            const want = event.kind === 'machine-output'
+                ? (remainingOutput.get(event.machineIndex)?.get(event.itemId) || 0)
+                : Infinity;
+            const room = Math.max(0, capacityNow - flowNow);
+            const add = Math.min(want, event.capacity, room, event.outputCap ?? Infinity);
+            if (!(add > 0)) return flowNow;
+            if (event.kind === 'machine-output') {
+                inserted.get(event.machineIndex).set(event.itemId,
+                    (inserted.get(event.machineIndex).get(event.itemId) || 0) + add);
+                remainingOutput.get(event.machineIndex).set(event.itemId, want - add);
+            } else if (event.kind === 'external-source') {
+                if (event.sourceKind === 'station') addTo(pass.stationOut, event.itemId, add);
+                else if (event.sourceKind === 'storage') { addTo(pass.storageOut, event.itemId, add); addToBox(pass.storageOutByBox, event.index, event.itemId, add); }
+            }
+            noteInserterUsage(pass, event, add);
+            noteInsertion(pass, run.id, cellIndex, event, add);
+            if (add + 1e-9 < want && add + 1e-9 >= event.capacity) {
+                noteSorterLimit(pass, event, add);
+            }
+            return flowNow + add;
+        };
+
         for (let cellIndex = 0; cellIndex < run.cells.length; cellIndex += 1) {
             const belt = run.cells[cellIndex];
             const state = run.cellStates[cellIndex];
@@ -1621,6 +2283,13 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                     reason: '上游需求超过带容量',
                 });
                 flow = capacity;
+            }
+
+            // 外源补料先入格：补进同一格的货可供该格取料（白抓中段补氢落点与塔的
+            // 提取格重合时，补料必须能被同格取走；实测旧顺序下末塔补不上、执行率
+            // 与未补时无异）。机器自身产出仍走取料之后入格，不许同格产出同格被吃。
+            for (const event of events.insertions[run.id][cellIndex]) {
+                if (event.kind !== 'machine-output') flow = applyInsertion(event, cellIndex, capacity, flow);
             }
 
             // 移除：机器输入 / 汇
@@ -1664,32 +2333,9 @@ function runPass(order, runs, events, effects, graph, intakes = [], loads = null
                 }
             }
 
-            // 插入：机器输出 / 塔仓补料
+            // 插入：机器输出（外源补料已在取料前入格，见上方）
             for (const event of events.insertions[run.id][cellIndex]) {
-                let want;
-                if (event.kind === 'machine-output') {
-                    want = remainingOutput.get(event.machineIndex)?.get(event.itemId) || 0;
-                } else {
-                    want = Infinity;
-                }
-                const room = Math.max(0, capacity - flow);
-                const add = Math.min(want, event.capacity, room, event.outputCap ?? Infinity);
-                if (add > 0) {
-                    flow += add;
-                    if (event.kind === 'machine-output') {
-                        inserted.get(event.machineIndex).set(event.itemId,
-                            (inserted.get(event.machineIndex).get(event.itemId) || 0) + add);
-                        remainingOutput.get(event.machineIndex).set(event.itemId, want - add);
-                    } else if (event.kind === 'external-source') {
-                        if (event.sourceKind === 'station') addTo(pass.stationOut, event.itemId, add);
-                        else if (event.sourceKind === 'storage') { addTo(pass.storageOut, event.itemId, add); addToBox(pass.storageOutByBox, event.index, event.itemId, add); }
-                    }
-                    noteInserterUsage(pass, event, add);
-                    noteInsertion(pass, run.id, cellIndex, event, add);
-                    if (add + 1e-9 < want && add + 1e-9 >= event.capacity) {
-                        noteSorterLimit(pass, event, add);
-                    }
-                }
+                if (event.kind === 'machine-output') flow = applyInsertion(event, cellIndex, capacity, flow);
             }
 
             pass.cellLoads[run.id][cellIndex] = {
@@ -1832,34 +2478,47 @@ function cargoInflow(loads, run, cellIndex) {
  * 插入，它们会被错误地判成停机）。
  */
 function applyOutputShares(run, runs, events, remainingOutput, demands) {
-    let totalDemand = 0;
+    let machineDemand = 0;
+    let externalDemand = 0;
     let producerCount = 0;
     for (const cell of events.insertions[run.id]) {
         for (const event of cell) {
             if (event.kind === 'machine-output') {
                 const remaining = remainingOutput.get(event.machineIndex)?.get(event.itemId) || 0;
-                totalDemand += Math.min(remaining, event.capacity);
+                machineDemand += Math.min(remaining, event.capacity);
                 producerCount += 1;
             } else if (event.kind === 'external-source') {
-                totalDemand += event.capacity;
+                externalDemand += event.capacity;
                 producerCount += 1;
             }
         }
     }
-    if (producerCount === 0 || totalDemand <= 0) return;
+    if (producerCount === 0 || (machineDemand <= 0 && externalDemand <= 0)) return;
 
     const capacities = run.cellStates.map((state) => state.capacity);
     const runCapacity = capacities.length > 0 ? Math.min(...capacities) : 0;
     const head = headFlow(run, runs, run.cellStates[0], demands);
     const available = Math.max(0, runCapacity - head);
-    const share = Math.min(1, available / totalDemand);
+    // 机器产出优先分享带容量；外源补料（转送/塔仓补给）只填机器产出占不完的余量。
+    // 不能同池按额定运力竞争：白抓运力 7200 计入池会把同带机器行份额压到 ~20%，
+    // 串联分馏塔回流带上一台白抓补氢即触发上游塔执行率螺旋误降（实测）。
+    const machineShare = machineDemand > 0 ? Math.min(1, available / machineDemand) : 0;
+    let machineGranted = 0;
     for (const cell of events.insertions[run.id]) {
         for (const event of cell) {
-            if (event.kind === 'machine-output') {
-                const remaining = remainingOutput.get(event.machineIndex)?.get(event.itemId) || 0;
-                event.outputCap = Math.min(remaining, event.capacity) * share;
-            } else if (event.kind === 'external-source') {
-                event.outputCap = event.capacity * share;
+            if (event.kind !== 'machine-output') continue;
+            const remaining = remainingOutput.get(event.machineIndex)?.get(event.itemId) || 0;
+            event.outputCap = Math.min(remaining, event.capacity) * machineShare;
+            machineGranted += event.outputCap;
+        }
+    }
+    const externalShare = externalDemand > 0
+        ? Math.min(1, Math.max(0, available - machineGranted) / externalDemand)
+        : 0;
+    for (const cell of events.insertions[run.id]) {
+        for (const event of cell) {
+            if (event.kind === 'external-source') {
+                event.outputCap = event.capacity * externalShare;
             }
         }
     }
@@ -1878,24 +2537,55 @@ function applyOutputShares(run, runs, events, remainingOutput, demands) {
  * 份额一路倾斜到转送分拣器满容量，形成正反馈（静态带流把共享输出道判成单侧饥饿）。
  */
 function applyFairShares(run, runs, events, remainingInput, remainingOutput, demands, rateCaps) {
+    const targetScaleCache = new Map();
     const weightOf = (event) => {
         if (event.kind === 'machine-input') {
             const rateCap = rateCaps?.get(event.machineIndex) ?? 1;
-            if (Number.isFinite(event.fullDemand)) return event.fullDemand * rateCap;
+            // 权重按「需求侧实际可达量」计：min(fullDemand × rateCap, 分拣器运力)——
+            // 与 computeRunDemands 的 local demand 同口径（后者对单个事件取 min(full 份额, 运力)）；
+            // 用未截断的 fullDemand 会让运力不足的消费者（如距3 分拣器 30/min 的涡轮线圈需求 45）
+            // 以虚高权重抢份额、把同带其他消费者压到预算比例之下。先乘 caps 再截断：
+            // 运力先截断再乘 caps 会低估可达量（30×2/3=20 而非 min(45×2/3,30)=30，
+            // 螺旋夹具涡轮线圈实测被压到 0.4444）。
+            if (Number.isFinite(event.fullDemand)) return Math.min(event.fullDemand * rateCap, event.capacity);
             const remaining = remainingInput.get(event.machineIndex)?.get(event.itemId) || 0;
             return Math.min(remaining, event.capacity);
         }
+        // 转送/分流权重 = 目标带链需求 × 目标机有效 caps 加权均值：目标机被
+        // caps 压低速率时转送不得按满负荷需求抢份额（其消费者权重已按
+        // caps 缩放，转送不缩放会在源带份额分配中反超；研究站链 1104 带
+        // 实测：转送取 36 而目标机应取 30）。
+        const targetScale = (targetRunId) => {
+            if (targetScaleCache.has(targetRunId)) return targetScaleCache.get(targetRunId);
+            let num = 0;
+            let den = 0;
+            for (const cell of events.removals[targetRunId] || []) {
+                for (const target of cell) {
+                    if (target.kind !== 'machine-input' || !Number.isFinite(target.fullDemand)) continue;
+                    const cap = rateCaps?.get(target.machineIndex) ?? 1;
+                    num += target.fullDemand * cap;
+                    den += target.fullDemand;
+                }
+            }
+            const scale = den > 0 ? num / den : 1;
+            targetScaleCache.set(targetRunId, scale);
+            return scale;
+        };
         if (event.kind === 'sink-transfer') {
             const targetDemand = event.transferTargetRunId !== undefined
                 ? demands.get(event.transferTargetRunId)
                 : null;
-            return Number.isFinite(targetDemand) ? targetDemand : event.capacity;
+            return Number.isFinite(targetDemand)
+                ? targetDemand * targetScale(event.transferTargetRunId)
+                : event.capacity;
         }
         if (event.kind === 'sink-splitter') {
             const targetDemand = event.transferTargetRunId !== undefined
                 ? demands.get(event.transferTargetRunId)
                 : null;
-            return Number.isFinite(targetDemand) ? targetDemand : Infinity;
+            return Number.isFinite(targetDemand)
+                ? targetDemand * targetScale(event.transferTargetRunId)
+                : Infinity;
         }
         if (event.kind === 'sink-station'
             || event.kind === 'sink-storage' || event.kind === 'sink-sprayer') {
@@ -1935,37 +2625,115 @@ function applyFairShares(run, runs, events, remainingInput, remainingOutput, dem
             }
         }
     }
-    // 无限需求（出带无限排空）按有限需求总和封顶权重，避免份额被 ∞ 吞成 0
-    const infiniteUnit = finiteSum > 0 ? finiteSum : Math.max(budget, 1);
-    const effectiveTotal = finiteSum + infiniteCount * infiniteUnit;
-    const share = effectiveTotal > 0 ? Math.min(1, budget / effectiveTotal) : 1;
+    // 分流器优先口先行填充（与并带直行先行同口径）：优先出口按目标需求顺序拿满，
+    // 剩余预算再在其他消费者间按权重比例分配。无优先口时与旧逻辑完全一致。
+    // 无限需求（出带无限排空）按有限需求总和封顶权重，避免份额被 ∞ 吞成 0。
+    let budgetRemaining = budget;
     for (const {event, weight} of weightList) {
+        if (!event.priority) continue;
+        const take = Math.min(Number.isFinite(weight) ? weight : Infinity, Math.max(0, budgetRemaining));
+        event.takeCap = take;
+        budgetRemaining -= take;
+    }
+    let restFiniteSum = 0;
+    let restInfiniteCount = 0;
+    for (const {event, weight} of weightList) {
+        if (event.priority) continue;
+        if (Number.isFinite(weight)) restFiniteSum += weight;
+        else restInfiniteCount += 1;
+    }
+    const infiniteUnit = restFiniteSum > 0 ? restFiniteSum : Math.max(budgetRemaining, 1);
+    const effectiveTotal = restFiniteSum + restInfiniteCount * infiniteUnit;
+    const share = effectiveTotal > 0 ? Math.min(1, budgetRemaining / effectiveTotal) : 1;
+    for (const {event, weight} of weightList) {
+        if (event.priority) continue;
         event.takeCap = (Number.isFinite(weight) ? weight : infiniteUnit) * share;
     }
 }
 
+/** 逐带实供归属：分段被扣减时按来源供带记账（供分析图逐带利用率） */
+function recordSupply(pass, seg, deduct) {
+    if (seg.origin == null || !(deduct > 0)) return;
+    pass.supplyAttribution.set(seg.origin, (pass.supplyAttribution.get(seg.origin) || 0) + deduct);
+}
+
 /**
- * 输入来源（塔/仓出带）的流量被消耗时，按比例记入 stationOut/storageOut。
+ * 流量消耗归属：按分段顺序扣减（汇合 run 的分段已按并带优先级排序，直行支路先扣），
+ * 塔/仓分段被扣减时记入 stationOut/storageOut（拐弯让直行：外部补给只在内部产出不足时出账）。
+ * 无可识别直行支路的汇合 run 回退比例归属（各分段按剩余量比例分摊本次取走量）。
  */
 function consumeExternal(run, pass, take, flowBefore, itemId) {
-    if (!(run.externalRemaining > 0) || !(flowBefore > 0) || !(take > 0)) return;
-    const externalShare = Math.min(run.externalRemaining, take * (run.externalRemaining / flowBefore));
-    run.externalRemaining -= externalShare;
-    if (run.externalKind === 'station' || run.externalKind === 'mixed') {
-        pass.stationOut.set(itemId, (pass.stationOut.get(itemId) || 0) + externalShare);
-    } else if (run.externalKind === 'storage') {
-        pass.storageOut.set(itemId, (pass.storageOut.get(itemId) || 0) + externalShare);
-        if (run.head?.kind === 'storage') {
-            const boxIndex = run.head.storageIndex;
-            let byItem = pass.storageOutByBox.get(boxIndex);
-            if (!byItem) { byItem = new Map(); pass.storageOutByBox.set(boxIndex, byItem); }
-            byItem.set(itemId, (byItem.get(itemId) || 0) + externalShare);
+    if (!(take > 0) || !run.flowSegments) return;
+    if (run.head?.kind === 'merge' && run.mergeStraightRunId == null && flowBefore > 0) {
+        const total = run.flowSegments.reduce((sum, seg) => sum + Math.max(0, seg.amount), 0);
+        if (total > 0) {
+            for (const seg of run.flowSegments) {
+                if (!(seg.amount > 0)) continue;
+                const deduct = Math.min(seg.amount, take * (seg.amount / total));
+                seg.amount -= deduct;
+                recordSupply(pass, seg, deduct);
+                if (seg.kind === 'station') {
+                    pass.stationOut.set(itemId, (pass.stationOut.get(itemId) || 0) + deduct);
+                    run.externalRemaining = Math.max(0, run.externalRemaining - deduct);
+                } else if (seg.kind === 'storage') {
+                    pass.storageOut.set(itemId, (pass.storageOut.get(itemId) || 0) + deduct);
+                    run.externalRemaining = Math.max(0, run.externalRemaining - deduct);
+                }
+            }
+            return;
+        }
+    }
+    let remaining = take;
+    for (const seg of run.flowSegments) {
+        if (remaining <= 0) break;
+        if (!(seg.amount > 0)) continue;
+        const deduct = Math.min(seg.amount, remaining);
+        seg.amount -= deduct;
+        recordSupply(pass, seg, deduct);
+        remaining -= deduct;
+        if (seg.kind === 'station') {
+            pass.stationOut.set(itemId, (pass.stationOut.get(itemId) || 0) + deduct);
+            run.externalRemaining = Math.max(0, run.externalRemaining - deduct);
+        } else if (seg.kind === 'storage') {
+            pass.storageOut.set(itemId, (pass.storageOut.get(itemId) || 0) + deduct);
+            run.externalRemaining = Math.max(0, run.externalRemaining - deduct);
+            if (run.head?.kind === 'storage') {
+                const boxIndex = run.head.storageIndex;
+                let byItem = pass.storageOutByBox.get(boxIndex);
+                if (!byItem) { byItem = new Map(); pass.storageOutByBox.set(boxIndex, byItem); }
+                byItem.set(itemId, (byItem.get(itemId) || 0) + deduct);
+            }
         }
     }
 }
 
 function attributeExternalOutflow(run, pass, amount) {
     if (!(amount > 0)) return;
+    if (run.flowSegments) {
+        // 尾部出流按分段顺序归属：amount 为剩余塔/仓量，依次扣减并出账
+        let remaining = amount;
+        for (const seg of run.flowSegments) {
+            if (remaining <= 0) break;
+            if (!(seg.amount > 0) || (seg.kind !== 'station' && seg.kind !== 'storage')) continue;
+            const deduct = Math.min(seg.amount, remaining);
+            seg.amount -= deduct;
+            recordSupply(pass, seg, deduct);
+            remaining -= deduct;
+            if (seg.kind === 'station') {
+                pass.stationOut.set(run.itemId, (pass.stationOut.get(run.itemId) || 0) + deduct);
+            } else {
+                pass.storageOut.set(run.itemId, (pass.storageOut.get(run.itemId) || 0) + deduct);
+                if (run.head?.kind === 'storage') {
+                    const boxIndex = run.head.storageIndex;
+                    let byItem = pass.storageOutByBox.get(boxIndex);
+                    if (!byItem) { byItem = new Map(); pass.storageOutByBox.set(boxIndex, byItem); }
+                    byItem.set(run.itemId, (byItem.get(run.itemId) || 0) + deduct);
+                }
+            }
+        }
+        run.externalRemaining = 0;
+        return;
+    }
     if (run.externalKind === 'station' || run.externalKind === 'mixed') {
         pass.stationOut.set(run.itemId, (pass.stationOut.get(run.itemId) || 0) + amount);
     } else if (run.externalKind === 'storage') {
@@ -2125,6 +2893,16 @@ function computeRunDemands(order, runs, events, effects) {
         return value;
     };
 
+    // 并带各支路的供给潜力（按优先级顺序填充需求时用）：
+    // 塔/仓/无头供料带为运力上限；产出/汇合支路为上一轮实际尾流（本轮迭代内收敛）
+    const successorPotentialOf = (run) => {
+        if (!run) return 0;
+        if (run.head.kind === 'station' || run.head.kind === 'storage') return availabilityOf(run);
+        if (run.head.kind === 'external' && !run.hasProducer) return availabilityOf(run);
+        return Math.max(0, run.tailFlow || 0);
+    };
+    const successorAllocations = new Map(); // mergeRunId → Map<predId, share>
+
     const transferSuccessors = new Map();
     const transferIncomingCapacity = new Map();
     for (const run of runs) {
@@ -2157,11 +2935,30 @@ function computeRunDemands(order, runs, events, effects) {
             if (successorDemand === Infinity) {
                 demand = Infinity;
             } else if (successorDemand > 0) {
-                const predecessorIds = runs[successorId].mergePredecessorRuns;
-                const weights = predecessorIds.map((id) => availabilityOf(runs[id]));
-                const total = weights.reduce((sum, weight) => sum + weight, 0);
-                const index = predecessorIds.indexOf(run.id);
-                if (total > 0) demand += successorDemand * (weights[index] / total);
+                // 并带分配：有直行支路时按优先级顺序填充（mergePredecessorRuns 已排序）——
+                // 直行支路先以供给潜力满足需求，其余支路按潜力补差（拐弯让直行）；
+                // 无可识别直行支路（真实蓝图罕见：游戏并带必有直行槽位）时回退按供给潜力比例分配
+                let allocation = successorAllocations.get(successorId);
+                if (!allocation) {
+                    allocation = new Map();
+                    const predecessorIds = runs[successorId].mergePredecessorRuns;
+                    if (runs[successorId].mergeStraightRunId == null) {
+                        const weights = predecessorIds.map((id) => successorPotentialOf(runs[id]));
+                        const total = weights.reduce((sum, w) => sum + w, 0);
+                        predecessorIds.forEach((predId, index) => {
+                            allocation.set(predId, total > 0 ? successorDemand * (weights[index] / total) : 0);
+                        });
+                    } else {
+                        let remaining = successorDemand;
+                        for (const predId of predecessorIds) {
+                            const share = Math.min(remaining, successorPotentialOf(runs[predId]));
+                            allocation.set(predId, share);
+                            remaining -= share;
+                        }
+                    }
+                    successorAllocations.set(successorId, allocation);
+                }
+                demand += allocation.get(run.id) || 0;
             }
         }
         for (const edge of transferSuccessors.get(run.id) || []) {
@@ -2191,7 +2988,23 @@ function computeRunDemands(order, runs, events, effects) {
     }
 }
 
-function headFlow(run, runs, firstState, demands) {
+/**
+ * 该 run 的货是否源自某台分馏塔的回流口（塔直连出来或经转送边转入）。
+ * 直连口以 head.machineIndex 判定；转送口看来源 run 的头（分流器/带带分拣器转入）。
+ */
+function isFractionatorReturnRun(run, runs, graph) {
+    const head = run?.head;
+    if (head?.kind === 'machine') return !!graph.machines.get(head.machineIndex)?.fractionator;
+    if (head?.kind === 'transfer') {
+        return (head.edges || []).some((edge) => {
+            const source = runs[edge.sourceRunId];
+            return source?.head?.kind === 'machine' && !!graph.machines.get(source.head.machineIndex)?.fractionator;
+        });
+    }
+    return false;
+}
+
+function headFlow(run, runs, firstState, demands, graph = null) {
     const head = run.head;
     if (head.kind === 'merge') {
         return run.mergePredecessorRuns.reduce((sum, id) => sum + (runs[id]?.tailFlow || 0), 0);
@@ -2213,8 +3026,8 @@ function headFlow(run, runs, firstState, demands) {
     }
 
     let available;
-    if (head.kind === 'station' || head.kind === 'storage') {
-        // 塔/仓出带：满物理带速 × 头部层数（塔默认 4 层）。
+    if (head.kind === 'station' || head.kind === 'storage' || head.kind === 'extractor') {
+        // 塔/仓/采集边界出带：满物理带速 × 头部层数（塔默认 4 层）。
         available = firstState.capacity;
     } else {
         // 无头带：有生产者插入时是收集/连接带，不额外供料；否则按满物理带速 ×1 层。
@@ -2222,6 +3035,24 @@ function headFlow(run, runs, firstState, demands) {
     }
     const demand = demands.get(run.id) || 0;
     if (demand === Infinity) return available;
+    if (graph) {
+        // 分馏塔回流已并入同一汇合带时，外部补料只补回流量之外的缺口（净流量）：
+        // 回流量取上一轮带尾流（本轮回流链尚未处理时）或本轮已处理值，迭代后收敛为净补料，
+        // 否则新鲜氢带按毛需求量供料、带流量与外部供给记账双双虚高一个循环量。
+        const successor = runs.find((candidate) => candidate.head.kind === 'merge'
+            && candidate.itemId === run.itemId
+            && (candidate.mergePredecessorRuns || []).includes(run.id));
+        if (successor) {
+            const preds = successor.mergePredecessorRuns;
+            const externalPreds = preds.filter((id) => runs[id]?.head?.kind === 'external');
+            const returned = preds
+                .filter((id) => id !== run.id && isFractionatorReturnRun(runs[id], runs, graph))
+                .reduce((sum, id) => sum + (runs[id]?.tailFlow || 0), 0);
+            if (externalPreds.length === 1 && returned > 0) {
+                return Math.min(available, Math.max(0, demand - returned));
+            }
+        }
+    }
     return Math.min(available, demand);
 }
 

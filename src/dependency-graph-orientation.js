@@ -69,6 +69,28 @@ export function transform_canvas_point(x, y, direction, maxAlong) {
     }
 }
 
+/**
+ * 画布坐标 → 规范坐标（transform_canvas_point 的逆；maxAlong 同口径）。
+ * 拖动后的节点位置以画布坐标存储，连线端点需回到规范坐标生成路径时用。
+ * @param {number} x - 画布坐标 x
+ * @param {number} y - 画布坐标 y
+ * @param {string} direction
+ * @param {number} maxAlong
+ * @returns {{x: number, y: number}}
+ */
+export function inverse_canvas_point(x, y, direction, maxAlong) {
+    switch (direction) {
+        case 'BT':
+            return {x, y: maxAlong - y};
+        case 'LR':
+            return {x: y, y: x};
+        case 'RL':
+            return {x: y, y: maxAlong - x};
+        default:
+            return {x, y};
+    }
+}
+
 /** 变换 SVG path（只含 M/C 坐标对） */
 export function transform_path_d(path_d, direction, maxAlong) {
     if (direction === 'TB') return path_d;

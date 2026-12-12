@@ -224,12 +224,12 @@ function FactorySelect({factory, list, icon_size}) {
         });
     }
 
-    // semi 及更窄:按钮换成下拉选择框(去箭头,前加该设备 Mk1 图标便于辨识);仅一种建筑可选用时不可更改,直接隐藏
+    // semi 及更窄:按钮换成下拉选择框(去箭头,前加图标随当前选择切换便于辨识);仅一种建筑可选用时不可更改,直接隐藏
     const compact_mode = useContext(CompactModeContext);
     if (isSemiOrNarrower(compact_mode)) {
         if (options.length <= 1) return null;
         return <span className="d-inline-flex align-items-center gap-1">
-            <ItemIcon item={options[0].item_icon} size={22}/>
+            <ItemIcon item={options.find(o => o.value === cur)?.item_icon || options[0].item_icon} size={22}/>
             <select className="form-select form-select-sm select-compact w-4em"
                     value={cur} onChange={e => set_factory(Number(e.target.value))}>
                 {options.map((o, idx) => <option key={o.value} value={o.value}>Mk{idx + 1}</option>)}
@@ -707,7 +707,10 @@ export function BatchPresetControls() {
             </div>
             {isMidOrNarrower(compact_mode) ? (
                 <span className="d-inline-flex align-items-center gap-1">
-                    <ItemIcon item={proliferate_options.find(o => o.value === display_pro_num)?.item_icon} size={22}/>
+                    {/* 图标表示「此选项调增产剂等级」：选「无」时没有对应物品，用 Mk1 图标占位 */}
+                    <ItemIcon item={proliferate_options.find(o => o.value === display_pro_num)?.item_icon
+                        || proliferate_options.find(o => o.value === 1)?.item_icon
+                        || proliferate_options.find(o => o.item_icon)?.item_icon} size={22}/>
                     <select className="form-select form-select-sm select-compact w-4em"
                             value={display_pro_num} onChange={e => change_pro_num(Number(e.target.value))}>
                         {proliferate_options.map(o => <option key={o.value} value={o.value}>{o.label || mkShort(o.item_icon)}</option>)}

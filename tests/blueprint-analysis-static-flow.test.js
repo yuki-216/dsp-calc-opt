@@ -791,3 +791,138 @@ test('塔硬编码输出堆叠优先于科技上限参数；跟随科技的塔�
     const follow4 = analyzeBlueprint(makeDoc(towerBelt(0)), ctx);
     assert.equal(follow4.diagnostics.beltUtilization.find((c) => c.index === 1).capacity, 360 * 4);
 });
+
+test('守恒校正需求侧逆拓扑 caps：下游饥饿不再滚雪球压垮上游（112.5 反物质胶囊蓝图回归）', () => {
+    // 链：2×齿轮机（Mk.I 0.75 速，各 45/min）→ 2×电机机（各耗齿轮 22.5/min）→ 涡轮机
+    // （满负荷耗电机/线圈各 45/min）；涡轮的线圈分拣器距 3 只给 30/min，
+    // 涡轮执行率被卡在 2/3。手算稳态不动点：涡轮 2/3 → 电机消耗 30 →
+    // 电机机 2/3（产 30）→ 齿轮消耗 30 → 齿轮机 1/3（产 30，与消耗对账）。
+    // 首轮（无 caps）账齿轮产 90 耗 45（电机按满速算的假象）；旧实现按
+    // 首轮账给齿轮机 0.5，超产 15/min 在并带尾账面消失——同死端残差一类。
+    // 旧的 12 轮只降迭代会在第 2 轮起反复因「下游被压低而产大于耗」再压上游。
+    const GEAR = itemId('齿轮');
+    const COIL = itemId('磁线圈');
+    const TURBINE = itemId('电磁涡轮');
+    const GEAR_RECIPE = recipeId('齿轮', 4);
+    const MOTOR_RECIPE = recipeId('电动机', 4);
+    const TURBINE_RECIPE = recipeId('电磁涡轮', 4);
+    const doc = makeDoc([
+        // 铁块带 1-3
+        belt(1, {x: 0, y: 0, parameters: [IRON_PLATE, 0], output: 2}),
+        belt(2, {x: 1, y: 0, output: 3}),
+        belt(3, {x: 2, y: 0}),
+        // 齿轮机
+        machine(201, {x: 0, y: 2, itemId: 2303, recipeId: GEAR_RECIPE}),
+        machine(202, {x: 3, y: 2, itemId: 2303, recipeId: GEAR_RECIPE}),
+        inserter(301, {from: 1, to: 201, x: 0, y: 0, x2: 0, y2: 2}),
+        inserter(302, {from: 3, to: 202, x: 2, y: 0, x2: 3, y2: 2}),
+        // 齿轮出带并带 11/12 → 13 → 14
+        belt(11, {x: 0, y: 3, parameters: [GEAR, 0], output: 13, outputToSlot: 1}),
+        belt(12, {x: 3, y: 3, output: 13, outputToSlot: 2}),
+        belt(13, {x: 1, y: 3, output: 14}),
+        belt(14, {x: 2, y: 3}),
+        inserter(303, {from: 201, to: 11, x: 0, y: 2, x2: 0, y2: 3}),
+        inserter(304, {from: 202, to: 12, x: 3, y: 2, x2: 3, y2: 3}),
+        // 电机机
+        machine(211, {x: 2, y: 5, itemId: 2303, recipeId: MOTOR_RECIPE}),
+        machine(212, {x: 5, y: 5, itemId: 2303, recipeId: MOTOR_RECIPE}),
+        inserter(305, {from: 14, to: 211, x: 2, y: 3, x2: 2, y2: 5}),
+        inserter(306, {from: 13, to: 212, x: 1, y: 3, x2: 5, y2: 5}),
+        inserter(307, {from: 2, to: 211, x: 1, y: 0, x2: 2, y2: 5}),
+        inserter(308, {from: 3, to: 212, x: 2, y: 0, x2: 5, y2: 5}),
+        // 磁线圈带 21-23（距 3 黄抓进料，限流 30/min；进电机机够用、进涡轮机卡脖子）
+        belt(21, {x: 0, y: 8, parameters: [COIL, 0], output: 22}),
+        belt(22, {x: 1, y: 8, output: 23}),
+        belt(23, {x: 2, y: 8}),
+        inserter(309, {from: 21, to: 211, distance: 2, x: 0, y: 8, x2: 2, y2: 5}),
+        inserter(310, {from: 22, to: 212, distance: 2, x: 1, y: 8, x2: 5, y2: 5}),
+        inserter(311, {from: 23, to: 221, distance: 3, x: 2, y: 8, x2: 3, y2: 11}),
+        // 电机出带并带 31/32 → 33
+        belt(31, {x: 2, y: 6, output: 33, outputToSlot: 1}),
+        belt(32, {x: 5, y: 6, output: 33, outputToSlot: 2}),
+        belt(33, {x: 3, y: 6}),
+        inserter(312, {from: 211, to: 31, x: 2, y: 5, x2: 2, y2: 6}),
+        inserter(313, {from: 212, to: 32, x: 5, y: 5, x2: 5, y2: 6}),
+        inserter(314, {from: 33, to: 221, x: 3, y: 6, x2: 3, y2: 11}),
+        // 涡轮机 + 出带
+        machine(221, {x: 3, y: 11, itemId: 2303, recipeId: TURBINE_RECIPE}),
+        belt(41, {x: 3, y: 12}),
+        inserter(315, {from: 221, to: 41, x: 3, y: 11, x2: 3, y2: 12}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const rateOf = (index) => report.diagnostics.machineRates.find((m) => m.index === index)?.rate;
+    assert.ok(Math.abs(rateOf(201) - 1 / 3) < 1e-6, `gear1 rate ${rateOf(201)}`);
+    assert.ok(Math.abs(rateOf(202) - 1 / 3) < 1e-6, `gear2 rate ${rateOf(202)}`);
+    assert.ok(Math.abs(rateOf(211) - 2 / 3) < 1e-6, `motor1 rate ${rateOf(211)}`);
+    assert.ok(Math.abs(rateOf(212) - 2 / 3) < 1e-6, `motor2 rate ${rateOf(212)}`);
+    assert.ok(Math.abs(rateOf(221) - 2 / 3) < 1e-6, `turbine rate ${rateOf(221)}`);
+    const turbine = report.products.find((entry) => entry.itemId === TURBINE);
+    assert.ok(turbine && Math.abs(turbine.rate - 15) < 1e-6, JSON.stringify(turbine));
+});
+
+test('死端残差：消费者被 caps 压低后铁块产出收敛到最终消耗 67.5、地面出账为零', () => {
+    // 链：2×熔炉（各产铁块 60/min）→ 铁块共带 → 齿轮机（耗铁块 45）+ 电机机
+    // （耗铁块 45/齿轮 22.5/线圈 22.5）；齿轮机被电机需求压到 0.5（产齿轮 22.5），
+    // 电机机满速、涡轮机被电机供给卡在 0.5。首轮账铁块产 120 耗 90，一次性 caps
+    // 把熔炉压到 0.75 后消费者耗铁块只剩 67.5，残差 22.5 沿死端带尾走地面出账
+    // 冒充最终产物——死端残差一档应把熔炉再压到 0.5625（产 67.5 = 最终消耗）。
+    const GEAR = itemId('齿轮');
+    const COIL = itemId('磁线圈');
+    const GEAR_RECIPE = recipeId('齿轮', 4);
+    const MOTOR_RECIPE = recipeId('电动机', 4);
+    const TURBINE_RECIPE = recipeId('电磁涡轮', 4);
+    const doc = makeDoc([
+        // 铁矿带 1-3
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0], output: 2}),
+        belt(2, {x: 1, y: 0, output: 3}),
+        belt(3, {x: 2, y: 0}),
+        // 熔炉
+        machine(101, {x: 0, y: 2, itemId: 2302, recipeId: IRON_RECIPE}),
+        machine(102, {x: 3, y: 2, itemId: 2302, recipeId: IRON_RECIPE}),
+        inserter(301, {from: 1, to: 101, x: 0, y: 0, x2: 0, y2: 2}),
+        inserter(302, {from: 3, to: 102, x: 2, y: 0, x2: 3, y2: 2}),
+        // 铁块带 11-13（熔炉插入、齿轮/电机取料，尾部死端无下游）
+        belt(11, {x: 0, y: 3, parameters: [IRON_PLATE, 0], output: 12}),
+        belt(12, {x: 1, y: 3, output: 13}),
+        belt(13, {x: 2, y: 3}),
+        inserter(303, {from: 101, to: 11, x: 0, y: 2, x2: 0, y2: 3}),
+        inserter(304, {from: 102, to: 12, x: 3, y: 2, x2: 1, y2: 3}),
+        machine(201, {x: 1, y: 5, itemId: 2303, recipeId: GEAR_RECIPE}),
+        inserter(305, {from: 12, to: 201, x: 1, y: 3, x2: 1, y2: 5}),
+        // 齿轮带 21-22 → 电机机
+        belt(21, {x: 1, y: 6, parameters: [GEAR, 0], output: 22}),
+        belt(22, {x: 2, y: 6}),
+        inserter(306, {from: 201, to: 21, x: 1, y: 5, x2: 1, y2: 6}),
+        machine(211, {x: 2, y: 8, itemId: 2303, recipeId: MOTOR_RECIPE}),
+        inserter(307, {from: 13, to: 211, x: 2, y: 3, x2: 2, y2: 8}),
+        inserter(308, {from: 22, to: 211, x: 2, y: 6, x2: 2, y2: 8}),
+        // 磁线圈带 41-43（外部供料：进电机机够用、进涡轮机距 3 限流 30/min）
+        belt(41, {x: 0, y: 11, parameters: [COIL, 0], output: 42}),
+        belt(42, {x: 1, y: 11, output: 43}),
+        belt(43, {x: 2, y: 11}),
+        inserter(309, {from: 41, to: 211, distance: 2, x: 0, y: 11, x2: 2, y2: 8}),
+        inserter(310, {from: 43, to: 221, distance: 3, x: 2, y: 11, x2: 3, y2: 14}),
+        // 电机带 31-32 → 涡轮机
+        belt(31, {x: 2, y: 9, output: 32}),
+        belt(32, {x: 3, y: 9}),
+        inserter(311, {from: 211, to: 31, x: 2, y: 8, x2: 2, y2: 9}),
+        machine(221, {x: 3, y: 14, itemId: 2303, recipeId: TURBINE_RECIPE}),
+        inserter(312, {from: 32, to: 221, x: 3, y: 9, x2: 3, y2: 14}),
+        belt(51, {x: 3, y: 15}),
+        inserter(313, {from: 221, to: 51, x: 3, y: 14, x2: 3, y2: 15}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const rateOf = (index) => report.diagnostics.machineRates.find((m) => m.index === index)?.rate;
+    assert.ok(Math.abs(rateOf(101) - 0.5625) < 1e-6, `furnace1 rate ${rateOf(101)}`);
+    assert.ok(Math.abs(rateOf(102) - 0.5625) < 1e-6, `furnace2 rate ${rateOf(102)}`);
+    assert.ok(Math.abs(rateOf(201) - 0.5) < 1e-6, `gear rate ${rateOf(201)}`);
+    assert.ok(Math.abs(rateOf(211) - 1) < 1e-6, `motor rate ${rateOf(211)}`);
+    assert.ok(Math.abs(rateOf(221) - 0.5) < 1e-6, `turbine rate ${rateOf(221)}`);
+    const plate = report.products.find((entry) => entry.itemId === IRON_PLATE);
+    assert.ok(plate, JSON.stringify(report.products));
+    assert.ok(Math.abs(plate.evidence.produced - 67.5) < 1e-6, `produced ${plate.evidence.produced}`);
+    assert.ok(Math.abs(plate.evidence.consumed - 67.5) < 1e-6, `consumed ${plate.evidence.consumed}`);
+    assert.ok(Math.abs(plate.evidence.groundExit) < 1e-6, `groundExit ${plate.evidence.groundExit}`);
+});

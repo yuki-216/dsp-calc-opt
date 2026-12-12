@@ -8,6 +8,7 @@ import {
     normalize_graph_direction,
     transform_canvas_point,
     transform_path_d,
+    inverse_canvas_point,
 } from '../src/dependency-graph-orientation.js';
 
 test('方向常量与归一化', () => {
@@ -38,6 +39,16 @@ test('层间间距默认值随方向与设备尺寸变化', () => {
     assert.equal(default_layer_gap('LR', {container_width: 4000}), 220);  // 上限 220
     // 同等尺寸下横向默认间距大于纵向
     assert.ok(default_layer_gap('LR', {container_width: 1000}) > default_layer_gap('TB', {container_height: 600}));
+});
+
+test('画布坐标逆变换与正变换互逆（拖动落点回规范坐标生成连线）', () => {
+    const maxAlong = 100;
+    for (const direction of GRAPH_DIRECTIONS) {
+        const canvas = transform_canvas_point(10, 20, direction, maxAlong);
+        assert.deepEqual(inverse_canvas_point(canvas.x, canvas.y, direction, maxAlong), {x: 10, y: 20}, direction);
+        const canonical = inverse_canvas_point(30, 40, direction, maxAlong);
+        assert.deepEqual(transform_canvas_point(canonical.x, canonical.y, direction, maxAlong), {x: 30, y: 40}, direction);
+    }
 });
 
 test('SVG path 坐标对随方向变换', () => {

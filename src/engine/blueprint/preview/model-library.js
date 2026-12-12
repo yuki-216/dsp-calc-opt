@@ -75,8 +75,10 @@ export class ModelLibrary {
     /**
      * @param {THREE.WebGLRenderer} renderer
      * @param {Record<string, string>} urls - 模型键 → GLB 地址
+     * @param {Record<string, string>} [maskUrls] - 涂装遮罩编号 → 地址
+     * @param {{maxAnisotropy?: number}} [options] - 模型纹理各向异性上限（调用方按后端决定，缺省/0 = 不开）
      */
-    constructor(renderer, urls, maskUrls = {}) {
+    constructor(renderer, urls, maskUrls = {}, options = {}) {
         this.urls = urls;
         this.entries = new Map();
         this.waiting = [];
@@ -93,6 +95,11 @@ export class ModelLibrary {
         this.maskUrls = maskUrls;
         this.maskLoader = new THREE.TextureLoader();
         this.masks = new Map(); // 遮罩编号 → {promise, texture}；多模型/材质共享
+        // 模型纹理各向异性：封顶在调用方给的上限与设备支持值之间；上限未给则保持 THREE 默认 1
+        const supportedAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() || 0;
+        this.anisotropy = options.maxAnisotropy
+            ? Math.min(options.maxAnisotropy, supportedAnisotropy || options.maxAnisotropy)
+            : 1;
     }
 
     /**
@@ -204,7 +211,7 @@ export class ModelLibrary {
             this.active += 1;
             this.loader.loadAsync(this.urls[key])
                 .then(async (gltf) => {
-                    const collected = await collectParts(gltf.scene, (id) => this.loadMask(id));
+                    const collected = await collectParts(gltf.scene, (id) => this.loadMask(id), {anisotropy: this.anisotropy});
                     if (this.disposed || this.entries.get(key) !== entry) {
                         disposeParts(collected?.parts);
                         return;
@@ -251,9 +258,11 @@ export class ModelLibrary {
  * - 世界变换烘焙进几何体（克隆），实例矩阵只含位置/姿态
  * @param {THREE.Object3D} root - gltf.scene（世界变换已更新）
  * @param {(id: string) => Promise<THREE.Texture | null>} loadMask - 遮罩贴图加载器（缺失返回 null）
+ * @param {{anisotropy?: number}} [options] - 模型源纹理各向异性等级（缺省 1 = 不开）
  * @returns {Promise<{parts: ModelPart[], size: THREE.Vector3, center: THREE.Vector3} | null>}
  */
-export async function collectParts(root, loadMask) {
+export async function collectParts(root, loadMask, options = {}) {
+    const anisotropy = options.anisotropy ?? 1;
     root.updateMatrixWorld(true);
     const parts = [];
     const box = new THREE.Box3();
@@ -304,6 +313,13 @@ export async function collectParts(root, loadMask) {
             depthWrite: !glass,
             side: material.side ?? THREE.FrontSide,
         };
+        // 各向异性过滤：斜视时纹理不发糊；只由调用方在硬件后端开启（软件光栅吃不起多级采样）
+        if (anisotropy > 1) {
+            for (const tex of [material.map, material.emissiveMap, material.normalMap,
+                material.roughnessMap, material.metalnessMap, material.aoMap]) {
+                if (tex) tex.anisotropy = anisotropy;
+            }
+        }
         const partMaterial = useLighting
             ? new THREE.MeshLambertMaterial({...base, emissive: new THREE.Color(0xffffff)})
             : new THREE.MeshBasicMaterial(base);

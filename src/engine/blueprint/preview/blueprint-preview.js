@@ -32,7 +32,7 @@ import {
     tailDrainRateOf, utilizationCells,
 } from './cargo-model.js';
 import {createJamSim} from './cargo-jam.js';
-import {detectWebglBackend} from './webgl-backend.js';
+import {detectWebglBackend, preferredWebglContextAttributes} from './webgl-backend.js';
 import {CameraRig, MapControls, frameBounds} from './camera-rig.js';
 import {buildRings, sweepBelt} from './belt-sweep.js';
 import {
@@ -334,10 +334,25 @@ export class BlueprintPreview {
 
         // preserveDrawingBuffer：按需渲染下渲染间隔长，保留 buffer 消除截图/合成的空帧伪影
         // （渲染频率低了，此选项的 flush 代价可忽略）
-        this.renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        // 探测实际使用的 WebGL 后端：命中软件渲染时由 UI 提示用户开启硬件加速
+        // 先探测后端再建渲染器：探测证明硬件上下文可用时，正式上下文沿用拒绝软件后备的属性组
+        // 留在硬件路径（某些显卡组合下默认属性会落回 WARP）；探测失败则允许软件后备走降级路径。
+        // 探测结果同时供 UI 的软件渲染提示使用（命中软件渲染时提示用户开启硬件加速）。
         this._backend = detectWebglBackend();
+        try {
+            this.renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                preserveDrawingBuffer: true,
+                ...preferredWebglContextAttributes(this._backend),
+            });
+        } catch {
+            // 硬件探测与正式创建之间若 GPU 状态变化（如上下文被重置），退回允许软件后备再试一次
+            this.renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                preserveDrawingBuffer: true,
+                powerPreference: 'high-performance',
+            });
+        }
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         container.appendChild(this.renderer.domElement);
         this.renderer.domElement.style.display = 'block';
         this.renderer.domElement.style.width = '100%';
@@ -1121,7 +1136,12 @@ export class BlueprintPreview {
         this._beltNodeByIndex = new Map();
         /** 分拣器渲染层（按等级一个），随场景释放 */
         this._sorterLayers = [];
-        if (!this._library) this._library = new ModelLibrary(this.renderer, MODEL_URLS, MASK_URLS);
+        if (!this._library) {
+            this._library = new ModelLibrary(this.renderer, MODEL_URLS, MASK_URLS, {
+                // 模型纹理各向异性封顶 8 只在硬件后端开启；软件光栅下多级采样吃 CPU
+                maxAnisotropy: this._backend?.software ? 0 : 8,
+            });
+        }
 
         const {origins, warnings} = computeAreaOrigins(doc.areas, doc.primaryAreaIndex);
         this._origins = origins;
@@ -2117,20 +2137,94 @@ varying vec3 vLocalNormal;
         const mergeTargetRunId = Number.isInteger(run?.mergeTargetRunId) ? run.mergeTargetRunId : null;
         let merge = null;
         if (mergeTargetRunId !== null) {
-            // 延迟绑定：主带的 sim 可能还没建（并带顺序不定），accept 里现取
+            // 并带落点：支带末端在主带上的弧长位置（几何最近点）——货从汇合口进主带，
+            // 不是主带链首（旧 receive() 一律插链首，远端支带货全挤链首回压假堵）。
+            // 注意仿真按几何链分段建：几何路径不随汇合切分（支带与主带段同链时该链的
+            // 分析 run 是支带 run），按 run id 过滤会把落点链滤掉、回退到 _jamByRunId
+            // 首链仿真甚至找不到目标（28 塔并带实测支带全堵、主带空白即此故）——
+            // 故在全部几何链段里按几何最近点找落点链，不按 run 过滤。
+            let mergeAt = 0;
+            let targetChain = null;
+            const endSample = samplePathAt(belt, belt.arcLength);
+            if (endSample) {
+                let best = Infinity;
+                for (const chain of this._cargoChains || []) {
+                    if (chain === belt) continue;
+                    for (let d = 0; d <= chain.arcLength; d += 0.3) {
+                        const p = samplePathAt(chain, d);
+                        if (!p) continue;
+                        // samplePathAt 返回纯 {x,y,z}（无 Vector3.distanceTo），手动算平方距
+                        const dx = p.pos.x - endSample.pos.x;
+                        const dy = p.pos.y - endSample.pos.y;
+                        const dz = p.pos.z - endSample.pos.z;
+                        const dist = dx * dx + dy * dy + dz * dz;
+                        if (dist < best) {
+                            best = dist;
+                            mergeAt = d;
+                            targetChain = chain;
+                        }
+                    }
+                }
+            }
             merge = {
                 // 支带推料能力 = 一个分拣器/一条带的运力，按支带自身单层容量
                 rate: layerCapacity,
                 accept: () => {
-                    const target = this._jamByRunId(mergeTargetRunId);
-                    return target ? target.receive() : 0;
+                    // 落点解析/插入异常不应击穿整帧步进（隔离到本支带回压等待）
+                    try {
+                        const target = targetChain ? this._jamSimFor(targetChain) : this._jamByRunId(mergeTargetRunId);
+                        if (!target) return 0;
+                        return target.receiveAt ? target.receiveAt(mergeAt) : target.receive();
+                    } catch (e) {
+                        if (!this._mergeAcceptWarned) {
+                            this._mergeAcceptWarned = true;
+                            console.warn('[jam-merge] accept failed', e);
+                        }
+                        return 0;
+                    }
                 },
             };
+        }
+        // 同 run 内几何链段串联：一条分析 run 被几何拆成多段链时，段间靠链尾推送交接
+        // （旧行为：每段各自按 run 链首注入率自产、段尾按 run 级尾出口处理，
+        // 并带主带下游段永远收不到货（28 塔并带主带大段空白即此故），上游段还重复注入）。
+        // 首段照常注入，后续段链首不自产、只收上游段推货。
+        let headRate = head.rate;
+        if (mergeTargetRunId === null && run && Array.isArray(run.belts) && run.belts.length > 1) {
+            const siblings = (this._cargoChains || [])
+                .filter((chain) => (this._cargoRuns?.find((item) => item.belts?.includes(chain.index))?.id ?? null) === run.id)
+                .sort((a, b) => run.belts.indexOf(a.index) - run.belts.indexOf(b.index));
+            const segPos = siblings.indexOf(belt);
+            if (segPos > 0) headRate = 0;
+            const nextChain = segPos >= 0 && segPos + 1 < siblings.length ? siblings[segPos + 1] : null;
+            if (nextChain) {
+                merge = {
+                    rate: layerCapacity,
+                    accept: () => {
+                        const target = this._jamSimFor(nextChain);
+                        return target ? target.receiveAt(0) : 0;
+                    },
+                };
+            }
+        }
+        // 并带/串联链段稳态预填：按链上最大诊断流量折算初始板间距，避免长链从空填充数十秒、
+        // 看起来像断流（28 塔并带长链实测）；普通生产链保留“看货流进来”的启动过程
+        let initialStep = 0;
+        if (merge) {
+            let maxFlow = 0;
+            for (const bi of belt.buildingIndices || []) {
+                maxFlow = Math.max(maxFlow, this._cargoUtil?.get(bi)?.flow || 0);
+            }
+            if (maxFlow > 0) {
+                initialStep = Math.max(CARGO_SPACING_FULL,
+                    CARGO_SPACING_FULL * plates * layerCapacity / maxFlow);
+            }
         }
         const sim = createJamSim({
             length: belt.arcLength,
             tier: belt.tier,
-            headRate: head.rate,
+            headRate,
+            initialStep,
             devices,
             // 地面尽头 = 真硬墙；并带 = 推给主带（上面）；
             // 塔/仓无限收料（drainRate 已按 plates 折算到每块板）、机器按分拣器吞吐
@@ -2337,7 +2431,11 @@ varying vec3 vLocalNormal;
      * 货物在那里要正常显形交接，压沉会把分界处货物整段吞掉（实测回归）。
      * 真正跨越别条带时对方样本在其中段，不受此豁免影响。
      */
-    _crossesOtherBelt(pos, ownIndex) {
+    _crossesOtherBelt(pos, ownIndex, ownEndDist = Infinity, ownHeadDist = Infinity) {
+        // 本带两端（塔口/汇合口）附近不沉降：汇合口处别带样本多在其中段（endDist 大、
+        // 不走上方豁免），只看对方会把正要并入主带的货物板整板吞掉、留假空隙
+        // （28 塔并带截图实测：支带尾部缺口即此故，与仿真队列无关）
+        if (Math.min(ownEndDist, ownHeadDist) < 0.9) return false;
         const grid = this._cargoBeltGrid;
         if (!grid) return false;
         const cell = this._cargoBeltGridCell || 1.2;
@@ -2401,14 +2499,37 @@ varying vec3 vLocalNormal;
                     const run = this._cargoRuns?.find((item) => item.belts?.includes(belt.index)) || null;
                     // 注：只在首次建 tape 时查一次 run；tailKind 由 _cargoTailKinds 每帧提供
                     // 没有分析数据时按「半载计量供料」兜底（与旧默认一致）
+                    // 纸带只供湮灭（flow-through）渲染，堵塞模式走仿真不读 tape：
+                    // 恒按 flow-through 建（旧口径按建带时刻模式建、jam 时并带链首速率为 0，
+                    // 切回湮灭若 tape 未清会画空——现虽有清缓存兜底，恒定口径更稳）
                     const head = headRateForRun(run, belt.tier,
                         singleLayerCapacity(belt.tier) * FALLBACK_UTILIZATION,
-                        this._cargoMode === 'jam' ? 'jam' : 'flow-through', lane.plates);
+                        'flow-through', lane.plates);
                     const layerCapacity = singleLayerCapacity(belt.tier);
                     const cells = this._cargoUtil;
                     const devices = devicesForChain(
                         belt.buildingIndices, cells, belt.arcLength, layerCapacity,
                     );
+                    // 并带链段流量累加：几何链跨汇合点时（支带+主带同链），求解器逐格流量
+                    // 在汇合格之后跳升、但该格 inserted=0（ merged flow 由求解器在链首注入）——
+                    // 在流量跳升格补一个源设备（速率=跳升量/板数），让湮灭纸带密度沿链
+                    // 逐段累加（分带流量在节点之后加到主带），而不是全链均匀或全链空。
+                    {
+                        const idxs = belt.buildingIndices || [];
+                        const platesN = lane.plates || 1;
+                        for (let ci = 1; ci < idxs.length; ci += 1) {
+                            const prevFlow = cells?.get(idxs[ci - 1])?.flow;
+                            const curFlow = cells?.get(idxs[ci])?.flow;
+                            if (!Number.isFinite(prevFlow) || !Number.isFinite(curFlow) || !(curFlow > prevFlow + 1e-6)) continue;
+                            if ((cells?.get(idxs[ci])?.inserted || 0) > 0) continue;
+                            devices.push({
+                                at: ((ci + 0.5) / idxs.length) * belt.arcLength,
+                                cell: ci,
+                                kind: 'source',
+                                rate: (curFlow - prevFlow) / platesN,
+                            });
+                        }
+                    }
                     belt.tape = createCargoTape({
                         length: belt.arcLength,
                         tier: belt.tier,
@@ -2449,7 +2570,7 @@ varying vec3 vLocalNormal;
                     tmpPosition.addScaledVector(zAxis, CARGO_LIFT);
                     // 板中心压在别条带上时整板沉到那条带面之下：显示层级带高于货（本带除外，
                     // 本带在货下托着）；多层堆叠的板不沉的话会盖住交叉的别条带
-                    if (this._crossesOtherBelt(tmpPosition, belt.index)) {
+                    if (this._crossesOtherBelt(tmpPosition, belt.index, belt.arcLength - offset, offset)) {
                         tmpPosition.addScaledVector(zAxis, -(CARGO_LIFT + PLATE_HALF_HEIGHT * lane.stackScale + 0.04));
                     }
                     tmpMatrix.setPosition(tmpPosition);

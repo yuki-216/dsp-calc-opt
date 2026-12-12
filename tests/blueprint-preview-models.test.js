@@ -66,6 +66,26 @@ test('collectParts：LOD/碰撞体/隐藏特效跳过，世界变换烘焙进几
     assert.ok(Math.abs(glassCenter.x - 40) < 1e-6, `玻璃罩偏移烘焙到 x=40，实际 ${glassCenter.x}`);
 });
 
+test('collectParts：anisotropy 选项只在 >1 时写回源纹理', async () => {
+    const map = new THREE.Texture();
+    const emissiveMap = new THREE.Texture();
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({name: 'assembler-mk-1', map, emissiveMap});
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    mesh.name = 'assembler-mk-1';
+    root.add(mesh);
+    root.updateMatrixWorld(true);
+
+    assert.equal(map.anisotropy, 1, '纹理默认各向异性为 1');
+    await collectParts(root, async () => null);
+    assert.equal(map.anisotropy, 1, '未给选项时保持默认（软件后端路径）');
+
+    const result = await collectParts(root, async () => null, {anisotropy: 8});
+    assert.ok(result);
+    assert.equal(map.anisotropy, 8);
+    assert.equal(emissiveMap.anisotropy, 8);
+});
+
 test('collectParts：空场景返回 null（走占位盒体路径）', async () => {
     const root = new THREE.Group();
     const lodOnly = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());

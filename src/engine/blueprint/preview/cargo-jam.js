@@ -59,7 +59,7 @@ const MAX_SIM_DT = 0.1;
  */
 export function createJamSim({
     length, tier, headRate = 0, devices = [], tailDrainRate = 0, merge = null,
-    headEmptyLength = 0, cellCount = 0,
+    headEmptyLength = 0, cellCount = 0, initialStep = 0,
 }) {
     const capacity = singleLayerCapacity(tier);
     const speed = cargoSpeed(tier);
@@ -105,7 +105,16 @@ export function createJamSim({
      * 填满过程；而注入不足时本来就该稀疏。
      */
     const positions = [];
-    if (head > 0) {
+    if (initialStep > 0) {
+        // 稳态预填（并带/串联链段用）：按槽位对齐的节拍图案铺货（密度 = 0.6/step），
+        // 空槽沿带分布——匀距浮点铺货会把每个间隙都压到 <1.2m、并带永远插不进来
+        const density = Math.min(1, CARGO_SPACING_FULL / Math.max(CARGO_SPACING_FULL, initialStep));
+        for (let slot = 0; slot < slots; slot += 1) {
+            const x = slot * CARGO_SPACING_FULL;
+            if (x > tailLimit + 1e-9) break;
+            if (Math.floor((slot + 1) * density) > Math.floor(slot * density)) positions.push(x);
+        }
+    } else if (head > 0) {
         const step = Math.max(CARGO_SPACING_FULL, (capacity / head) * CARGO_SPACING_FULL);
         // 前 N 米留空：让每条带都能看到「货流进来 → 堆满 → 堵死」的启动过程，
         // 而不是一上来就是稳态（那样满速供料的带永远是静止的，看不出在动）。
@@ -362,6 +371,28 @@ export function createJamSim({
     }
 
     /**
+     * 在指定弧长位置接收并带汇入的货（精确落在汇合口，不做格内搜索）。
+     * 并带货应从物理汇合点进主带，而不是一律塞链首——旧行为让全部支带货
+     * 从链首入带、远端支路全挤链首回压假堵（28 塔分馏并带实测）。
+     * @param {number} at 汇合口弧长（米）
+     * @returns {number} 实际接收件数（0 = 该处满了）
+     */
+    function receiveAt(at) {
+        // 先试汇合口精确点；满带时该点常被占，沿带向两侧按槽找第一个放得下的
+        // （槽位对齐到 0.6 网格上试探——货位随带速连续漂移，网格对齐才能与邻居恰好留够间距；
+        // 偏离至多几个槽位、都在汇合口附近）。纯精确点在主带接近满载时几乎永远插不进
+        // （支带被判堵、主带收不到货），这就是"主带不动"的根源
+        const snapped = Math.round(at / CARGO_SPACING_FULL) * CARGO_SPACING_FULL;
+        if (insertSorted(snapped)) return 1;
+        if (insertSorted(at)) return 1;
+        for (let k = 1; k <= 8; k += 1) {
+            if (insertSorted(snapped - k * CARGO_SPACING_FULL)) return 1;
+            if (insertSorted(snapped + k * CARGO_SPACING_FULL)) return 1;
+        }
+        return 0;
+    }
+
+    /**
      * 在当前链的指定弧长处抓走一件货（带↔带转送的分拣器取货端）。
      * @param {number} at 弧长（米）
      * @returns {boolean} 是否抓到
@@ -393,7 +424,7 @@ export function createJamSim({
     }
 
     return {
-        slots, capacity, positions, stats, advance, offsets, density, receive,
+        slots, capacity, positions, stats, advance, offsets, density, receive, receiveAt,
         pickInCell, dropInCell,
     };
 }

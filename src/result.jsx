@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {Modal} from 'bootstrap';
 import {CompactModeContext, GlobalStateContext, SchemeDataSetterContext, SettingsSetterContext, EngineCalculateContext, FuelContext, CalculationErrorContext} from './contexts';
 import {LAUNCH_ITEMS, launchDeviceCount, launchDeviceCountExact, launchSprayMultiplier} from './launch-rate';
+import {RESEARCH_MATRICES, RESEARCH_UPLOAD_ITEMS, researchDeviceCountExact, researchPowerSummary} from './research-rate';
 import {DEBUG} from './engine/debug.js';
 import {getFuelRecipe, getFuelData, DEVICE_POWER_CONSUMPTION, FUEL_DATA_BASE, getAllowedRecipes} from './game_data.js';
 import {ItemIcon} from './ui_components';
@@ -881,6 +882,91 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
         result_table_rows.splice(result_table_rows[0]?.key === '__power__' ? 1 : 0, 0, ...launchRows);
     }
 
+    // 研究上传行（置于发射行之后；仅当存在六糖上传伪项需求时显示）：
+    // 所有上传糖同步消耗同一批研究站（共享池，台数按最大单色速率），配方随上传糖种类动态变化；
+    // 设备/增产剂/设备等级与普通行同口径（方案存研究合成配方的 scheme 条目）。
+    {
+        const researchRecipeId = game_data.recipe_data.findIndex(r => r.isResearchUpload);
+        const uploadEntries = RESEARCH_MATRICES
+            .map(matrixName => Object.entries(RESEARCH_UPLOAD_ITEMS).find(([, spec]) => spec.matrixName === matrixName))
+            .filter(Boolean)
+            .filter(([uploadName]) => (Number(needs_list?.[uploadName]) || 0) > 0 && !(uploadName in mineralize_list));
+        if (researchRecipeId >= 0 && uploadEntries.length > 0) {
+            const sugars = uploadEntries.map(([, spec]) => spec.matrixName);
+            const sugarRates = Object.fromEntries(uploadEntries.map(([uploadName, spec]) => [spec.matrixName, Number(needs_list[uploadName]) || 0]));
+            const researchScheme = scheme_data.scheme_for_recipe[researchRecipeId] || {};
+            const sprayLevel = researchScheme['增产剂等级'] || 0;
+            const factoryIndex = researchScheme['建筑'] || 0;
+            const summary = researchPowerSummary(sugarRates, sprayLevel, factoryIndex);
+            const syncRate = summary.syncRate;
+            const deviceCountExact = researchDeviceCountExact(syncRate, sprayLevel, factoryIndex);
+            const utilization = summary.utilization;
+            const factoryGroup = game_data.factory_data[game_data.recipe_data[researchRecipeId]['设施']] || [];
+            const factoryName = factoryGroup[factoryIndex]?.['名称'] || '矩阵研究站';
+            const changeResearchProMode = makeSchemeUpdater(set_scheme_data, 'recipe_field', researchRecipeId, "增产模式");
+            const changeResearchProNum = makeSchemeUpdater(set_scheme_data, 'recipe_field', researchRecipeId, "增产剂等级");
+            const changeResearchFactory = makeSchemeUpdater(set_scheme_data, 'recipe_field', researchRecipeId, "建筑");
+            // 动态配方：原料 = 当前全部上传糖（每周期各 1 件），产物为研究上传（hash），周期 1s（60/min）
+            const researchRecipe = {
+                '原料': Object.fromEntries(sugars.map((sugar) => [sugar, 1])),
+                '产物': {'研究上传': 1},
+                '时间': 1,
+            };
+            const researchRow = (
+                <tr key="__research__" className="table-info">
+                    <td></td>
+                    <td>
+                        <div className="d-flex align-items-center text-nowrap">
+                            <ItemIcon item={uploadEntries[0][0]} tooltip={is_compact}/>
+                        </div>
+                    </td>
+                    <td className="text-center">
+                        <span className="fast-tooltip" data-tooltip="同步上传速率（件/min·色）：编辑即同步全部在列糖的上传需求">
+                            <AutoSizedInput
+                                delayed={true}
+                                value={syncRate.toFixed(fixed_num)}
+                                onChange={(e) => {
+                                    const raw = e?.target ? e.target.value : e;
+                                    if (raw === '' || raw === null || raw === undefined) return;
+                                    const value = Number(raw);
+                                    if (!Number.isFinite(value) || value < 0) return;
+                                    set_needs_list(prev => {
+                                        const next = {...prev};
+                                        for (const [uploadName] of uploadEntries) next[uploadName] = value;
+                                        return next;
+                                    });
+                                }}/>
+                        </span>
+                    </td>
+                    <td className="text-nowrap">
+                        <div className="d-inline-flex align-items-center gap-1"
+                             title={`单台等效 hash ${summary.perLabRate}/min·色（基础60×等级倍率×(1+增幅)） · 实际消耗 ${formatValue(summary.consumptionRate, fixed_num)}/min·色 · 利用率 ${Math.round(utilization * 100)}%`}>
+                            <ItemIcon item={factoryName} size={30}/>
+                            <RatioAdjustInput value={deviceCountExact} trimZeros={true} ceil={true}/>
+                        </div>
+                    </td>
+                    <td className="text-nowrap">
+                        <div className="recipe-col-cell d-flex justify-content-between">
+                            <div className="d-inline-flex align-items-center" style={{flexShrink: 0}}></div>
+                            <div style={{flexShrink: 0}}>
+                                <div className="my-1 px-2 py-1"><Recipe recipe={researchRecipe} compact={compact_mode}/></div>
+                            </div>
+                        </div>
+                    </td>
+                    <td className="text-center"><ProModeSelect recipe_id={researchRecipeId} onChange={changeResearchProMode}
+                                                               choice={researchScheme['增产模式']}/></td>
+                    <td><ProNumSelect recipe_id={researchRecipeId} onChange={changeResearchProNum}
+                                      choice={sprayLevel}/></td>
+                    <td><FactorySelect recipe_id={researchRecipeId} onChange={changeResearchFactory}
+                                       choice={factoryIndex}/></td>
+                </tr>
+            );
+            const launchCount = result_table_rows.filter((r) => r?.key?.startsWith?.('__launch_')).length;
+            const insertAt = (result_table_rows[0]?.key === '__power__' ? 1 : 0) + launchCount;
+            result_table_rows.splice(insertAt, 0, researchRow);
+        }
+    }
+
     for (const {item: i} of buildResultRowOrder(Object.keys(result_dict), side_products, demandedItems)) {
         // 跳过"电力"与发射伪项——分别由置顶电力行、发射行处理
         if (i === "电力" || i === "太阳帆发射" || i === "火箭发射") continue;
@@ -1056,7 +1142,7 @@ export function Result({needs_list, set_needs_list, show_ore_popup, set_show_ore
             const collectorTip = '只计算单物品需求不汇总，去获取单采集器精确值';
             return (
             <tr key={building}>
-                <td className="d-flex align-items-center text-nowrap">
+                <td className="d-flex align-items-center text-nowrap" title={building}>
                     <ItemIcon item={building} tooltip={false}/>
                     <div className="d-flex flex-column ms-1">
                         {isCollector ? (

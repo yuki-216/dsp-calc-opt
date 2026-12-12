@@ -5,7 +5,7 @@ import {createElement} from 'react';
 import {analyzeBlueprint} from '../src/engine/blueprint/analysis/analyze.js';
 import {
     createVanillaAnalysisContext, itemId, recipeId,
-    makeDoc, belt, inserter, machine,
+    makeDoc, belt, inserter, machine, sprayer, station,
 } from './helpers/blueprint-fixture.js';
 import {
     assignRunGraphLayers, assignRunGraphCrossOrder, layoutRunGraph,
@@ -66,8 +66,14 @@ test('runGraph：按物品种类聚合——外部原料节点 + 产物节点带
     assert.equal(ore.itemName, '铁矿');
     assert.equal(ore.external, true);
     assert.equal(ore.producers, 0);
-    assert.equal(ore.nameplate, 0);
-    assert.equal(ore.utilization, null);
+    // 外部节点铭牌 = 无头供料带运力上限（Mk.I 360/min），利用率 = 实供/铭牌
+    assert.ok(Math.abs(ore.theoretical - 60) < 0.01, JSON.stringify(ore));
+    assert.ok(Math.abs(ore.nameplate - 360) < 0.01, JSON.stringify(ore));
+    assert.ok(Math.abs(ore.utilization - 60 / 360) < 1e-9, JSON.stringify(ore));
+    assert.equal(ore.supplyBelts.length, 1, JSON.stringify(ore.supplyBelts));
+    assert.equal(ore.supplyBelts[0].belt, 1);
+    assert.ok(Math.abs(ore.supplyBelts[0].capacity - 360) < 0.01, JSON.stringify(ore.supplyBelts));
+    assert.ok(Math.abs(ore.supplyBelts[0].flow - 60) < 0.01, JSON.stringify(ore.supplyBelts));
     assert.ok(Math.abs(ore.consumed - 60) < 0.01, JSON.stringify(ore));
     assert.equal(plate.itemName, '铁块');
     assert.equal(plate.external, false);
@@ -112,12 +118,74 @@ test('runGraph：同物品多台机器聚合成一张卡（理论与铭牌求和
     const ores = nodes.filter((node) => node.itemId === IRON_ORE);
     assert.equal(ores.length, 1);
     assert.equal(ores[0].external, true);
+    // 两条无头供料带各 360 运力、链首各供 60：卡片聚合，逐带明细在 supplyBelts
+    assert.equal(ores[0].supplyBelts.length, 2, JSON.stringify(ores[0].supplyBelts));
+    assert.ok(Math.abs(ores[0].nameplate - 720) < 0.01, JSON.stringify(ores[0]));
+    for (const sb of ores[0].supplyBelts) {
+        assert.ok(Math.abs(sb.capacity - 360) < 0.01 && Math.abs(sb.flow - 60) < 0.01, JSON.stringify(sb));
+    }
     const edge = edges.find((entry) => entry.from === IRON_ORE && entry.to === IRON_PLATE);
     assert.ok(edge, JSON.stringify(edges));
     assert.equal(edge.count, 2);
     assert.ok(Math.abs(edge.flow - 120) < 0.01, JSON.stringify(edge));
     assert.deepEqual(edge.machines, [100, 101]);
     assert.deepEqual(edge.recipes, [IRON_RECIPE]);
+});
+
+test('runGraph：内部产出不足时外部补差单列卡片，边流量按内/外拆分', () => {
+    // 熔炉直行产铁块 60/min，两台齿轮机共需 90：物流塔只补 30。
+    // 图上应有铁块生产卡（理论 60）+ 铁块@external 补差卡（实供 30、
+    // 铭牌 = 塔出带运力 360×4 层 = 1440），两条边流量分别为 60 / 30，
+    // 不能把塔补差记在内部生产边上（旧口径边显 90）。
+    const GEAR = itemId('齿轮');
+    const GEAR_RECIPE = recipeId('齿轮', 4);
+    const doc = makeDoc([
+        belt(1, {x: 0, y: 0, parameters: [IRON_ORE, 0]}),
+        inserter(2, {from: 1, to: 100, x: 1, y: 0, x2: 2, y2: 0}),
+        machine(100, {x: 2, y: 0, itemId: 2302, recipeId: IRON_RECIPE}),
+        inserter(3, {from: 100, to: 4, x: 2, y: 0, x2: 3, y2: 0}),
+        belt(4, {x: 3, y: 0, parameters: [IRON_PLATE, 0], output: 5, outputToSlot: 1}),
+        belt(6, {x: 3, y: 1, parameters: [IRON_PLATE, 0], input: 50, output: 5, outputToSlot: 2}),
+        belt(5, {x: 4, y: 0}),
+        inserter(7, {from: 5, to: 101, x: 4, y: 0, x2: 5, y2: 0}),
+        inserter(8, {from: 5, to: 102, x: 4, y: 0, x2: 6, y2: 0}),
+        machine(101, {x: 5, y: 0, itemId: 2303, recipeId: GEAR_RECIPE}),
+        machine(102, {x: 6, y: 0, itemId: 2303, recipeId: GEAR_RECIPE}),
+        belt(71, {x: 5, y: 1, parameters: [GEAR, 0]}),
+        belt(72, {x: 6, y: 1, parameters: [GEAR, 0]}),
+        inserter(401, {from: 101, to: 71, x: 5, y: 0, x2: 5, y2: 1}),
+        inserter(402, {from: 102, to: 72, x: 6, y: 0, x2: 6, y2: 1}),
+        station(50, {x: 3, y: 3, slots: [{itemId: IRON_PLATE, role: 1}]}),
+    ]);
+    const report = analyzeBlueprint(doc, ctx);
+    assert.equal(report.ok, true, report.message);
+    const {nodes, edges} = report.diagnostics.runGraph;
+
+    const plate = nodes.find((node) => node.id === IRON_PLATE);
+    assert.ok(plate && plate.external === false, JSON.stringify(nodes));
+    assert.ok(Math.abs(plate.theoretical - 60) < 0.01, JSON.stringify(plate));
+    assert.ok(Math.abs(plate.nameplate - 60) < 0.01, JSON.stringify(plate));
+    assert.ok(Math.abs(plate.consumed - 90) < 0.01, JSON.stringify(plate));
+
+    const ext = nodes.find((node) => node.id === `${IRON_PLATE}@external`);
+    assert.ok(ext, JSON.stringify(nodes.map((n) => n.id)));
+    assert.equal(ext.external, true);
+    assert.equal(ext.mixedExternal, true);
+    assert.ok(Math.abs(ext.theoretical - 30) < 0.01, JSON.stringify(ext));
+    assert.ok(Math.abs(ext.consumed - 30) < 0.01, JSON.stringify(ext));
+    assert.ok(Math.abs(ext.nameplate - 1440) < 0.01, JSON.stringify(ext));
+    // 卡面利用率取最忙供带压力（实供归属量 ÷ 运力）：站带实供 30（链首满额 90 含回压滞留不计）
+    assert.ok(Math.abs(ext.utilization - 30 / 1440) < 1e-9, JSON.stringify(ext));
+    assert.equal(ext.supplyBelts.length, 1, JSON.stringify(ext.supplyBelts));
+    assert.equal(ext.supplyBelts[0].belt, 6);
+    assert.ok(Math.abs(ext.supplyBelts[0].flow - 30) < 0.01, JSON.stringify(ext.supplyBelts));
+
+    const gearNode = nodes.find((node) => node.itemId === GEAR);
+    const internalEdge = edges.find((edge) => edge.from === IRON_PLATE && edge.to === gearNode.id);
+    const externalEdge = edges.find((edge) => edge.from === `${IRON_PLATE}@external` && edge.to === gearNode.id);
+    assert.ok(internalEdge && externalEdge, JSON.stringify(edges));
+    assert.ok(Math.abs(internalEdge.flow - 60) < 0.01, JSON.stringify(internalEdge));
+    assert.ok(Math.abs(externalEdge.flow - 30) < 0.01, JSON.stringify(externalEdge));
 });
 
 test('runGraph：无人生产也无人消耗的纯过带物品不进图（不再按带链成卡）', () => {
@@ -221,11 +289,13 @@ test('runGraph：磁铁直连磁线圈——直连物品与带供物品一样按
     assert.deepEqual(outOfMagnet.machines, [110]);
     assert.deepEqual(outOfMagnet.recipes, [COIL_RECIPE]);
     assert.ok(Math.abs(outOfMagnet.flow - 40) < 0.01, JSON.stringify(outOfMagnet));
-    // 铜块是外部供料：保留节点（利用率为 null），配方边照常连到磁线圈
+    // 铜块是外部供料：保留节点，铭牌为供料带运力（Mk.I 360）、利用率按实供算，配方边照常连到磁线圈
     const copperNode = nodes.find((node) => node.itemName === '铜块');
     assert.ok(copperNode, JSON.stringify(nodes));
     assert.equal(copperNode.external, true);
-    assert.equal(copperNode.utilization, null);
+    assert.ok(Math.abs(copperNode.nameplate - 360) < 0.01, JSON.stringify(copperNode));
+    // 利用率取最忙带压力（实供归属 20/运力 360；链首满额流量不计回压滞留）
+    assert.ok(Math.abs(copperNode.utilization - 20 / 360) < 1e-9, JSON.stringify(copperNode));
     assert.ok(Math.abs(copperNode.consumed - 20) < 0.01, JSON.stringify(copperNode));
     const copperEdge = machineEdges.find((edge) =>
         nodeName(edge.from) === '铜块' && edge.to === outOfMagnet.to);
@@ -299,7 +369,7 @@ test('layout：layerOrders 可指定任意层（非首层）槽位顺序并给�
     assert.deepEqual(custom.layersByRank[1].slice().sort((a, b) => a - b), [3, 4]);
 });
 
-test('runGraph：producerTypes 按设备类型简称分开计数（去等级、同名合并）', () => {
+test('runGraph：同物品不同配方拆卡，producerTypes 按设备简称计数（同配方内去等级、同名合并）', () => {
     const items = new Map([
         [9001, {Name: '熔炉'}], [9002, {Name: '制造台 Mk.II'}], [9003, {Name: '制造台 Mk.I'}], [1001, {Name: '铁块'}],
     ]);
@@ -315,12 +385,22 @@ test('runGraph：producerTypes 按设备类型简称分开计数（去等级、�
     ]);
     const flow = {produced: new Map([[1001, 165]]), consumed: new Map()};
     const {nodes} = buildRunGraph({graph, flow, items, effects});
-    const node = nodes.find((candidate) => candidate.id === 1001);
-    assert.equal(node.producers, 4);
-    assert.deepEqual(node.producerTypes, [
+    // 配方 1（熔炉）与配方 2（制造台 Mk.I/II 同配方合并）各一张卡，id 为 物品@配方
+    const byRecipe = new Map(nodes.filter((n) => n.itemId === 1001).map((n) => [n.recipeId, n]));
+    assert.equal(byRecipe.size, 2, JSON.stringify(nodes));
+    assert.equal(byRecipe.get(1).id, '1001@1');
+    assert.equal(byRecipe.get(1).producers, 2);
+    assert.deepEqual(byRecipe.get(1).producerTypes, [
         {itemId: 9001, name: '熔炉', count: 2},
+    ]);
+    assert.equal(byRecipe.get(2).id, '1001@2');
+    assert.equal(byRecipe.get(2).producers, 2);
+    assert.deepEqual(byRecipe.get(2).producerTypes, [
         {itemId: 9002, name: '制造台', count: 2},
     ]);
+    // 理论产量按物品级账对两组守恒分摊（165 = 60 份额 + 45 份额之和按比例）
+    const totalTheoretical = byRecipe.get(1).theoretical + byRecipe.get(2).theoretical;
+    assert.ok(Math.abs(totalTheoretical - 165) < 1e-9, `${totalTheoretical}`);
 });
 
 test('layout：跨层边被中间卡片阻挡时生成绕行 path（多段且采样点不穿卡）', () => {
@@ -497,4 +577,78 @@ test('blueprintFingerprint：信封时间/名称不同但建筑相同 → 指纹
     assert.equal(blueprintFingerprint(variant), blueprintFingerprint(doc));
     const changed = {...doc, buildings: doc.buildings.slice(1)};
     assert.notEqual(blueprintFingerprint(changed), blueprintFingerprint(doc));
+});
+
+test('runGraph：同物品两配方（粒子容器 99/100）端到端拆两卡且边各接对应配方节点', () => {
+    const CONTAINER = itemId('粒子容器');
+    const TURBINE_ITEM = itemId('电磁涡轮');
+    const MAGNET_STONE = itemId('单极磁石');
+    const GRAPHITE = itemId('石墨烯');
+    const buildings = [];
+    const feed = (start, item, y) => {
+        const c = chain(start, 2, {y, parameters: [item, 0]});
+        buildings.push(...c.buildings);
+        return c.last;
+    };
+    const turbineBelt = feed(1, TURBINE_ITEM, 0);
+    const copperBelt = feed(3, COPPER_PLATE, 1);
+    const graphiteBelt = feed(5, GRAPHITE, 2);
+    const stoneBelt = feed(7, MAGNET_STONE, 3);
+    const outA = chain(20, 2, {y: 9});
+    const outB = chain(30, 2, {y: 10});
+    buildings.push(
+        ...outA.buildings, ...outB.buildings,
+        machine(401, {x: 0, y: 5, itemId: 2303, recipeId: recipeId('粒子容器', 4)}),
+        machine(402, {x: 3, y: 5, itemId: 2303, recipeId: recipeId('粒子容器（高效）', 4)}),
+        inserter(501, {from: turbineBelt, to: 401}),
+        inserter(502, {from: copperBelt, to: 401}),
+        inserter(503, {from: graphiteBelt, to: 401}),
+        inserter(504, {from: stoneBelt, to: 402}),
+        inserter(505, {from: copperBelt, to: 402}),
+        inserter(506, {from: 401, to: outA.first}),
+        inserter(507, {from: 402, to: outB.first}),
+    );
+    const report = analyzeBlueprint(makeDoc(buildings), ctx);
+    assert.equal(report.ok, true, report.message);
+    const containerNodes = report.diagnostics.runGraph.nodes.filter((n) => n.itemId === CONTAINER);
+    assert.equal(containerNodes.length, 2, JSON.stringify(containerNodes));
+    assert.deepEqual(containerNodes.map((n) => n.id).sort(), [`${CONTAINER}@100`, `${CONTAINER}@99`]);
+    for (const node of containerNodes) {
+        assert.ok(node.theoretical > 0 && node.nameplate > 0, JSON.stringify(node));
+        assert.equal(node.producers, 1);
+    }
+    const edgeKeys = new Set(report.diagnostics.runGraph.edges.map((e) => `${e.from}->${e.to}`));
+    assert.ok(edgeKeys.has(`${TURBINE_ITEM}->${CONTAINER}@99`), [...edgeKeys].join(' '));
+    assert.ok(edgeKeys.has(`${MAGNET_STONE}->${CONTAINER}@100`), [...edgeKeys].join(' '));
+    assert.ok(!edgeKeys.has(`${TURBINE_ITEM}->${CONTAINER}@100`));
+    assert.ok(!edgeKeys.has(`${MAGNET_STONE}->${CONTAINER}@99`));
+});
+
+test('runGraph：物品由喷涂生效的增产/加速机器生产时节点带 proliferatorMode（卡片外圈色依据）', () => {
+    const smelterDoc = (mode, withSprayer) => {
+        const input = chain(1, 3, {y: 0, parameters: [IRON_ORE, 0]});
+        const output = chain(10, 2, {y: 5});
+        const buildings = [
+            ...input.buildings, ...output.buildings,
+            machine(100, {itemId: 2302, recipeId: IRON_RECIPE, productionMode: mode}),
+            inserter(200, {from: input.last, to: 100}),
+            inserter(201, {from: 100, to: output.first}),
+        ];
+        if (withSprayer) {
+            buildings.push(
+                sprayer(300, {x: 2, y: 0, z: 0}),
+                belt(301, {x: 10, y: 0, z: 0, parameters: [1143, 0], output: 300}),
+            );
+        }
+        return makeDoc(buildings);
+    };
+    const plateModeOf = (doc) => {
+        const report = analyzeBlueprint(doc, ctx);
+        assert.equal(report.ok, true, report.message);
+        return report.diagnostics.runGraph.nodes.find((node) => node.itemId === IRON_PLATE)?.proliferatorMode;
+    };
+    // mode 0 = 额外产出（增产）且喷涂生效 → 2；mode 1 = 加速且喷涂生效 → 1；无喷涂 → null
+    assert.equal(plateModeOf(smelterDoc(0, true)), 2);
+    assert.equal(plateModeOf(smelterDoc(1, true)), 1);
+    assert.equal(plateModeOf(smelterDoc(0, false)), null);
 });

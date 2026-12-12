@@ -45,6 +45,49 @@ export function launchAccMilli(level) {
     const sprayLevel = Math.max(0, Math.min(3, Math.floor(level) || 0));
     return LAUNCH_ACC_TABLE_MILLI[LAUNCH_INC_ABILITY[sprayLevel]];
 }
+
+/** 氢 / 重氢物品 ID（分馏塔原料与产物） */
+export const HYDROGEN_ITEM_ID = 1120;
+export const DEUTERIUM_ITEM_ID = 1121;
+/** 分馏塔基础成功概率（配方 115 ResultCounts/ItemCounts） */
+export const FRACTIONATOR_BASE_PROB = 0.01;
+/** 分馏塔额定 / 待机功率（kW）：WorkEnergyPerTick 12000 → 720 kW，待机 2.5% */
+export const FRACTIONATOR_RATED_KW = 720;
+export const FRACTIONATOR_IDLE_KW = 18;
+/** Cargo.powerTableRatio（原生，反编译核对）：下标为件均 inc 等级 0..10 */
+export const FRACTIONATOR_POWER_RATIO = [1, 1.3, 1.7, 2.1, 2.5, 2.9, 3.3, 3.7, 4.1, 4.5, 4.9];
+
+/**
+ * 分馏塔稳态速率（满功率、输入缓冲饱和口径）。
+ *
+ * 原生依据 FractionatorComponent.InternalUpdate/SetPCState（反编译核对）：
+ *  - 处理速率 = 60·min(缓冲货载,30)·平均层高 次/min，饱和时 = 1800·layers；
+ *  - 成功概率 = 0.01·(1+accTableMilli[件均inc])，件均 inc = 增产剂 Ability
+ *    （单次喷涂恒等，整数截断在混合覆盖时由格状态的最低喷涂等级近似）；
+ *  - 耗电倍率 = (1.5·layers−0.5)·powerTableRatio[件均inc]（饱和缓冲时）；
+ *  - loopClosed 为净流量口径（输入 = 产出 = R·p，回流内部抵消），供单机估算；
+ *    蓝图分析恒用毛流量（loopClosed=false），塔环循环由求解迭代闭合。
+ *
+ * @param {{layers?: number, sprayLevel?: number, loopClosed?: boolean}} options
+ */
+export function fractionatorSteadyRates({layers = 1, sprayLevel = 0, loopClosed = false} = {}) {
+    const safeLayers = Math.min(MAX_STACK_LAYERS, Math.max(1, Math.round(layers) || 1));
+    const level = Math.max(0, Math.min(3, Math.floor(sprayLevel) || 0));
+    const ability = LAUNCH_INC_ABILITY[level];
+    const prob = FRACTIONATOR_BASE_PROB * (level > 0 ? 1 + LAUNCH_ACC_TABLE_MILLI[ability] : 1);
+    const throughput = 1800 * safeLayers;
+    return {
+        layers: safeLayers,
+        sprayLevel: level,
+        ability,
+        prob,
+        throughputPerMinute: throughput,
+        deuteriumPerMinute: throughput * prob,
+        returnedPerMinute: loopClosed ? 0 : throughput * (1 - prob),
+        inputPerMinute: loopClosed ? throughput * prob : throughput,
+        powerKwFull: FRACTIONATOR_RATED_KW * (1.5 * safeLayers - 0.5) * FRACTIONATOR_POWER_RATIO[ability],
+    };
+}
 export const STATION_ITEM_IDS = [2103, 2104];
 export const ORBITAL_COLLECTOR_ITEM_ID = 2105;
 export const STORAGE_TANK_ITEM_ID = 2106;
@@ -56,6 +99,8 @@ export const SPRAYER_ITEM_ID = 2313;
 export const FRACTIONATOR_ITEM_ID = 2314;
 export const EXTRACTOR_ITEM_IDS = [2301, 2306, 2307, 2316];
 export const LAB_ITEM_IDS = [2901, 2902];
+/** 矩阵（糖）物品 ID：6001 电磁矩阵、6002 氢/能量矩阵、6003 引力矩阵、6004 色彩矩阵、6005 奇异矩阵、6006 宇宙矩阵（研究站上传模式的合法输入） */
+export const MATRIX_ITEM_IDS = [6001, 6002, 6003, 6004, 6005, 6006];
 export const DEFENSE_ITEM_MIN = 3001;
 export const DEFENSE_ITEM_MAX = 3010;
 
@@ -164,6 +209,8 @@ export const ANALYSIS_WARNING = {
     EXTERNAL_SUPPLY: 'AN_W_EXTERNAL_SUPPLY',
     OUTPUT_UNCONNECTED: 'AN_W_OUTPUT_UNCONNECTED',
     SPRAYER_FEED_DEFAULT: 'AN_W_SPRAYER_FEED_DEFAULT',
+    /** 研究站上传模式部分原料未喷涂：喷涂增幅按最低等级计（有未喷涂原料时为 0） */
+    LAB_PARTIAL_SPRAY: 'AN_W_LAB_PARTIAL_SPRAY',
     UNSUPPORTED_BUILDING: 'AN_W_UNSUPPORTED_BUILDING',
     POWER_UNCOVERED: 'AN_W_POWER_UNCOVERED',
     POWER_COVERAGE_HINT: 'AN_I_POWER_COVERAGE_HINT',
@@ -171,11 +218,16 @@ export const ANALYSIS_WARNING = {
     COLLISION_CONFLICT: 'AN_W_COLLISION_CONFLICT',
     COLLISION_UNVERIFIED: 'AN_W_COLLISION_UNVERIFIED',
     COLLISION_CONSERVATIVE: 'AN_W_COLLISION_CONSERVATIVE',
-    BELT_TOO_STEEP: 'AN_W_BELT_TOO_STEEP',
+    /** 带段接近径向爬坡（原生 TooSteep）：垂直建造科技满足该要求，按提示处理 */
+    BELT_TOO_STEEP: 'AN_I_BELT_TOO_STEEP',
     /** 物流塔间距不足（游戏 TowerTooClose，与碰撞盒无关的独立规则） */
     STATION_TOO_CLOSE: 'AN_W_STATION_TOO_CLOSE',
     /** 孤立带（未连接任何建筑的单独带格）：不参与物流，按提示处理 */
     ISOLATED_BELT: 'AN_I_ISOLATED_BELT',
+    /** 检测到经分馏塔的氢回流环：按循环迭代稳态求解（汇总一条） */
+    FRACTIONATOR_LOOP_CLOSED: 'AN_W_FRACTIONATOR_LOOP_CLOSED',
+    /** 分馏塔未接未反应氢回流口：稳态停转 */
+    FRACTIONATOR_NO_RETURN: 'AN_W_FRACTIONATOR_NO_RETURN',
 };
 
 /** 携带错误码的分析错误；analyze 捕获后转为 ok:false 报告 */

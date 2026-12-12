@@ -169,12 +169,12 @@ export function assignRunGraphCrossOrder(nodes, edges, layerOf) {
     for (let round = 0; round < 2; round += 1) {
         for (const layer of sortedLayers) {
             layerIds.get(layer).sort((a, b) =>
-                (mean(predecessors, a) - mean(predecessors, b)) || (a - b));
+                (mean(predecessors, a) - mean(predecessors, b)) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
             layerIds.get(layer).forEach((id, index) => cross.set(id, index));
         }
         for (const layer of sortedLayers.slice().reverse()) {
             layerIds.get(layer).sort((a, b) =>
-                (mean(successors, a) - mean(successors, b)) || (a - b));
+                (mean(successors, a) - mean(successors, b)) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
             layerIds.get(layer).forEach((id, index) => cross.set(id, index));
         }
     }
@@ -243,9 +243,9 @@ export function layoutRunGraph(nodes, edges, options = {}) {
         const ids = layerIds.get(layer).sort((a, b) => {
             const orderIndex = orderIndexByRank.get(rankOf.get(layer));
             if (orderIndex && (orderIndex.has(a) || orderIndex.has(b))) {
-                return ((orderIndex.get(a) ?? Infinity) - (orderIndex.get(b) ?? Infinity)) || (a - b);
+                return ((orderIndex.get(a) ?? Infinity) - (orderIndex.get(b) ?? Infinity)) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
             }
-            return (cross.get(a) - cross.get(b)) || (a - b);
+            return (cross.get(a) - cross.get(b)) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
         });
         ids.forEach((id, index) => {
             canonical.set(id, {
@@ -268,7 +268,7 @@ export function layoutRunGraph(nodes, edges, options = {}) {
     // 最小中心距：按理想位置聚类，簇内以均值居中铺开（单向推挤会让整层下漂、
     // 与上下游对不齐）；含单个钉住节点时以其为锚铺开，多个钉住则原样保留。
     const spreadLayer = (ids) => {
-        ids.sort((a, b) => (canonical.get(a).cross - canonical.get(b).cross) || (a - b));
+        ids.sort((a, b) => (canonical.get(a).cross - canonical.get(b).cross) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
         for (let iter = 0; iter < 10; iter += 1) {
             const clusters = [];
             let cluster = [ids[0]];
@@ -293,7 +293,7 @@ export function layoutRunGraph(nodes, edges, options = {}) {
                 });
             }
             if (!changed) break;
-            ids.sort((a, b) => (canonical.get(a).cross - canonical.get(b).cross) || (a - b));
+            ids.sort((a, b) => (canonical.get(a).cross - canonical.get(b).cross) || (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
         }
     };
     const alignTo = (ids, neighborsOf) => {

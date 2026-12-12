@@ -6,8 +6,8 @@ import {parseStationInfo} from './engine/blueprint/analysis/graph.js';
 /**
  * 选中建筑详情侧栏（3D 点击联动）。
  *
- * 只读展示：编号/位置、配方图标、满速产出与消耗（来自分析报告的 machineRates）、
- * 连接数；提供"关闭"。
+ * 只读展示：编号/位置、配方图标、实际产出与消耗（满速值 × 执行率，来自
+ * 分析报告的 machineRates）、连接数；提供"关闭"。
  * 数据缺失（分析失败/无配方）时降级为仅显示基本信息，不阻塞交互。
  */
 
@@ -117,6 +117,9 @@ export default function SelectedBuildingPanel({
     const tier = tierOfItem(building.itemId);
     const inputs = rate ? [...(rate.inputs || new Map())] : [];
     const outputs = rate ? [...(rate.outputs || new Map())] : [];
+    // machineRates 的 inputs/outputs 是满速参考值；界面显示实际量（满速 × 执行率），
+    // 否则串联产线每台机器看起来都是满产（串联分馏塔阵曾据此误判全速）
+    const rateFactor = rate?.rate ?? 1;
 
     return (
         <div
@@ -189,8 +192,8 @@ export default function SelectedBuildingPanel({
                     {stationInfo.slots.map((slot, slotIndex) => slot.itemId > 0 && (
                         <div key={slotIndex} className="d-flex align-items-center gap-1" style={{fontSize: 11, padding: '1px 0'}}>
                             <span className="text-muted" style={{minWidth: 14}}>{slotIndex + 1}</span>
-                            <ItemIcon item={lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`} size={18} tooltip={false}/>
-                            <span className="flex-grow-1 text-truncate">{lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`}</span>
+                            <ItemIcon item={lookup?.itemName?.(slot.itemId) || `#${slot.itemId}`} size={18}/>
+                            <span className="flex-grow-1"/>
                             <span className="text-muted">
                                 本地{LOGIC_LABELS[slot.localLogic] || '无'}
                                 {/* 远程逻辑只有星际站（2104）有；行星内站参数里虽有占位值，游戏内不生效不显示 */}
@@ -213,14 +216,14 @@ export default function SelectedBuildingPanel({
                 </div>
             )}
             {rate ? (
-                <div className="d-flex flex-wrap gap-4 mt-1">
+                <div className="d-flex flex-wrap column-gap-3 mt-1" style={{rowGap: 0}}>
                     {outputs.length > 0 && (
                         <span>
                             <span className="text-muted">产出</span>
                             {outputs.map(([itemId, perMinute]) => (
                                 <span key={itemId} className="ms-2">
                                     {lookup?.itemName?.(itemId) || `#${itemId}`}{' '}
-                                    <b>{Number(perMinute).toFixed(1)}</b>/min
+                                    <b>{(Number(perMinute) * rateFactor).toFixed(1)}</b>/min
                                 </span>
                             ))}
                         </span>
@@ -231,10 +234,16 @@ export default function SelectedBuildingPanel({
                             {inputs.map(([itemId, perMinute]) => (
                                 <span key={itemId} className="ms-2">
                                     {lookup?.itemName?.(itemId) || `#${itemId}`}{' '}
-                                    <span>{Number(perMinute).toFixed(1)}</span>/min
+                                    <span>{(Number(perMinute) * rateFactor).toFixed(1)}</span>/min
                                 </span>
                             ))}
                         </span>
+                    )}
+                    {rate.rate != null && rate.rate < 0.999 && (
+                        <span className="text-muted">执行率 <b>{Math.round(rate.rate * 100)}%</b></span>
+                    )}
+                    {rate.fractionator?.cluster && (
+                        <span className="text-muted">分馏塔组{rate.fractionator.groupId ?? ''} · 共{rate.fractionator.towers?.length ?? 0}台（黑盒铭牌）</span>
                     )}
                     {rate.stackSize > 1 && <span className="text-muted">堆叠 {rate.stackSize}</span>}
                     {spray && (

@@ -12,8 +12,10 @@ function ItemSelectPanel({fuzz_result, onSelect, icon_grid, icon_size}) {
 
     const doms = icon_grid.icons.map(({col, row, item}) => {
         let class_opacity = fuzz_set.has(item) ? "" : "opacity-25";
+        // 边缘行/列翻转 tooltip（最后一行朝上、最后一列朝右对齐），避免悬浮框撑出滚动条抖动
+        let tip_class = `${row === icon_grid.nrow ? " tip-up" : ""}${col === icon_grid.ncol ? " tip-left" : ""}`;
         return <div key={col + "#" + row}
-                    className={`icon-cell ${class_opacity}`}
+                    className={`icon-cell ${class_opacity}${tip_class}`}
                     style={{gridRow: row, gridColumn: col}}
                     onClick={() => onSelect(item)}>
             <ItemIcon item={item} size={icon_size}/>

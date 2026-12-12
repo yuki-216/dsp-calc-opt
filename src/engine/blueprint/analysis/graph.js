@@ -10,11 +10,11 @@
 
 import {
     ANALYSIS_ERROR, ANALYSIS_WARNING, AnalysisError,
-    resolveProductionMode, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS,
+    resolveProductionMode, STATION_ITEM_IDS, STORAGE_ITEM_IDS, LAB_ITEM_IDS, MATRIX_ITEM_IDS,
     WHITE_INSERTER_ITEM_ID,
     beltLevelOfItem, buildingCategory, inserterDistance, inserterLevelOfItem, inserterCapacity,
     PRODUCTION_MODE, launcherBulletItemId, launcherBaseRate,
-    recipeFullRates,
+    recipeFullRates, HYDROGEN_ITEM_ID, DEUTERIUM_ITEM_ID, FRACTIONATOR_BASE_PROB,
 } from './rules.js';
 
 const MAX_BELT_INPUTS = 3;
@@ -38,8 +38,9 @@ const STATION_PILER_COUNT_INDEX = 328;
  *            ignored: Array, warnings: Array, stats: Object}} AnalysisGraph
  */
 
-/** 可反推配方的兜底分类（recipeId=0 时按邻接证据唯一命中才建模；轨道采集器按定稿保持拒绝） */
-const INFERABLE_CATEGORIES = new Set(['fractionator', 'extractor', 'lab']);
+/** 可反推配方的兜底分类（recipeId=0 时按邻接证据唯一命中才建模；轨道采集器按定稿保持拒绝；
+ * 采集设备 extractor 不在此列：无配方时静默忽略、不建模不报警，见下方分支） */
+const INFERABLE_CATEGORIES = new Set(['lab']);
 
 function beltMarkerItemId(record) {
     const itemId = record?.parameters?.[0];
@@ -72,10 +73,33 @@ function neighborEvidence(building, byIndex) {
             }
         }
     }
+    // 带标记可能只写在带链首格（分拣器从链中段取货时所在格无标记）：沿上游带链找首个标记。
+    // 上游关系以下游 outputObjIdx 为准（带→带连接的权威方向），由全部带记录反向建图。
+    const upstreamBeltsOf = new Map();
+    for (const rec of byIndex.values()) {
+        if (buildingCategory(rec.itemId) !== 'belt' || rec.outputObjIdx < 0) continue;
+        if (!upstreamBeltsOf.has(rec.outputObjIdx)) upstreamBeltsOf.set(rec.outputObjIdx, []);
+        upstreamBeltsOf.get(rec.outputObjIdx).push(rec.index);
+    }
+    const chainMarkerItemId = (beltIndex) => {
+        const queue = [beltIndex];
+        const seen = new Set();
+        while (queue.length > 0) {
+            const idx = queue.shift();
+            if (seen.has(idx)) continue;
+            seen.add(idx);
+            const cur = byIndex.get(idx);
+            if (!cur || buildingCategory(cur.itemId) !== 'belt') continue;
+            const itemId = beltMarkerItemId(cur);
+            if (itemId > 0) return itemId;
+            for (const up of upstreamBeltsOf.get(idx) || []) queue.push(up);
+        }
+        return 0;
+    };
     const addBeltMarker = (beltIndex, into) => {
         const belt = byIndex.get(beltIndex);
         if (!belt || buildingCategory(belt.itemId) !== 'belt') return;
-        const itemId = beltMarkerItemId(belt);
+        const itemId = chainMarkerItemId(beltIndex);
         if (itemId > 0) into.add(itemId);
     };
     for (const rec of byIndex.values()) {
@@ -280,8 +304,126 @@ export function buildAnalysisGraph(doc, ctx) {
             continue;
         }
 
+        if (category === 'fractionator') {
+            // 分馏塔是概率设备（逐件 Bernoulli、速率由缓冲存量定），不能按普通配方机建模
+            // （旧口径反推配方 115 后按确定性 0.6 次/min 计算，与游戏量级完全不符）。
+            // 建为稳态合成机：static-flow.prepareMachineRates 按输入带实际层数/喷涂实算
+            // 吞吐与成功概率；端口为带直连（无分拣器），回流闭环在连接解析后剪断成净流量。
+            const machineSpeed = Number(ctx.items.get(b.itemId)?.Speed) > 0 ? Number(ctx.items.get(b.itemId).Speed) : 1;
+            graph.machines.set(b.index, {
+                index: b.index,
+                record: b,
+                itemId: b.itemId,
+                recipeId: 0,
+                recipe: {
+                    ID: 0,
+                    Name: '重氢分馏（稳态）',
+                    Factories: [b.itemId],
+                    Items: [HYDROGEN_ITEM_ID],
+                    ItemCounts: [1],
+                    Results: [DEUTERIUM_ITEM_ID],
+                    ResultCounts: [1],
+                    TimeSpend: 3600,
+                },
+                inferredRecipe: 0,
+                fractionator: true,
+                inputBeltIndexes: [],
+                productBeltIndexes: [],
+                returnBeltIndexes: [],
+                machineSpeed,
+                productionMode: PRODUCTION_MODE.SPEED,
+                craftsPerMinute: 1800,
+                baseInputs: [{itemId: HYDROGEN_ITEM_ID, perCraft: 1}],
+                baseOutputs: [
+                    {itemId: DEUTERIUM_ITEM_ID, perCraft: FRACTIONATOR_BASE_PROB},
+                    {itemId: HYDROGEN_ITEM_ID, perCraft: 1 - FRACTIONATOR_BASE_PROB},
+                ],
+                inputPorts: [],
+                outputPorts: [],
+                rate: 1,
+            });
+            continue;
+        }
+
+        if (category === 'extractor' && b.recipeId === 0 && isConnected(b)) {
+            // 无配方采集设备（采矿机/大型采矿机/抽水站/原油萃取站）：采集速率取决于科技与矿脉覆盖，
+            // 不做具体建模。证据唯一（出带标记/下游配方需求）时仍按推断配方建模；
+            // 证据不唯一则建为外部供给边界机（static-flow 按链首外部供给补足，不拒绝、不报警）——
+            // 采集设备本身的配方不重要（典型：超小型抽水机蓝图无任何输出证据时也不拒绝）。
+            const {inputs, outputs} = neighborEvidence(b, byIndex);
+            const candidates = inferRecipeCandidates(ctx, b, inputs, outputs);
+            if (candidates.length === 1) {
+                inferredRecipe = candidates[0];
+                graph.inferredRecipes.push({index: b.index, recipeId: inferredRecipe.ID});
+            } else {
+                const boundaryRecipe = {
+                    ID: 0,
+                    Name: '采集设备边界',
+                    Factories: [b.itemId],
+                    Items: [],
+                    ItemCounts: [],
+                    Results: [],
+                    ResultCounts: [],
+                    TimeSpend: 60,
+                };
+                graph.machines.set(b.index, {
+                    index: b.index,
+                    record: b,
+                    itemId: b.itemId,
+                    recipeId: 0,
+                    recipe: boundaryRecipe,
+                    inferredRecipe: 0,
+                    extractorBoundary: true,
+                    machineSpeed: 1,
+                    productionMode: PRODUCTION_MODE.PRODUCT,
+                    craftsPerMinute: 60,
+                    baseInputs: [],
+                    baseOutputs: [],
+                    inputPorts: [],
+                    outputPorts: [],
+                    rate: 1,
+                });
+                continue;
+            }
+        }
+
         if (b.recipeId === 0 && INFERABLE_CATEGORIES.has(category) && isConnected(b)) {
             const {inputs, outputs} = neighborEvidence(b, byIndex);
+            // 研究站上传模式（游戏 researchMode，不依赖配方）：接入的原料全部是矩阵（糖）时
+            // 按终端消耗建模——同步消耗各色矩阵产 hash（默认同速率，点数 1/色），无物品产出。
+            // 喷涂增幅在游戏里另算为额外 hash（不改物品流量），仅在部分喷涂时报警（见 analyze.js）。
+            if (category === 'lab' && inputs.size > 0 && [...inputs].every((id) => MATRIX_ITEM_IDS.includes(id))) {
+                const uploadRecipe = {
+                    ID: 0,
+                    Name: '研究站上传',
+                    Factories: [b.itemId],
+                    Items: [...inputs].sort((x, y) => x - y),
+                    ItemCounts: [...inputs].map(() => 1),
+                    Results: [],
+                    ResultCounts: [],
+                    TimeSpend: 60,
+                };
+                const labSpeed = Number(ctx.items.get(b.itemId)?.Speed) > 0 ? Number(ctx.items.get(b.itemId).Speed) : 1;
+                const full = recipeFullRates(uploadRecipe, labSpeed);
+                graph.machines.set(b.index, {
+                    index: b.index,
+                    record: b,
+                    itemId: b.itemId,
+                    recipeId: 0,
+                    recipe: uploadRecipe,
+                    inferredRecipe: 0,
+                    upload: true,
+                    machineSpeed: labSpeed,
+                    productionMode: PRODUCTION_MODE.PRODUCT,
+                    craftsPerMinute: full.craftsPerMinute,
+                    baseInputs: full.inputs,
+                    baseOutputs: full.outputs,
+                    inputPorts: [],
+                    outputPorts: [],
+                    rate: 1,
+                });
+                continue;
+            }
             const candidates = inferRecipeCandidates(ctx, b, inputs, outputs);
             if (candidates.length === 1) {
                 inferredRecipe = candidates[0];
@@ -588,6 +730,12 @@ export function buildAnalysisGraph(doc, ctx) {
         }
     }
 
+    // 分馏塔直连带端口定性（须在带下游/头部来源解析之后）
+    resolveFractionatorPorts(graph, warnings);
+
+    // 分馏塔组黑盒折叠（须在端口定性之后：按回流带链归簇并折叠为一台铭牌机）
+    aggregateFractionatorClusters(graph);
+
     aggregateLabStacks(graph);
 
     graph.stats.belts = graph.belts.size;
@@ -596,6 +744,251 @@ export function buildAnalysisGraph(doc, ctx) {
     graph.stats.stations = graph.stations.size;
     graph.stats.storages = graph.storages.size;
     return graph;
+}
+
+/**
+ * 分馏塔直连带端口定性。
+ *
+ * 端口按带方向判定：带尾指向塔 = 氢输入带；带头来自塔 = 输出带，正面重氢口
+ * 与侧面回流口按「物品标记 → 连接槽位（0=正口，1/2=侧口）」定性并写回
+ * belt.fractionatorPort 供物品解析收窄候选（未知标记且无槽位时留 null）。
+ *
+ * 氢回路（回流带并回输入带、塔间互喂成环）不做剪断净化：static-flow 的环检测
+ * 对经分馏塔的依赖环放行，循环流由求解迭代收敛（见 detectMachineCycles）。
+ *
+ * @param {Object} graph
+ * @param {Array} warnings
+ */
+function resolveFractionatorPorts(graph, warnings) {
+    if (![...graph.machines.values()].some((machine) => machine.fractionator)) return;
+    for (const machine of graph.machines.values()) {
+        if (!machine.fractionator) continue;
+        const inBelts = [];
+        const outBelts = [];
+        for (const belt of graph.belts.values()) {
+            if (belt.downstream?.kind === 'machine' && belt.downstream.index === machine.index) inBelts.push(belt);
+            if (belt.headSource?.kind === 'machine' && belt.headSource.index === machine.index) outBelts.push(belt);
+        }
+        inBelts.sort((a, b) => a.index - b.index);
+        outBelts.sort((a, b) => a.index - b.index);
+        machine.inputBeltIndexes = inBelts.map((belt) => belt.index);
+        for (const belt of outBelts) {
+            const marked = belt.record.parameters?.[0] || 0;
+            const slot = belt.record.inputFromSlot;
+            // 端口归属：物品标记优先，其次连接槽位（0=正面重氢口，1/2=侧面回流口，
+            // 与游戏 ReadObjectConn 的三槽口径一致）。写入 belt.fractionatorPort
+            // 供 items.js 把该带链候选收窄为单物品（正口 {1121}、侧口 {1120}），
+            // 否则未标记输出带会在物品解析期以 AN_E_ITEM_AMBIGUOUS 整图拒绝。
+            belt.fractionatorPort = marked === DEUTERIUM_ITEM_ID ? 'product'
+                : marked === HYDROGEN_ITEM_ID ? 'return'
+                : slot === 0 ? 'product'
+                : (slot === 1 || slot === 2) ? 'return'
+                : null;
+            if (belt.fractionatorPort === 'product') machine.productBeltIndexes.push(belt.index);
+            else machine.returnBeltIndexes.push(belt.index);
+        }
+
+        if (machine.inputBeltIndexes.length > 0 && machine.returnBeltIndexes.length === 0) {
+            warnings.push({
+                code: ANALYSIS_WARNING.FRACTIONATOR_NO_RETURN,
+                message: `分馏塔 ${machine.index} 未接未反应氢回流口：稳态下回流缓冲积满后停转，重氢产出为 0`,
+                indexes: [machine.index],
+            });
+        }
+    }
+
+}
+
+/**
+ * 分馏塔组黑盒折叠：沿回流带链归簇（回流带落到哪台塔的输入带，哪两台塔同簇），
+ * 整簇折叠为根塔上的一台合成机（类 aggregateLabStacks 的端点重定向）：
+ *  - 对外（非内部带）的供料带 downstream、正面出带 headSource 重定向到根；
+ *  - 簇内回流链上的带标记 fractionatorInternal（供 static-flow 跳过其事件，
+ *    带本身仍参与层高传播与物品解析，但不进带流账本）；
+ *  - 根机 fractionatorCluster 保存成员、簇内喂入边与每塔端口清单，
+ *    铭牌上限 Dmax 由 static-flow 的简化内部模型计算（见 fractionatorClusterEffect）。
+ * 环内回流是塔组内部循环、不进物质统计：对外只有净耗氢 = 重氢产出。
+ *
+ * @param {Object} graph
+ * @param {Array} warnings
+ */
+function aggregateFractionatorClusters(graph) {
+    const towers = [...graph.machines.values()].filter((machine) => machine.fractionator);
+    if (!towers.length) return;
+    const towerByIndex = new Map(towers.map((machine) => [machine.index, machine]));
+
+    // 返回边：回流带沿下游带链走到某塔的输入带（downstream 指向塔即停）
+    const edges = [];
+    for (const tower of towers) {
+        for (const returnIndex of tower.returnBeltIndexes) {
+            const chain = [];
+            const seen = new Set();
+            let cursor = graph.belts.get(returnIndex);
+            let hit = null;
+            while (cursor && !seen.has(cursor.index)) {
+                seen.add(cursor.index);
+                chain.push(cursor.index);
+                const down = cursor.downstream;
+                if (down?.kind === 'machine') {
+                    hit = down.index;
+                    break;
+                }
+                if (down?.kind !== 'belt') break;
+                cursor = graph.belts.get(down.index);
+            }
+            if (hit !== null && towerByIndex.has(hit)) {
+                edges.push({from: tower.index, to: hit, chain});
+            }
+        }
+    }
+
+    // 并集归簇
+    const parent = new Map(towers.map((machine) => [machine.index, machine.index]));
+    const find = (x) => {
+        let r = x;
+        while (parent.get(r) !== r) r = parent.get(r);
+        let c = x;
+        while (parent.get(c) !== r) {
+            const n = parent.get(c);
+            parent.set(c, r);
+            c = n;
+        }
+        return r;
+    };
+    for (const e of edges) {
+        const a = find(e.from);
+        const b = find(e.to);
+        if (a !== b) parent.set(b, a);
+    }
+    const clusters = new Map();
+    for (const tower of towers) {
+        const r = find(tower.index);
+        if (!clusters.has(r)) clusters.set(r, []);
+        clusters.get(r).push(tower.index);
+    }
+
+    // 内部带：返回链上除末端输入带外的带 + 纯内部输入带（上游全在集合内）
+    const internal = new Set();
+    for (const e of edges) for (const bi of e.chain.slice(0, -1)) internal.add(bi);
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const belt of graph.belts.values()) {
+            if (internal.has(belt.index)) continue;
+            if (belt.downstream?.kind !== 'machine' || !towerByIndex.has(belt.downstream.index)) continue;
+            const ups = belt.upstreamBelts || [];
+            if (ups.length > 0 && ups.every((u) => internal.has(u))) {
+                internal.add(belt.index);
+                changed = true;
+            }
+        }
+    }
+    for (const bi of internal) {
+        const belt = graph.belts.get(bi);
+        if (belt) belt.fractionatorInternal = true;
+    }
+    // 内部带的簇根（供白抓等外部源补氢事件定位到黑盒机）
+    {
+        const rootOfTower = new Map();
+        for (const members of clusters.values()) {
+            const withFeed = members.filter((idx) =>
+                (towerByIndex.get(idx).inputBeltIndexes || []).some((bi) => !internal.has(bi)));
+            const rootIdx = (withFeed.length > 0 ? withFeed : members)[0];
+            for (const idx of members) rootOfTower.set(idx, rootIdx);
+        }
+        for (const bi of internal) {
+            const belt = graph.belts.get(bi);
+            if (!belt) continue;
+            let cursor = belt;
+            const seen = new Set();
+            while (cursor && !seen.has(cursor.index)) {
+                seen.add(cursor.index);
+                const down = cursor.downstream;
+                if (down?.kind === 'machine' && rootOfTower.has(down.index)) {
+                    belt.fractionatorClusterRoot = rootOfTower.get(down.index);
+                    break;
+                }
+                if (down?.kind !== 'belt') break;
+                cursor = graph.belts.get(down.index);
+            }
+        }
+    }
+
+    const sortedClusters = [...clusters.values()].sort((a, b) => Math.min(...a) - Math.min(...b));
+    let groupSeq = 0;
+    for (const members of sortedClusters) {
+        members.sort((a, b) => a - b);
+        const groupId = ++groupSeq;
+        const memberSet = new Set(members);
+        const withFeed = members.filter((idx) =>
+            (towerByIndex.get(idx).inputBeltIndexes || []).some((bi) => !internal.has(bi)));
+        const rootIdx = (withFeed.length > 0 ? withFeed : members)[0];
+        const root = towerByIndex.get(rootIdx);
+        const clusterEdges = edges.filter((e) => memberSet.has(e.from) && memberSet.has(e.to));
+        const memberInfo = {};
+        for (const idx of members) {
+            const t = towerByIndex.get(idx);
+            memberInfo[idx] = {
+                inputBeltIndexes: [...(t.inputBeltIndexes || [])],
+                productBeltIndexes: [...(t.productBeltIndexes || [])],
+                returnBeltIndexes: [...(t.returnBeltIndexes || [])],
+            };
+        }
+        root.fractionatorCluster = {
+            members: [...members],
+            edges: clusterEdges.map((e) => ({from: e.from, to: e.to, chain: [...e.chain]})),
+            memberInfo,
+            groupId,
+        };
+        // 直连带的原始塔归属（折叠重定向后供碰撞豁免按原连接判定，端点进塔本身合法）
+        for (const idx of members) {
+            const info = memberInfo[idx];
+            for (const bi of [...info.inputBeltIndexes, ...info.productBeltIndexes, ...info.returnBeltIndexes]) {
+                const belt = graph.belts.get(bi);
+                if (belt && belt.fractionatorTowerIndex == null) belt.fractionatorTowerIndex = idx;
+            }
+        }
+        root.stackIndexes = [...members];
+        root.recipe = {
+            ID: 0,
+            Name: '分馏塔组（黑盒）',
+            Factories: [root.itemId],
+            Items: [HYDROGEN_ITEM_ID],
+            ItemCounts: [1],
+            Results: [DEUTERIUM_ITEM_ID],
+            ResultCounts: [1],
+            TimeSpend: 3600,
+        };
+        root.baseInputs = [{itemId: HYDROGEN_ITEM_ID, perCraft: 1}];
+        root.baseOutputs = [{itemId: DEUTERIUM_ITEM_ID, perCraft: 1}];
+        root.craftsPerMinute = 0;
+        root.inputBeltIndexes = members.flatMap((idx) => memberInfo[idx].inputBeltIndexes);
+        root.productBeltIndexes = members.flatMap((idx) => memberInfo[idx].productBeltIndexes);
+        root.returnBeltIndexes = members.flatMap((idx) => memberInfo[idx].returnBeltIndexes);
+        for (const idx of members) {
+            if (idx !== rootIdx) graph.machines.delete(idx);
+        }
+        // 端点重定向：非内部带指向簇成员 → 根（供料带进根、正面出带出根）
+        for (const belt of graph.belts.values()) {
+            if (belt.fractionatorInternal) continue;
+            if (belt.downstream?.kind === 'machine' && memberSet.has(belt.downstream.index)) {
+                belt.downstream = {kind: 'machine', index: rootIdx};
+            }
+            if (belt.headSource?.kind === 'machine' && belt.fractionatorPort === 'product'
+                && memberSet.has(belt.headSource.index)) {
+                belt.headSource = {kind: 'machine', index: rootIdx};
+            }
+        }
+        for (const ins of graph.inserters.values()) {
+            if (ins.from?.kind === 'machine' && memberSet.has(ins.from.index)) {
+                ins.from = {kind: 'machine', index: rootIdx};
+            }
+            if (ins.to?.kind === 'machine' && memberSet.has(ins.to.index)) {
+                ins.to = {kind: 'machine', index: rootIdx};
+            }
+        }
+        // 成环是黑盒预期模型，不再警告（环内流量由铭牌模型内部消化）
+    }
 }
 
 /**
@@ -608,7 +1001,7 @@ export function buildAnalysisGraph(doc, ctx) {
  */
 function aggregateLabStacks(graph) {
     const labMachines = [...graph.machines.values()].filter((machine) =>
-        LAB_ITEM_IDS.includes(machine.itemId) && (machine.recipeId > 0 || machine.inferredRecipe > 0));
+        LAB_ITEM_IDS.includes(machine.itemId) && (machine.recipeId > 0 || machine.inferredRecipe > 0 || machine.upload));
     if (labMachines.length < 2) return;
 
     const byIndex = graph.byIndex;

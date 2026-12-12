@@ -7,6 +7,7 @@ import './engine/debug.js'; // 仅副作用:初始化 __DEBUG 全局开关
 import {persistGet, persistSet} from './sandbox.js';
 import {migrate_scheme_layout, default_pro_level, normalize_pro_layout} from './pro-layout.js';
 import {LAUNCH_ITEMS, expandLaunchNeeds, launchPowerSummary} from './launch-rate';
+import {RESEARCH_UPLOAD_ITEMS, expandResearchNeeds, researchPowerSummary} from './research-rate';
 
 /** set_game_name_and_data(game_name, game_data) */
 export const GameInfoSetterContext = createContext(null);
@@ -203,7 +204,9 @@ export function ContextProvider({children}) {
     const engineCalculate = useMemo(() => {
         return async function(needs_dict) {
             // needs_dict 格式: {物品名: 数量}；发射伪项并入对应弹射物需求（expandLaunchNeeds）
-            const mergedNeeds = expandLaunchNeeds(needs_dict, new Set(Object.keys(settings?.mineralize_list || {})));
+            const researchRecipeIndexForExpand = game_info?.game_data?.recipe_data?.findIndex(r => r.isResearchUpload) ?? -1;
+            const researchSprayLevelForExpand = researchRecipeIndexForExpand >= 0 ? (scheme_data?.scheme_for_recipe?.[researchRecipeIndexForExpand]?.['增产剂等级'] || 0) : 0;
+            const mergedNeeds = expandResearchNeeds(expandLaunchNeeds(needs_dict, new Set(Object.keys(settings?.mineralize_list || {}))), new Set(Object.keys(settings?.mineralize_list || {})), researchSprayLevelForExpand);
             const needsArray = Object.entries(mergedNeeds)
                 .filter(([, count]) => Number(count) !== 0)
                 .map(([id, count]) => ({
@@ -247,6 +250,28 @@ export function ContextProvider({children}) {
                         for (const [deviceName, count] of Object.entries(launchPower.counts)) {
                             result.buildingList[deviceName] = (result.buildingList[deviceName] || 0) + count;
                         }
+                    }
+                }
+                // 研究上传耗电：LP 图不含研究站，按同步速率（最大单色）与研究行方案（增产剂等级/实验室等级）事后叠加
+                {
+                    const mineralizedUploads = new Set(Object.keys(settings?.mineralize_list || {}));
+                    const sugarRates = {};
+                    for (const [uploadName, spec] of Object.entries(RESEARCH_UPLOAD_ITEMS)) {
+                        const rate = Number(needs_dict?.[uploadName]) || 0;
+                        if (!(rate > 0) || mineralizedUploads.has(uploadName)) continue;
+                        sugarRates[spec.matrixName] = rate;
+                    }
+                    const researchRecipeIndex = game_info?.game_data?.recipe_data?.findIndex(r => r.isResearchUpload) ?? -1;
+                    const researchScheme = researchRecipeIndex >= 0 ? scheme_data?.scheme_for_recipe?.[researchRecipeIndex] : null;
+                    const researchPower = researchPowerSummary(sugarRates, researchScheme?.['增产剂等级'] || 0, researchScheme?.['建筑'] || 0);
+                    if (researchPower.totalMW > 0) {
+                        result.totalEnergyCost = (result.totalEnergyCost || 0) + researchPower.totalMW;
+                        result.energyCost = result.totalEnergyCost;
+                        result.totalPowerDemand = (result.totalPowerDemand || 0) + researchPower.totalMW;
+                        const labGroup = researchRecipeIndex >= 0 ? game_info.game_data.factory_data[game_info.game_data.recipe_data[researchRecipeIndex]['设施']] : null;
+                        const labName = labGroup?.[researchScheme?.['建筑'] || 0]?.['名称'] || '矩阵研究站';
+                        result.buildingList = result.buildingList || {};
+                        result.buildingList[labName] = (result.buildingList[labName] || 0) + researchPower.labs;
                     }
                 }
                 // 记录本次成功的方案快照(下次求解失败时回退用)
