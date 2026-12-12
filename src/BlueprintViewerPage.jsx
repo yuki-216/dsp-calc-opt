@@ -7,7 +7,7 @@ import BlueprintAnalysisPanel from './BlueprintAnalysisPanel';
 import BlueprintOptimizerPanel from './BlueprintOptimizerPanel';
 import BlueprintSharedSettings, {DEFAULT_BLUEPRINT_SETTINGS} from './BlueprintSharedSettings';
 import SelectedBuildingPanel from './SelectedBuildingPanel';
-import {decodeBlueprint} from './engine/blueprint/codec/index.js';
+import {decodeBlueprint, encodeBlueprint} from './engine/blueprint/codec/index.js';
 import {describeSoftwareRendering, detectWebglBackend, isMobileBrowser} from './engine/blueprint/preview/webgl-backend.js';
 import {GameInfoContext} from './contexts.jsx';
 import {persistGet, persistSet} from './sandbox.js';
@@ -62,6 +62,16 @@ const ICON_LAYOUT_RECTS = {
     41: [[-23, 8, 40], [23, 8, 40], [0, 30, 40], [0, -14, 40]],
     50: [[-19, 26, 40], [18, 26, 40], [-19, -12, 40], [18, -12, 40], [0, 7, 40]],
     51: [[-15, -14, 40], [14, -14, 40], [-25, 13, 40], [24, 13, 40], [-1, 32, 40]],
+};
+
+/** 已知科技图标名录（信号 ID 43901 = 科技 3901 研究速度） */
+const TECH_ICON_NAMES = {3901: '研究速度'};
+
+// 游戏内布局下拉文案（thumbLayoutCombo 预设文本：无 /<图标数>-<序号>，与 EIconLayout 枚举同序）
+const ICON_LAYOUT_LABELS = {
+    10: '1-1', 11: '1-2', 20: '2-1', 21: '2-2', 22: '2-3',
+    23: '2-4', 24: '2-5', 30: '3-1', 31: '3-2', 32: '3-3',
+    33: '3-4', 40: '4-1', 41: '4-2', 50: '5-1', 51: '5-2',
 };
 
 /** 原始配方/物品表（recipeId → 主产物 → IconName 链路用） */
@@ -166,6 +176,13 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
     const [dockCollapsed, set_dock_collapsed] = useState(false);
     const [dockHoverOpen, set_dock_hover_open] = useState(false);
     const [highlightedIndexes, set_highlighted_indexes] = useState(null);
+    // 信息页编辑模式（介绍/作者/封面图标）：草稿态，保存时重新编码写回蓝图代码
+    const [infoEditing, set_info_editing] = useState(false);
+    const [draftDescription, set_draft_description] = useState('');
+    const [draftAuthor, set_draft_author] = useState('');
+    const [draftLayout, set_draft_layout] = useState('0');
+    const [draftSlots, set_draft_slots] = useState(['', '', '', '', '']);
+    const [draftError, set_draft_error] = useState(null);
     const handle_toggle_diff_highlight = useCallback((indexes) => {
         const active = highlightedIndexes && highlightedIndexes.length === indexes.length
             && highlightedIndexes.every((v, i) => v === indexes[i]) ? null : indexes;
@@ -209,6 +226,14 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
         const raw = rawDataBySource[sourceName] || rawDataBySource.Vanilla;
         const recipeById = new Map((raw.recipes || []).map((r) => [r.ID, r]));
         const itemById = new Map((raw.items || []).map((i) => [i.ID, i]));
+        const itemIdByNameMap = new Map();
+        for (const it of raw.items || []) {
+            if (it.Name && !itemIdByNameMap.has(it.Name)) itemIdByNameMap.set(it.Name, it.ID);
+        }
+        const recipeIdByNameMap = new Map();
+        for (const r of raw.recipes || []) {
+            if (r.Name && !recipeIdByNameMap.has(r.Name)) recipeIdByNameMap.set(r.Name, r.ID);
+        }
         const chain = [sourceName, 'Vanilla'].filter((v, i, a) => a.indexOf(v) === i);
         return {
             itemName: (id) => itemById.get(id)?.Name || ('#' + id),
@@ -220,6 +245,8 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                 const pid = recipeById.get(id)?.Results?.[0];
                 return pid ? itemById.get(pid)?.Name || null : null;
             },
+            itemIdByName: (name) => itemIdByNameMap.get(name) || 0,
+            recipeIdByName: (name) => recipeIdByNameMap.get(name) || 0,
             resolveIcon: (recipeId) => {
                 const productId = recipeById.get(recipeId)?.Results?.[0];
                 const iconKey = productId ? itemById.get(productId)?.IconName : null;
@@ -251,6 +278,86 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
         resolveItem: gameDataLookup.resolveItem,
         itemName: gameDataLookup.itemName,
     }), [gameDataLookup]);
+
+    // 信息编辑：信号槽位文本（名称或数字信号 ID）↔ 信号 ID 互转（科技名录见 TECH_ICON_NAMES）
+    const signalNameOptions = useMemo(() => {
+        const raw = rawDataBySource[game_info?.game_name || 'Vanilla'] || rawDataBySource.Vanilla;
+        const names = new Set();
+        for (const it of raw.items || []) if (it.Name) names.add(it.Name);
+        for (const r of raw.recipes || []) if (r.Name) names.add(r.Name);
+        return [...names];
+    }, [game_info?.game_name]);
+    const signalLabel = useCallback((id) => {
+        if (!(id > 0)) return '';
+        if (id >= 40000) return TECH_ICON_NAMES[id - 40000] || String(id);
+        if (id >= 20000) return gameDataLookup.recipeName(id - 20000) || String(id);
+        const n = gameDataLookup.itemName(id);
+        return n.startsWith('#') ? String(id) : n;
+    }, [gameDataLookup]);
+    const resolveSignalText = useCallback((text) => {
+        const t = (text || '').trim();
+        if (!t) return 0;
+        if (/^\d+$/.test(t)) return parseInt(t, 10);
+        for (const [tid, name] of Object.entries(TECH_ICON_NAMES)) {
+            if (name === t) return 40000 + Number(tid);
+        }
+        const itemId = gameDataLookup.itemIdByName(t);
+        if (itemId) return itemId;
+        const recipeId = gameDataLookup.recipeIdByName(t);
+        if (recipeId) return recipeId + 20000;
+        return null;
+    }, [gameDataLookup]);
+    const start_info_edit = useCallback(() => {
+        if (!doc) return;
+        set_draft_description(doc.description || '');
+        set_draft_author(doc.author || '');
+        set_draft_layout(String(parseInt(doc.envelopeFields?.[1], 10) || 0));
+        set_draft_slots([0, 1, 2, 3, 4].map((i) => signalLabel(parseInt(doc.envelopeFields?.[2 + i], 10) || 0)));
+        set_draft_error(null);
+        set_info_editing(true);
+    }, [doc, signalLabel]);
+    const save_info_edit = useCallback(() => {
+        if (!doc) return;
+        const ids = [];
+        for (let i = 0; i < 5; i += 1) {
+            const id = resolveSignalText(draftSlots[i]);
+            if (id == null) {
+                set_draft_error(`图标槽 ${i + 1} 无法识别：${draftSlots[i]}`);
+                return;
+            }
+            ids.push(id);
+        }
+        const fields = [...(doc.envelopeFields || [])];
+        while (fields.length < 15) fields.push('0');
+        fields[1] = String(parseInt(draftLayout, 10) || 0);
+        ids.forEach((id, i) => { fields[2 + i] = String(id); });
+        // 保存统一写 v1 信封（游戏原生写入即 v1）：v0 信封不存作者，升级后介绍/作者都可落盘，
+        // 字段已补齐到 v1 长度，编码层会原样保留图标布局字段
+        const edited = {...doc, description: draftDescription, author: draftAuthor, envelopeFields: fields, envelopeVersion: 1};
+        try {
+            const {blueprint: text} = encodeBlueprint(edited, 1);
+            const decoded = decodeBlueprint(text, true);
+            set_doc({...decoded, rawText: text});
+            const fp = blueprintFingerprint(decoded);
+            if (fp) {
+                set_history((prev) => {
+                    let changed = false;
+                    const next = prev.map((e) => {
+                        if (e.fp && e.fp === fp && e.rawText !== text) { changed = true; return {...e, rawText: text}; }
+                        return e;
+                    });
+                    if (changed) {
+                        try { persistSet(HISTORY_KEY, JSON.stringify(next)); } catch { /* 配额超限则本次不落盘 */ }
+                    }
+                    return changed ? next : prev;
+                });
+            }
+            set_info_editing(false);
+            set_draft_error(null);
+        } catch (err) {
+            set_draft_error(err?.message ? `保存失败：${err.message}` : '保存失败');
+        }
+    }, [doc, draftAuthor, draftDescription, draftLayout, draftSlots, resolveSignalText]);
 
     /**
      * 单机满速速率（分析失败时的兜底）：配方 TimeSpend（tick, 60/s）× 机器 Speed。
@@ -329,6 +436,8 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
     const load_text = useCallback((text, sourceLabel) => {
         set_renderStats(null);
         set_selection(null);
+        set_info_editing(false);
+        set_draft_error(null);
         const trimmed = (text || '').trim();
         if (!trimmed) {
             set_doc(null);
@@ -428,51 +537,56 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
         minY: Math.min(...coverRects.map(([, y, w]) => y - w / 2)),
         maxY: Math.max(...coverRects.map(([, y, w]) => y + w / 2)),
     } : null;
-    const renderCoverSlot = (slotIndex, [gx, gy, gw]) => {
-        const iconId = parseInt(doc?.envelopeFields?.[2 + slotIndex], 10) || 0;
-        const style = {
-            position: 'absolute',
-            left: gx - gw / 2 - coverBounds.minX,
-            top: coverBounds.maxY - (gy + gw / 2),
-            width: gw, height: gw,
-        };
-        const placeholder = (
-            <span key={slotIndex} className="bp-blueprint-cover-slot" style={style} title="未设置图标">?</span>
-        );
-        if (!(iconId > 0)) return placeholder;
+    // 缩放到蓝图名组件高度（标签+名称两行约 44px），保持版式比例
+    const COVER_TARGET_HEIGHT = 44;
+    const coverScale = coverBounds ? COVER_TARGET_HEIGHT / (coverBounds.maxY - coverBounds.minY) : 1;
+    // 信号 ID → 图标元素（封面槽与编辑预览共用）：科技 / 配方（优先配方专属图）/ 物品三段映射
+    const signalIconElement = (iconId, size) => {
+        if (!(iconId > 0)) return null;
         if (iconId >= 40000) {
-            const techId = iconId - 40000;
-            return (
-                <span key={slotIndex} style={style} title={TECH_ICON_NAMES[techId] || `科技 ${techId}`}>
-                    <Icon icon={`tech-${techId}`} size={gw} mod={coverIconMod}/>
-                </span>
-            );
+            return <Icon icon={`tech-${iconId - 40000}`} size={size} mod={coverIconMod}/>;
         }
         if (iconId >= 20000) {
             const recipeId = iconId - 20000;
-            if (!gameDataLookup.hasRecipe(recipeId)) return placeholder;
+            if (!gameDataLookup.hasRecipe(recipeId)) return null;
             const recipeIconName = gameDataLookup.recipeIconName(recipeId);
             const productName = gameDataLookup.recipeProductName(recipeId);
             const hasRecipeIcon = recipeIconName
                 && (atlasVanilla[recipeIconName] || atlasGenesisBook[recipeIconName] || atlasOrbitalRing[recipeIconName]);
-            return (
-                <span key={slotIndex} style={style} title={gameDataLookup.recipeName(recipeId) || productName || `配方 ${recipeId}`}>
-                    {hasRecipeIcon
-                        ? <Icon icon={recipeIconName} size={gw} mod={coverIconMod}/>
-                        : (productName ? <ItemIcon item={productName} size={gw}/> : null)}
-                </span>
-            );
+            if (hasRecipeIcon) return <Icon icon={recipeIconName} size={size} mod={coverIconMod}/>;
+            return productName ? <ItemIcon item={productName} size={size}/> : null;
         }
-        if (gameDataLookup.itemName(iconId) === `#${iconId}`) return placeholder;
+        if (gameDataLookup.itemName(iconId) === `#${iconId}`) return null;
+        return <ItemIcon item={gameDataLookup.itemName(iconId)} size={size}/>;
+    };
+    const signalTitle = (iconId) => {
+        if (iconId >= 40000) return TECH_ICON_NAMES[iconId - 40000] || `科技 ${iconId - 40000}`;
+        if (iconId >= 20000) {
+            const recipeId = iconId - 20000;
+            return gameDataLookup.recipeName(recipeId) || gameDataLookup.recipeProductName(recipeId) || `配方 ${recipeId}`;
+        }
+        return gameDataLookup.itemName(iconId);
+    };
+    const renderCoverSlot = (slotIndex, [gx, gy, gw]) => {
+        const iconId = parseInt(doc?.envelopeFields?.[2 + slotIndex], 10) || 0;
+        const size = gw * coverScale;
+        const el = signalIconElement(iconId, size);
+        if (!el) return null;
         return (
-            <span key={slotIndex} style={style} title={gameDataLookup.itemName(iconId)}>
-                <ItemIcon item={gameDataLookup.itemName(iconId)} size={gw}/>
+            <span
+                key={slotIndex}
+                style={{
+                    position: 'absolute',
+                    left: (gx - gw / 2 - coverBounds.minX) * coverScale,
+                    top: (coverBounds.maxY - (gy + gw / 2)) * coverScale,
+                    width: size, height: size,
+                }}
+                title={signalTitle(iconId)}
+            >
+                {el}
             </span>
         );
     };
-    // 封面图标槽存 SignalId（SignalProtoSet.SignalId）：40000-59999 为科技图标（id-40000 为 TechProto.ID，
-    // 图标已补入图库 icon/<mod>/tech-<id>.png，如 43901=3901 研究速度）；已知的给名称，未知只显示编号。
-    const TECH_ICON_NAMES = {3901: '研究速度'};
     const coverIconMod = game_info?.game_name || 'Vanilla';
     const itemCounts = doc
         ? Object.entries(doc.summary.itemCounts)
@@ -837,54 +951,124 @@ export default function BlueprintViewerPage({onBack, isActive = true}) {
                                     <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!doc} onClick={handle_save_file}>
                                         保存为文件
                                     </button>
+                                    {infoEditing ? (
+                                        <>
+                                            <button type="button" className="btn btn-sm btn-primary" onClick={save_info_edit}>
+                                                保存并退出编辑
+                                            </button>
+                                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => { set_info_editing(false); set_draft_error(null); }}>
+                                                取消
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!doc} onClick={start_info_edit}>
+                                            编辑信息
+                                        </button>
+                                    )}
                                 </div>
+                                {infoEditing && draftError && (
+                                    <div style={{color: 'var(--bs-danger)'}}>{draftError}</div>
+                                )}
                                 {doc ? (
                                     <div className="ssmall" style={{display: 'flex', flexDirection: 'column', gap: 8}}>
-                                        {blueprintIconIds.length > 0 && (
-                                            <div className="d-flex gap-1 flex-wrap">
-                                                {blueprintIconIds.map((iconId, i) => {
-                                                    const techId = iconId >= 40000 ? iconId - 40000 : 0;
-                                                    const recipeId = iconId >= 20000 && iconId < 40000 ? iconId - 20000 : 0;
-                                                    if (techId > 0) {
-                                                        return (
-                                                            <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={TECH_ICON_NAMES[techId] || `科技 ${techId}`}>
-                                                                <Icon icon={`tech-${techId}`} size={40} mod={coverIconMod}/>
-                                                            </span>
-                                                        );
-                                                    }
-                                                    if (recipeId > 0) {
-                                                        const recipeIconName = gameDataLookup.recipeIconName(recipeId);
-                                                        const productName = gameDataLookup.recipeProductName(recipeId);
-                                                        const hasRecipeIcon = recipeIconName
-                                                            && (atlasVanilla[recipeIconName] || atlasGenesisBook[recipeIconName] || atlasOrbitalRing[recipeIconName]);
-                                                        return (
-                                                            <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.recipeName(recipeId) || productName || `配方 ${recipeId}`}>
-                                                                {hasRecipeIcon
-                                                                    ? <Icon icon={recipeIconName} size={40} mod={coverIconMod}/>
-                                                                    : (productName && <ItemIcon item={productName} size={40}/>)}
-                                                            </span>
-                                                        );
-                                                    }
-                                                    return (
-                                                        <span key={`${iconId}-${i}`} className="bp-blueprint-icon" title={gameDataLookup.itemName(iconId)}>
-                                                            <ItemIcon item={gameDataLookup.itemName(iconId)} size={40}/>
-                                                        </span>
-                                                    );
-                                                })}
+                                        <div style={{display: 'flex', gap: 10, alignItems: 'center'}}>
+                                            {coverRects.length > 0 && coverBounds && (
+                                                <div
+                                                    className="bp-blueprint-cover"
+                                                    style={{width: (coverBounds.maxX - coverBounds.minX) * coverScale, height: COVER_TARGET_HEIGHT}}
+                                                >
+                                                    {coverRects.map((rect, i) => renderCoverSlot(i, rect))}
+                                                </div>
+                                            )}
+                                            <div style={{minWidth: 0}}>
+                                                <div className="text-muted">蓝图名</div>
+                                                <div className="fw-bold" style={{wordBreak: 'break-word'}}>{doc.name || '(未命名)'}</div>
                                             </div>
+                                        </div>
+                                        {infoEditing ? (
+                                            <>
+                                                <div>
+                                                    <div className="text-muted">蓝图介绍</div>
+                                                    <textarea
+                                                        className="form-control form-control-sm"
+                                                        rows={4}
+                                                        value={draftDescription}
+                                                        placeholder="蓝图介绍（可留空）"
+                                                        onChange={(e) => set_draft_description(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <div className="text-muted">作者</div>
+                                                    <input
+                                                        className="form-control form-control-sm"
+                                                        value={draftAuthor}
+                                                        placeholder="作者（可留空）"
+                                                        onChange={(e) => set_draft_author(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <div className="text-muted">封面图标</div>
+                                                    <select
+                                                        className="form-select form-select-sm"
+                                                        value={draftLayout}
+                                                        onChange={(e) => set_draft_layout(e.target.value)}
+                                                    >
+                                                        <option value="0">无</option>
+                                                        {Object.keys(ICON_LAYOUT_RECTS).map((v) => (
+                                                            <option key={v} value={v}>{ICON_LAYOUT_LABELS[v] || v}</option>
+                                                        ))}
+                                                    </select>
+                                                    <datalist id="bp-signal-options">
+                                                        {signalNameOptions.map((n) => (<option key={n} value={n}/>))}
+                                                    </datalist>
+                                                    <div style={{display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6}}>
+                                                        {draftSlots.map((text, i) => {
+                                                            const sid = resolveSignalText(text);
+                                                            return (
+                                                                <div key={i} style={{display: 'flex', gap: 6, alignItems: 'center'}}>
+                                                                    <span style={{width: 32, height: 32, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+                                                                        {sid != null ? signalIconElement(sid, 28) : null}
+                                                                    </span>
+                                                                    <input
+                                                                        className="form-control form-control-sm"
+                                                                        list="bp-signal-options"
+                                                                        value={text}
+                                                                        placeholder={`槽位 ${i + 1}：物品/配方名或信号 ID`}
+                                                                        onChange={(e) => {
+                                                                            const v = e.target.value;
+                                                                            set_draft_slots((prev) => prev.map((s, j) => (j === i ? v : s)));
+                                                                        }}
+                                                                    />
+                                                                    {text && (
+                                                                        <button
+                                                                            type="button"
+                                                                            className="btn btn-sm btn-outline-secondary"
+                                                                            onClick={() => set_draft_slots((prev) => prev.map((s, j) => (j === i ? '' : s)))}
+                                                                        >
+                                                                            清除
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                    <div className="text-muted" style={{marginTop: 4}}>
+                                                        槽位按版式顺序；留空不显示。科技信号填 40000+科技ID（如 43901）。
+                                                    </div>
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <div>
+                                                    <div className="text-muted">蓝图介绍</div>
+                                                    <div style={{wordBreak: 'break-word', whiteSpace: 'pre-wrap'}}>{doc.description || '—'}</div>
+                                                </div>
+                                                <div>
+                                                    <div className="text-muted">作者</div>
+                                                    <div>{doc.author || '—'}</div>
+                                                </div>
+                                            </>
                                         )}
-                                        <div>
-                                            <div className="text-muted">蓝图名</div>
-                                            <div className="fw-bold" style={{wordBreak: 'break-word'}}>{doc.name || '(未命名)'}</div>
-                                        </div>
-                                        <div>
-                                            <div className="text-muted">蓝图介绍</div>
-                                            <div style={{wordBreak: 'break-word', whiteSpace: 'pre-wrap'}}>{doc.description || '—'}</div>
-                                        </div>
-                                        <div>
-                                            <div className="text-muted">作者</div>
-                                            <div>{doc.author || '—'}</div>
-                                        </div>
                                         <div>
                                             <div className="text-muted">创建版本号</div>
                                             <div>{doc.gameVersion || '未知'}</div>

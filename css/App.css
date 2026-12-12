@@ -859,6 +859,14 @@ body > .app-shell {
     border-radius: var(--r-sm);
 }
 
+/* 蓝图封面合成图（信封五槽按游戏版式叠放，放蓝图名左侧） */
+.bp-blueprint-cover {
+    position: relative;
+    flex: none;
+    background-color: var(--bg-raised);
+    border-radius: var(--r-sm);
+}
+
 /* 右侧停靠栏 */
 .bp-dock {
     min-height: 0;
